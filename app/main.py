@@ -73,6 +73,7 @@ from app.validation import (
     shift_date,
     shift_offer,
     stage_next_steps,
+    phases_left_open,
     stale_expectations,
     task_state,
     task_tally,
@@ -1621,6 +1622,9 @@ def read_project_plan(project_id: int):
     )
     project["next_steps"] = stage_next_steps(
         project, phases, flat_deliverables, milestones)
+    # Read by the tick that reaches the last checkpoint, which offers to close
+    # these. Derived here so the frontend holds no second copy of the rule.
+    project["phases_left_open"] = phases_left_open(phases, milestones, grouped)
     with_project_span(
         [project], {project_id: phases}, {project_id: flat_deliverables})
 

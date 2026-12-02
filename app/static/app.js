@@ -2676,6 +2676,7 @@ function renderProjectView() {
   renderUnscheduled();
   renderTimeline();
   renderShiftOffer();
+  renderCloseOffer();
   // Checkpoints are rows in the phase table now, so `renderPhases` draws both
   // kinds and there is no milestone render of its own to call.
   renderPhases();
@@ -4674,6 +4675,159 @@ async function saveMilestoneTick(milestoneId, achieved) {
   const marks = await pushMarks("M", milestoneId, achieved);
   announceTick(milestoneName(milestoneId), achieved, marks,
     () => saveMilestoneTick(milestoneId, !achieved), null);
+  offerToClosePhases(achieved);
+}
+
+// --- the close offer ----------------------------------------------------------
+
+// The tick that reaches a project's last checkpoint closes the project -- the
+// ladder reads `done` off checkpoints alone -- and can leave phases `planned` or
+// `in_progress` behind. This offers to close them too: one tickbox per phase,
+// all on, and nothing is written until Close is pressed (non-negotiable 5).
+// Untick a phase with tail work still running; it stays open and V6 keeps
+// watching its date.
+//
+// **Once, at the moment of the tick, and never remembered.** There is no bell
+// entry and no dismissal to store: miss it and the phases are simply open, as
+// they were before this existed. The list is the server's
+// (`validation.phases_left_open`), read off the plan `saveMilestone` reloaded.
+//
+// Project tab only. A Sprint-tab tick has no plan on screen to draw this in.
+let closeState = null;
+
+function offerToClosePhases(achieved) {
+  const plan = state.plan;
+  const left = achieved && plan ? plan.project.phases_left_open || [] : [];
+  if (!left.length) {
+    // Unticking a checkpoint reopens the project; an open offer no longer holds.
+    if (closeState && !closeState.done) closeState = null;
+    renderCloseOffer();
+    return;
+  }
+  closeState = {
+    projectId: plan.project.id,
+    reached: (plan.milestones || []).length,
+    phases: left,
+    unticked: new Set(),
+    done: null,
+  };
+  renderCloseOffer();
+}
+
+function renderCloseOffer() {
+  const box = $("close-offer");
+  const body = $("close-offer-body");
+  const offer = closeState;
+  const open = Boolean(offer && offer.projectId === state.currentProjectId);
+  box.classList.toggle("is-open", open);
+  box.inert = !open;
+  if (!open) return;
+
+  body.replaceChildren();
+  body.classList.toggle("is-done", Boolean(offer.done));
+
+  if (offer.done) {
+    const head = element("div", "shift-head");
+    const count = offer.done.length;
+    head.appendChild(element("span", "",
+      `Marked ${count} phase${count === 1 ? "" : "s"} done.`));
+    const undo = element("button", "btn-ghost", "Undo");
+    undo.type = "button";
+    undo.onclick = undoClosePhases;
+    head.appendChild(undo);
+    body.appendChild(head);
+    return;
+  }
+
+  const chosen = offer.phases.filter((phase) => !offer.unticked.has(phase.id));
+  const left = offer.phases.length;
+  const head = element("div", "shift-head");
+  head.appendChild(element("strong", "",
+    `All ${offer.reached} checkpoint${offer.reached === 1 ? "" : "s"} reached — `
+    + `${left} phase${left === 1 ? " is" : "s are"} still open. Close `
+    + `${left === 1 ? "it" : "them"} too?`));
+  head.appendChild(element("span", "spacer"));
+  const leave = element("button", "", "Leave open");
+  leave.type = "button";
+  leave.onclick = () => {
+    closeState = null;
+    renderCloseOffer();
+  };
+  const apply = element("button", "btn-primary",
+    `Close ${chosen.length} phase${chosen.length === 1 ? "" : "s"}`);
+  apply.type = "button";
+  apply.disabled = chosen.length === 0;
+  apply.onclick = applyClosePhases;
+  head.append(leave, apply);
+  body.appendChild(head);
+
+  for (const phase of offer.phases) {
+    const line = element("label", "shift-replace");
+    const tick = element("input");
+    tick.type = "checkbox";
+    tick.id = `close-tick-${phase.id}`;
+    tick.checked = !offer.unticked.has(phase.id);
+    tick.onchange = () => {
+      if (tick.checked) offer.unticked.delete(phase.id);
+      else offer.unticked.add(phase.id);
+      renderCloseOffer();
+      $(tick.id)?.focus();
+    };
+    const status = (phase.status || "planned").replace("_", " ");
+    const note = phase.unnamed ? " — names no deliverables, so closing it shows V7" : "";
+    line.append(tick, element("span", "", `${phase.name} (${status})${note}`));
+    body.appendChild(line);
+  }
+
+  body.appendChild(element("div", "shift-foot",
+    "Untick a phase whose tail work is still running — it stays open and its "
+    + "date is still watched. Nothing changes until you press Close."));
+}
+
+// One status write per phase, the same write `closePhase` makes. The statuses
+// they had are kept so Undo puts each back where it was rather than guessing.
+async function applyClosePhases() {
+  const offer = closeState;
+  if (!offer || offer.done) return;
+  const chosen = offer.phases.filter((phase) => !offer.unticked.has(phase.id));
+  const written = [];
+  for (const phase of chosen) {
+    try {
+      await api(`/api/phases/${phase.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ status: "done" }),
+      });
+      written.push(phase);
+    } catch (failure) {
+      reportStaleWrite(failure);
+    }
+  }
+  offer.done = written;
+  offer.timer = setTimeout(() => {
+    if (closeState === offer) {
+      closeState = null;
+      renderCloseOffer();
+    }
+  }, 15000);
+  await afterPhaseClose();
+}
+
+async function undoClosePhases() {
+  const offer = closeState;
+  if (!offer || !offer.done) return;
+  clearTimeout(offer.timer);
+  closeState = null;
+  for (const phase of offer.done) {
+    try {
+      await api(`/api/phases/${phase.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ status: phase.status || "planned" }),
+      });
+    } catch (failure) {
+      reportStaleWrite(failure);
+    }
+  }
+  await afterPhaseClose();
 }
 
 // Both directions are listed together: what this project waits on, and what

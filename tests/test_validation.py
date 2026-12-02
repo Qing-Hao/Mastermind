@@ -45,6 +45,7 @@ from app.validation import (
     reorder_by_date,
     shift_offer,
     stage_next_steps,
+    phases_left_open,
     stale_expectations,
     task_rings,
     task_state,
@@ -1818,3 +1819,22 @@ def test_a_row_with_no_state_counts_as_open():
 
 def test_an_empty_tally_rings_nothing():
     assert task_tally([])["ringing"] == 0
+
+
+def test_nothing_is_left_open_until_every_checkpoint_is_reached():
+    phases = [make_phase(1)]
+    assert phases_left_open(phases, [], {}) == []
+    assert phases_left_open(
+        phases, [{"id": 1, "achieved": 1}, {"id": 2, "achieved": 0}], {}) == []
+
+
+def test_open_phases_are_listed_once_every_checkpoint_is_reached():
+    done = {**make_phase(1), "status": "done"}
+    running = {**make_phase(2), "status": "in_progress"}
+    untouched = {**make_phase(3), "status": "planned"}
+    left = phases_left_open([done, running, untouched],
+                            [{"id": 1, "achieved": 1}],
+                            {2: [deliverable(1, 2)]})
+    assert [row["id"] for row in left] == [2, 3]
+    # Phase 3 names nothing, so closing it would raise V7.
+    assert [row["unnamed"] for row in left] == [False, True]
