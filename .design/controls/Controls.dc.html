@@ -1,0 +1,238 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #18181b; background: #fafafa; }
+    .head { font-size: 11px; font-weight: 600; color: #555; text-transform: uppercase; letter-spacing: 0.04em; }
+    .note { font-size: 12.5px; color: #71717a; }
+    .card { padding: 18px 20px; border: 1px solid #e6e6ea; border-radius: 10px; background: #fff; display: flex; flex-direction: column; gap: 12px; }
+    .pair { display: flex; gap: 28px; align-items: flex-start; }
+    .lbl { font-size: 12.5px; color: #52525b; margin-bottom: 4px; }
+    .old { opacity: .9; }
+
+    /* ---- before: approximations of the browser's own controls ---- */
+    .n-select { font: 13.5px system-ui; padding: 4px 6px; border: 1px solid #767676; border-radius: 3px; background: #fff; width: 160px; }
+    .n-date { font: 13.5px system-ui; padding: 4px 6px; border: 1px solid #767676; border-radius: 3px; width: 150px; display: flex; justify-content: space-between; }
+    .n-tip { display: inline-block; font: 12px system-ui; background: #ffffe1; border: 1px solid #767676; padding: 2px 5px; white-space: pre; box-shadow: 1px 1px 2px rgba(0,0,0,.3); }
+
+    /* ---- after: the field family ---- */
+    .field { display: flex; align-items: center; gap: 8px; height: 33px; padding: 0 10px; border: 1px solid #d8d8de; border-radius: 6px; background: #fff; font-size: 14px; color: #18181b; box-sizing: border-box; }
+    .field:hover { border-color: #c4c4cc; }
+    .field.focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,70,229,.18); }
+    .field .chev { margin-left: auto; width: 14px; height: 14px; color: #71717a; }
+    .field .ico { width: 15px; height: 15px; color: #71717a; flex: none; }
+    .field .ph { color: #a1a1aa; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+    .d-done { background: #cfd8dc; } .d-prog { background: #66bb6a; } .d-plan { background: #64b5f6; }
+
+    .pop { position: relative; margin-top: 6px; border: 1px solid #e6e6ea; border-radius: 10px; background: #fff; box-shadow: 0 10px 30px rgba(24,24,27,.12), 0 2px 6px rgba(24,24,27,.06); padding: 4px; }
+    .opt { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 14px; color: #3f3f46; }
+    .opt.hl { background: #f4f4f5; }
+    .opt.sel { color: #4338ca; font-weight: 600; }
+    .opt .tick { margin-left: auto; color: #4f46e5; font-size: 13px; }
+    .opt .hint { margin-left: auto; font-size: 12px; color: #a1a1aa; }
+
+    .tip { position: relative; display: inline-block; max-width: 280px; padding: 7px 10px; border-radius: 7px; background: #18181b; color: #f4f4f5; font-size: 12.5px; line-height: 1.45; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
+    .tip::after { content: ""; position: absolute; left: 18px; top: -5px; width: 10px; height: 10px; background: #18181b; transform: rotate(45deg); border-radius: 2px; }
+    .tip .t1 { font-weight: 600; color: #fff; }
+    .tip .mut { color: #a1a1aa; }
+    .tip .sep { height: 1px; background: #3f3f46; margin: 6px 0; }
+    .tip kbd { font: 11px system-ui; padding: 0 4px; border-radius: 3px; background: #3f3f46; color: #e4e4e7; }
+
+    .btn { font: 13px system-ui; padding: 5px 12px; border: 1px solid #d8d8de; border-radius: 6px; background: #fff; color: #3f3f46; }
+    .bar { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 3px; background: #a5d6a7; color: #1b5e20; font-size: 12px; gap: 4px; }
+    .flag { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 3px; background: #fff; color: #b45309; font-size: 11px; box-shadow: 0 0 0 1px #f59e0b; }
+
+    /* ---- calendar ---- */
+    .cal { width: 268px; padding: 12px; }
+    .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 14px; font-weight: 600; }
+    .nav { display: flex; gap: 2px; }
+    .nav span { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; color: #52525b; }
+    .nav span:hover { background: #f4f4f5; }
+    .grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; text-align: center; font-size: 13px; }
+    .dow { font-size: 11px; color: #a1a1aa; font-weight: 600; padding-bottom: 4px; }
+    .day { height: 32px; display: flex; align-items: center; justify-content: center; position: relative; color: #27272a; }
+    .day.out { color: #c4c4cc; }
+    .day.sp { background: #eef2ff; }
+    .day.sp-s { border-radius: 6px 0 0 6px; } .day.sp-e { border-radius: 0 6px 6px 0; }
+    .day .n { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; }
+    .day.today .n { box-shadow: inset 0 0 0 1.5px #f59e0b; font-weight: 600; }
+    .day.sel .n { background: #4f46e5; color: #fff; font-weight: 600; }
+    .day.wk { color: #71717a; }
+    .cal-foot { display: flex; align-items: center; gap: 8px; border-top: 1px solid #f1f1f4; margin-top: 8px; padding-top: 8px; font-size: 12.5px; }
+    .lnk { color: #4f46e5; }
+    .legend-s { display: inline-block; width: 12px; height: 8px; background: #eef2ff; border-radius: 2px; margin-right: 4px; }
+    .mono { font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; color: #3f3f46; }
+  </style>
+</helmet>
+
+<div style="padding: 24px; display: flex; flex-direction: column; gap: 22px; width: 1240px;">
+  <div style="display: flex; flex-direction: column; gap: 4px;">
+    <div class="head" style="color: #4338ca;">Controls — tooltip, dropdown and date, made to match the app</div>
+    <div class="note">One family: 33px tall, 6px radius, #d8d8de edge, indigo focus ring. Pop-ups (list, calendar) share one surface: white, 10px radius, soft shadow. Tooltips go the other way, dark, so they never read as part of the page. Dates read <b>7 Sep 2026</b> everywhere.</div>
+  </div>
+
+  <!-- ===================== TOOLTIP ===================== -->
+  <div class="card">
+    <div class="head">1 · Hover tips — all ~150 of them, no text rewritten</div>
+    <div class="pair">
+      <div class="old" style="width: 280px;">
+        <div class="lbl">Before — the browser's own</div>
+        <span class="btn">Lay out sequentially</span><br>
+        <span class="n-tip" style="margin-top: 6px;">Place every phase end to end from the project start</span>
+        <div style="height: 14px;"></div>
+        <span class="bar">Beta hardening</span><br>
+        <span class="n-tip" style="margin-top: 6px;">Beta hardening · 16 Nov → 14 Dec
+in progress
+
+Challenges:
+  Beta hardening — Payment sandbox access</span>
+        <div class="note" style="margin-top: 8px;">Appears after ~1s, cannot be styled, never shows for keyboard users, looks different on every OS.</div>
+      </div>
+
+      <div style="width: 300px;">
+        <div class="lbl">After — a plain tip</div>
+        <span class="btn" style="border-color: #c4c4cc;">Lay out sequentially</span><br>
+        <span class="tip" style="margin-top: 10px;">Place every phase end to end from the project start</span>
+        <div class="note" style="margin-top: 14px;">Shows after 400ms, then instantly while you move along a toolbar. Also on keyboard focus. Esc hides it. Under the element, or above it near the bottom edge.</div>
+      </div>
+
+      <div style="width: 320px;">
+        <div class="lbl">After — a multi-line tip keeps its structure</div>
+        <span class="bar"><span class="flag">⚑</span>Beta hardening</span><br>
+        <span class="tip" style="margin-top: 10px;">
+          <span class="t1">Beta hardening</span><br>
+          <span class="mut">16 Nov 2026 → 14 Dec 2026 · in progress</span>
+          <div class="sep"></div>
+          <span class="mut">Challenge</span><br>
+          Payment sandbox access not granted
+        </span>
+        <div class="note" style="margin-top: 14px;">The first line goes bold and a blank line becomes a divider. That's read from the existing text, so nothing that writes a title changes.</div>
+      </div>
+
+      <div style="width: 220px;">
+        <div class="lbl">With a shortcut</div>
+        <span class="btn">Search</span><br>
+        <span class="tip" style="margin-top: 10px;">Search <kbd>Ctrl</kbd> <kbd>K</kbd></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== DROPDOWN ===================== -->
+  <div class="card">
+    <div class="head">2 · Dropdowns — the 18 existing selects, CSS only</div>
+    <div class="pair">
+      <div class="old" style="width: 200px;">
+        <div class="lbl">Before</div>
+        <div class="n-select">In progress&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;⌄</div>
+        <div class="note" style="margin-top: 8px;">Grey OS chevron, a square edge, a different height from the text fields beside it. The open list is the OS's own.</div>
+      </div>
+
+      <div style="width: 230px;">
+        <div class="lbl">After — closed</div>
+        <div class="field" style="width: 200px;"><span class="dot d-prog"></span>In progress
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6l4 4 4-4"/></svg></div>
+        <div style="height: 10px;"></div>
+        <div class="field focus" style="width: 200px;">committed
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6l4 4 4-4"/></svg></div>
+        <div class="note" style="margin-top: 8px;">Same box as every text field. The second one shows keyboard focus.</div>
+      </div>
+
+      <div style="width: 230px;">
+        <div class="lbl">After — open, Chrome and Edge</div>
+        <div class="field focus" style="width: 200px;"><span class="dot d-prog"></span>In progress
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 10l4-4 4 4"/></svg></div>
+        <div class="pop" style="width: 200px; box-sizing: border-box;">
+          <div class="opt"><span class="dot d-plan"></span>Planned</div>
+          <div class="opt sel hl"><span class="dot d-prog"></span>In progress<span class="tick">✓</span></div>
+          <div class="opt"><span class="dot d-done"></span>Done</div>
+        </div>
+      </div>
+
+      <div style="width: 230px;">
+        <div class="lbl">After — open, Firefox and Safari</div>
+        <div class="field focus" style="width: 200px;"><span class="dot d-prog"></span>In progress
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 10l4-4 4 4"/></svg></div>
+        <div class="pop" style="width: 200px; box-sizing: border-box; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.25); padding: 2px; font: 13px system-ui;">
+          <div style="padding: 2px 6px;">Planned</div>
+          <div style="padding: 2px 6px; background: #2563eb; color: #fff;">In progress</div>
+          <div style="padding: 2px 6px;">Done</div>
+        </div>
+        <div class="note" style="margin-top: 8px;">These browsers draw their own list once the dropdown is open. The closed box is still ours. This is the trade-off of option A.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== DATE ===================== -->
+  <div class="card">
+    <div class="head">3 · Dates — one format, one calendar, all 8 fields</div>
+    <div class="pair">
+      <div class="old" style="width: 230px;">
+        <div class="lbl">Before — the same date, two laptops</div>
+        <div class="n-date"><span>09/07/2026</span><span>▦</span></div>
+        <div class="note" style="margin: 4px 0 8px;">US-locale browser: 7 Sep</div>
+        <div class="n-date"><span>07/09/2026</span><span>▦</span></div>
+        <div class="note" style="margin-top: 4px;">UK or Malaysia locale: also 7 Sep</div>
+        <div class="note" style="margin-top: 10px;">Elsewhere the same screen also says <span class="mono">2026-09-21</span> and <span class="mono">Sep 7, 2026</span>.</div>
+      </div>
+
+      <div style="width: 300px;">
+        <div class="lbl">After — the field</div>
+        <div class="field" style="width: 200px;">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3"/></svg>
+          7 Sep 2026</div>
+        <div style="height: 10px;"></div>
+        <div class="field" style="width: 200px;">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3"/></svg>
+          <span class="ph">No date</span></div>
+        <div class="note" style="margin-top: 10px;">Dates stay optional, and empty says "No date". You can type into it: <span class="mono">17 dec</span>, <span class="mono">17/12</span>, <span class="mono">2026-12-17</span>, <span class="mono">mon</span>. Slash dates are always read day first. On blur the field rewrites itself as <b>17 Dec 2026</b>, so a misread can be seen. Storage stays <span class="mono">2026-12-17</span>, so no data changes.</div>
+      </div>
+
+      <div>
+        <div class="lbl">After — open (Sprint "New sprint from")</div>
+        <div class="field focus" style="width: 200px;">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3"/></svg>
+          17 Dec 2026</div>
+        <div class="pop cal">
+          <div class="cal-head"><span>December 2026</span><span class="nav"><span>‹</span><span>›</span></span></div>
+          <div class="grid">
+            <div class="dow">Mon</div><div class="dow">Tue</div><div class="dow">Wed</div><div class="dow">Thu</div><div class="dow">Fri</div><div class="dow">Sat</div><div class="dow">Sun</div>
+            <div class="day out"><span class="n">30</span></div><div class="day"><span class="n">1</span></div><div class="day"><span class="n">2</span></div><div class="day today sp sp-s"><span class="n">3</span></div><div class="day sp"><span class="n">4</span></div><div class="day sp wk"><span class="n">5</span></div><div class="day sp sp-e wk"><span class="n">6</span></div>
+            <div class="day sp sp-s"><span class="n">7</span></div><div class="day sp"><span class="n">8</span></div><div class="day sp"><span class="n">9</span></div><div class="day sp"><span class="n">10</span></div><div class="day sp"><span class="n">11</span></div><div class="day sp wk"><span class="n">12</span></div><div class="day sp sp-e wk"><span class="n">13</span></div>
+            <div class="day sp sp-s"><span class="n">14</span></div><div class="day sp"><span class="n">15</span></div><div class="day sp"><span class="n">16</span></div><div class="day sel sp sp-e"><span class="n">17</span></div><div class="day"><span class="n">18</span></div><div class="day wk"><span class="n">19</span></div><div class="day wk"><span class="n">20</span></div>
+            <div class="day"><span class="n">21</span></div><div class="day"><span class="n">22</span></div><div class="day"><span class="n">23</span></div><div class="day"><span class="n">24</span></div><div class="day"><span class="n">25</span></div><div class="day wk"><span class="n">26</span></div><div class="day wk"><span class="n">27</span></div>
+            <div class="day"><span class="n">28</span></div><div class="day"><span class="n">29</span></div><div class="day"><span class="n">30</span></div><div class="day"><span class="n">31</span></div><div class="day out"><span class="n">1</span></div><div class="day out wk"><span class="n">2</span></div><div class="day out wk"><span class="n">3</span></div>
+          </div>
+          <div class="cal-foot"><span class="lnk">Today</span><span class="lnk" style="color:#71717a">Clear</span><span style="margin-left:auto; color:#71717a;"><span class="legend-s"></span>current sprint</span></div>
+        </div>
+      </div>
+
+      <div style="width: 220px;">
+        <div class="lbl">What the calendar adds</div>
+        <div class="note">
+          <b>Weeks start Monday</b>, matching the week columns on the timeline and Portfolio.<br><br>
+          <b>Today</b> has an amber ring, the same amber as the today marker on the charts.<br><br>
+          <b>The current sprint's fortnight</b> is shaded, so "start the next sprint" is one look.<br><br>
+          <b>Keyboard:</b> arrows move a day, PgUp/PgDn a month, Enter picks, Esc closes and keeps the old date.<br><br>
+          It only picks a date. It doesn't suggest one or move anything, so non-negotiable 1 holds.
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-12-03T10:00:00Z" },
+  "title": "Controls: tooltip, dropdown, date",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Controls.dc.html": { "x": 0, "y": 0, "w": 1290, "h": 1240, "title": "Tooltip, dropdown and date, before and after" }
+  },
+  "order": ["Controls.dc.html"],
+  "notes": {
+    "brief": {
+      "x": 0,
+      "y": -260,
+      "w": 720,
+      "text": "CHOSEN 2026-12-03: dates read '7 Sep 2026' everywhere; a custom calendar replaces the 8 native date inputs (storage stays ISO); the 18 selects are styled with CSS only, so the open list is ours in Chrome/Edge and the OS's elsewhere; one script takes over every title tooltip, with no text rewritten.\n\nWHY: native title tips cannot be styled and never show for keyboard users. A native date input's display order follows each browser's locale."
+    }
+  },
+  "designSystems": []
+}
