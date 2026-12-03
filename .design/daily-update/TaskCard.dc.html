@@ -1,0 +1,142 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #18181b; background: #fafafa; }
+    a { color: #4f46e5; text-decoration: none; }
+    .head { font-size: 11px; font-weight: 600; color: #555; text-transform: uppercase; letter-spacing: 0.04em; }
+    .note { font-size: 12.5px; color: #71717a; max-width: 300px; }
+    .col { display: flex; flex-direction: column; gap: 10px; width: 300px; }
+    .panel { padding: 10px; border: 1px solid #e6e6ea; border-radius: 10px; background: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.06); }
+    .card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid #e3e6f8; border-left: 3px solid #a5b4fc; border-radius: 6px; background: #f7f7fe; font-size: 12.5px; color: #3f3f46; }
+    .card.done { border-left-color: #86efac; background: #f6fdf8; border-color: #dcf5e4; }
+    .card-head { display: flex; align-items: center; gap: 6px; }
+    .pill { font-size: 10.5px; font-weight: 600; padding: 0 6px; border-radius: 999px; background: #e0e7ff; color: #4338ca; }
+    .pill.done { background: #dcfce7; color: #15803d; }
+    .where { margin-left: auto; font-size: 11px; color: #71717a; }
+    .title { font-size: 13px; font-weight: 700; color: #18181b; line-height: 1.35; }
+    .prog { display: flex; align-items: center; gap: 8px; }
+    .track { flex: 1; height: 4px; border-radius: 999px; background: #e4e4ec; overflow: hidden; }
+    .fill { display: block; height: 100%; background: #6366f1; }
+    .card.done .fill { background: #22c55e; }
+    .count { font-size: 11px; font-weight: 600; color: #71717a; white-space: nowrap; }
+    .line { display: flex; align-items: center; gap: 6px; line-height: 1.4; padding: 1px 2px; border-radius: 4px; }
+    .line.live:hover { background: #eef0fd; }
+    .line.ticked span.t { color: #71717a; text-decoration: line-through; }
+    .glyph { color: #6366f1; }
+    .cb { width: 14px; height: 14px; margin: 0; accent-color: #6366f1; flex: none; }
+    .card.done .cb { accent-color: #16a34a; }
+    .chip { display: inline-flex; gap: 3px; padding: 0 4px; border-radius: 3px; background: #eef2ff; font-size: 11px; color: #71717a; white-space: nowrap; }
+    .foot { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: #71717a; }
+    .offer { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; background: #ecfdf3; border: 1px solid #bbf7d0; font-size: 12px; color: #166534; }
+    .btn { white-space: nowrap; font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 6px; border: 1px solid #16a34a; background: #16a34a; color: #fff; cursor: pointer; }
+    .btn.ghost { background: transparent; color: #4f46e5; border-color: transparent; padding: 2px 4px; }
+    .bell { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #3f3f46; padding: 0 2px 8px; border-bottom: 1px solid #f1f1f4; margin-bottom: 8px; }
+    .badge { font-size: 10px; font-weight: 700; color: #fff; background: #dc2626; border-radius: 999px; padding: 0 5px; }
+    .badge.quiet { background: #a1a1aa; }
+    .arrow { font-size: 22px; color: #c7d2fe; align-self: center; }
+  </style>
+</helmet>
+
+<div style="padding: 24px; display: flex; flex-direction: column; gap: 18px;">
+  <div style="display: flex; flex-direction: column; gap: 4px;">
+    <div class="head" style="color: #4338ca;">My tasks card — tick where you are, and say Done in one click</div>
+    <div class="note" style="max-width: 900px;">The card in the bell panel. Every tick writes into the sprint file's cell, the same write the editor makes, so there is still only one record. The deliverable line is the same tick as the Project tab's. The card opens the file only from its "Open in sprint" link, never from a stray click.</div>
+  </div>
+
+  <div style="display: flex; gap: 18px; align-items: flex-start;">
+
+    <!-- 1. Today -->
+    <div class="col">
+      <div class="head">1 · Today — read-only</div>
+      <div class="panel">
+        <div class="bell">My tasks <span class="badge">3</span></div>
+        <div class="card">
+          <div class="card-head"><span class="pill">open</span><span class="where">Sprint 1</span></div>
+          <div class="title">Token refresh on the auth API</div>
+          <div class="prog"><span class="track"><span class="fill" style="width:50%"></span></span><span class="count">2/4 subtasks</span></div>
+          <div class="line"><span class="glyph">☑</span><span>Refresh endpoint</span></div>
+          <div class="line"><span class="glyph">☑</span><span>Rotate signing key</span></div>
+          <div class="line"><span class="glyph">☐</span><span>Client retry on 401</span></div>
+          <div class="line"><span class="glyph">☐</span><span>Auth &amp; accounts deliverable 2</span> <span class="chip">D-9 ↗</span></div>
+        </div>
+      </div>
+      <div class="note">The boxes are drawn, not clickable. Updating means: click the card → the whole sprint file opens → find your row → tick there. Four steps, ending in a long document.</div>
+    </div>
+
+    <div class="arrow">→</div>
+
+    <!-- 2. Proposed: tick on the card -->
+    <div class="col">
+      <div class="head" style="color: #4338ca;">2 · Proposed — tick on the card</div>
+      <div class="panel">
+        <div class="bell">My tasks <span class="badge">3</span></div>
+        <div class="card">
+          <div class="card-head"><span class="pill">open</span><span class="where">Sprint 1</span></div>
+          <div class="title">Token refresh on the auth API</div>
+          <div class="prog"><span class="track"><span class="fill" style="width:75%"></span></span><span class="count">3/4 subtasks</span></div>
+          <label class="line live ticked"><input class="cb" type="checkbox" checked><span class="t">Refresh endpoint</span></label>
+          <label class="line live ticked"><input class="cb" type="checkbox" checked><span class="t">Rotate signing key</span></label>
+          <label class="line live ticked"><input class="cb" type="checkbox" checked><span class="t">Client retry on 401</span></label>
+          <label class="line live"><input class="cb" type="checkbox"><span class="t">Auth &amp; accounts deliverable 2</span> <span class="chip">D-9 ↗</span></label>
+          <div class="foot"><a href="#">Open in sprint ↗</a><span style="margin-left:auto">saved</span></div>
+        </div>
+      </div>
+      <div class="note">Real checkboxes. A tick saves on its own, the way the editor does; "saved" is the only feedback. The D-9 line ticks the deliverable on the Project tab too. Keyboard: Tab between boxes, Space ticks, and focus stays on the box after the save (the F1 fix).</div>
+    </div>
+
+    <div class="arrow">→</div>
+
+    <!-- 3. All ticked: the offer -->
+    <div class="col">
+      <div class="head" style="color: #15803d;">3 · Last box ticked — the offer</div>
+      <div class="panel">
+        <div class="bell">My tasks <span class="badge">3</span></div>
+        <div class="card">
+          <div class="card-head"><span class="pill">open</span><span class="where">Sprint 1</span></div>
+          <div class="title">Token refresh on the auth API</div>
+          <div class="prog"><span class="track"><span class="fill" style="width:100%"></span></span><span class="count">4/4 subtasks</span></div>
+          <label class="line ticked"><input class="cb" type="checkbox" checked><span class="t">Refresh endpoint</span></label>
+          <label class="line ticked"><input class="cb" type="checkbox" checked><span class="t">Rotate signing key</span></label>
+          <label class="line ticked"><input class="cb" type="checkbox" checked><span class="t">Client retry on 401</span></label>
+          <label class="line ticked"><input class="cb" type="checkbox" checked><span class="t">Auth &amp; accounts deliverable 2</span> <span class="chip">D-9 ↗</span></label>
+          <div class="offer">All ticked. Mark the task Done? <button class="btn" style="margin-left:auto">Mark Done</button></div>
+        </div>
+      </div>
+      <div class="note">Shown while every box is ticked and Status is not Done. There is no "Not yet" button: dismissing it would mean the app remembering who said no, which is a row keyed by a person. Untick a box and the offer goes away by itself.</div>
+    </div>
+
+    <div class="arrow">→</div>
+
+    <!-- 4. Done -->
+    <div class="col">
+      <div class="head" style="color: #15803d;">4 · After Mark Done</div>
+      <div class="panel">
+        <div class="bell">My tasks <span class="badge">2</span></div>
+        <div class="card done">
+          <div class="card-head"><span class="pill done">done</span><span class="where">Sprint 1</span></div>
+          <div class="title">Token refresh on the auth API</div>
+          <div class="prog"><span class="track"><span class="fill" style="width:100%"></span></span><span class="count">4/4 subtasks</span></div>
+          <div class="foot"><span>Status set to Done</span><button class="btn ghost" style="margin-left:auto">Undo</button></div>
+        </div>
+      </div>
+      <div class="note">One write: the row's Status cell becomes "Done", exactly as if typed. The bell drops 3 → 2 and stops ringing for this row. Undo puts back what the cell said before. The card folds to its title; the subtasks are still in the file.</div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>
