@@ -1034,12 +1034,37 @@ function fillTip(el) {
   layer.textContent = "";
   layer.className = `tip-layer ${body ? "tip-panel" : "tip-pill"}`;
   if (!body) {
-    layer.textContent = head;
+    pillLines(layer, head);
     return;
   }
   layer.appendChild(element("span", "tip-head", head));
   layer.appendChild(element("span", "tip-body", body));
   if (meta) layer.appendChild(element("span", "tip-meta", meta));
+}
+
+// A pill keeps the structure its `title` was written with: a hint of several
+// lines leads with its first one in bold -- the phase name, the node's label --
+// and a blank line becomes a hairline, so a date range and a challenge note do
+// not run together. One line stays one plain line. No text is rewritten.
+function pillLines(layer, text) {
+  const lines = text.split("\n");
+  if (lines.length < 2) {
+    layer.textContent = text;
+    return;
+  }
+  layer.appendChild(element("span", "tip-lead", lines[0]));
+  let run = [];
+  const flush = () => {
+    if (run.length) layer.appendChild(element("span", "tip-line", run.join("\n")));
+    run = [];
+  };
+  for (const line of lines.slice(1)) {
+    if (line.trim() === "") {
+      flush();
+      layer.appendChild(element("span", "tip-rule"));
+    } else run.push(line);
+  }
+  flush();
 }
 
 // Centred above, flipped under when the target is against the top of the
@@ -4473,7 +4498,7 @@ function phaseRow(phase, warned) {
 
   row.appendChild(statusCell(phase));
 
-  row.appendChild(element("td", "muted", phase.end_date ? longDate(phase.end_date) : "unscheduled"));
+  row.appendChild(element("td", "muted phase-ends", phase.end_date ? longDate(phase.end_date) : "unscheduled"));
 
   const actionCell = element("td");
   // The same ✕ the checkpoint row beside it has always used, rather than the word

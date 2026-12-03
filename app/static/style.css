@@ -1190,6 +1190,65 @@ textarea:focus {
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 input[type="number"] { width: 90px; }
 
+/* The dropdown's closed box, drawn by the app rather than the OS: the same edge,
+   radius and focus ring as a text field, and a chevron of its own. The chevron
+   is two gradients rather than an SVG `url()` -- an inline SVG needs its
+   namespace URL, and no frontend file names an external origin. Nothing here
+   sets `display`, so the `[hidden]` trap has nothing to catch. */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 28px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 52%, calc(100% - 10px) 52%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+select:hover:not(:disabled) { border-color: var(--ink-3); }
+select:disabled { cursor: default; opacity: 0.6; }
+
+/* The open list. Chrome and Edge 135+ let a page style it (`base-select`);
+   everywhere else keeps the OS list under the styled box above, which is a
+   degradation and not a break. The list is the same surface as the calendar:
+   white, rounded, a soft shadow, the picked row in the accent's soft fill. */
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  select { background-image: none; padding-right: 9px; }
+  select { justify-content: space-between; align-items: center; }
+  select::picker-icon {
+    content: "";
+    width: 6px;
+    height: 6px;
+    margin-left: 10px;
+    align-self: center;
+    border-right: 1.5px solid var(--muted);
+    border-bottom: 1.5px solid var(--muted);
+    transform: translateY(-1px) rotate(45deg);
+    transition: transform 0.12s ease;
+  }
+  select:open::picker-icon { transform: translateY(2px) rotate(225deg); }
+  ::picker(select) {
+    margin-top: 4px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    box-shadow: 0 2px 4px rgba(24, 24, 27, 0.05), 0 14px 32px -10px rgba(24, 24, 27, 0.28);
+  }
+  select option {
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    color: var(--ink);
+  }
+  select option:hover, select option:focus-visible { background: var(--hover); outline: none; }
+  select option:checked { background: var(--accent-soft); color: var(--accent-hover); font-weight: 600; }
+  select option::checkmark { display: none; }
+}
+
 /* Three weights, which the app had none of: the plain button, the one action a
    surface is actually for, and a button whose job is to be findable but not
    read as an offer. `Delete` looked exactly like `New project` before this. */
@@ -1257,9 +1316,9 @@ button:disabled:hover { background: var(--surface); }
 .tip-layer.is-shown { opacity: 1; transform: translateY(0); }
 
 .tip-layer.tip-pill {
-  max-width: 240px;
-  padding: 5px 9px;
-  border-radius: 5px;
+  max-width: 280px;
+  padding: 6px 10px;
+  border-radius: 6px;
   background: var(--ink);
   color: #fafafa;
   font-size: 12px;
@@ -1269,6 +1328,11 @@ button:disabled:hover { background: var(--surface); }
   white-space: pre-line;
   box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.55);
 }
+
+/* A multi-line pill: the first line leads, a blank line is a hairline. */
+.tip-pill .tip-lead { display: block; font-weight: 600; color: #fff; }
+.tip-pill .tip-line { display: block; color: #d4d4d8; }
+.tip-pill .tip-rule { display: block; height: 1px; margin: 5px 0; background: #3f3f46; }
 
 .tip-layer.tip-panel {
   width: 288px;
@@ -1353,7 +1417,7 @@ th.presence-held > .presence-badge,
 .sprint-row.presence-held > .presence-badge { top: 6px; transform: none; }
 
 td.presence-held input,
-td.presence-held select { background: var(--accent-soft); }
+td.presence-held select { background-color: var(--accent-soft); }
 /* Room for the badge, so a long name does not run underneath it. */
 td.presence-held input { padding-right: 26px; }
 .sprint-row.presence-held { background: var(--accent-soft); border-radius: var(--radius); }
@@ -2513,6 +2577,7 @@ table.deliverables tr.dragging .grip-handle { cursor: grabbing; }
 /* Narrower than the 100% every other cell control takes: the labels are short and
    a full-width select pushed the name column in for nothing. */
 #phase-table td.status-cell .status-select { width: auto; min-width: 96px; }
+#phase-table td.phase-ends { white-space: nowrap; }
 
 /* The tally beside the toggle, in its three states -- see `deliverableTally`.
    Plain is the count. Ready is a button, and the only one in this table that
