@@ -491,6 +491,11 @@ let state = {
     // now, so something has to tell "nothing against your name" from "not asked
     // yet" -- see `taskRinging`.
     asked: false,
+    // The task card's last write, for this page only and forgotten on reload:
+    // `saved` is the row that shows "saved", `undo` the Mark Done that can be
+    // taken back. Page memory, never stored -- not a record of who did what.
+    saved: "",
+    undo: null,
   },
   // The directory, for the `@` picker and the Everyone list. Read on demand.
   people: [],
@@ -2287,7 +2292,22 @@ function keepRinging(on) {
 
 function renderTaskPanel() {
   const panel = $("task-panel");
+  // A rebuild arrives from more than the card's own write -- a roadmap
+  // announcement after a deliverable tick redraws this too -- so the caret is
+  // carried across every one of them, not only the redraw the card asked for.
+  const held = document.activeElement && document.activeElement.dataset
+    && document.activeElement.dataset.taskFocus;
   panel.innerHTML = "";
+  try {
+    drawTaskPanel(panel);
+  } finally {
+    const twin = held
+      && panel.querySelector(`[data-task-focus="${CSS.escape(held)}"]`);
+    if (twin && !twin.disabled) twin.focus({ preventScroll: true });
+  }
+}
+
+function drawTaskPanel(panel) {
 
   // Mine and Everyone are a filter on the heading, not a second row of tabs
   // inside the first.
@@ -2413,28 +2433,22 @@ function taskCardText(className, text) {
   return node;
 }
 
-// A row is a way into the sprint file it came from -- the same move a late row
-// makes into a project. It reads; nothing here writes, and the Status cell stays
-// the file's to change. A `<div>` rather than a button, because a deliverable
-// chip or link drawn inside it is interactive in its own right.
+// A row is a way into the sprint file it came from, and -- for a table row --
+// the place to tick its subtasks and say it is done without opening that file.
+// Every write is the ordinary cell write the editor makes, quoting the cell as
+// the scan read it, so the markdown stays the one record and a card that went
+// stale is refused rather than merged. A list line carries no cell address and
+// stays read-only.
+//
+// The card opens the file only from its "Open in sprint" button: a tick landing
+// a page away from where it was made would be the four steps this replaces.
 function taskRow(row) {
   const card = element("div", `task-card is-${row.state}`);
-  card.tabIndex = 0;
-  card.setAttribute("role", "button");
-  card.title = `Open ${row.file}${row.section ? ` — ${row.section}` : ""}.`;
+  const writable = taskRowWritable(row);
   const open = async () => {
     closeTask();
     await openSprintFromTask(row.sprint);
     revealTaskRow(row);
-  };
-  card.onclick = (event) => {
-    if (event.target.closest("a, button")) return;
-    open();
-  };
-  card.onkeydown = (event) => {
-    if (event.target !== card || (event.key !== "Enter" && event.key !== " ")) return;
-    event.preventDefault();
-    open();
   };
 
   const head = element("div", "task-card-head");
@@ -2448,6 +2462,7 @@ function taskRow(row) {
   card.appendChild(taskCardText("task-card-title", title || "(unnamed)"));
 
   const todos = items.filter((item) => item.kind === "todo");
+  const allTicked = todos.length > 0 && todos.every((item) => item.done);
   if (todos.length) {
     const done = todos.filter((item) => item.done).length;
     const progress = element("div", "task-card-progress");
@@ -2460,20 +2475,21 @@ function taskRow(row) {
     card.appendChild(progress);
   }
 
-  if (items.length) {
+  // A finished row folds to its title: the subtasks are still in the file, and
+  // a done card is what the fortnight did rather than what is left to do.
+  const undo = taskUndoFor(row);
+  if (items.length && row.state !== "done") {
     const list = element("div", "task-card-lines");
+    let todoAt = -1;
     for (const item of items.slice(0, TASK_CARD_LINES)) {
-      const line = element("div", `task-card-line is-${item.kind}`);
-      if (item.kind === "todo") {
-        line.classList.toggle("is-done", item.done);
-        line.appendChild(element("span", "task-card-box", item.done ? "☑" : "☐"));
-      }
-      line.appendChild(taskCardText("task-card-line-text", item.text));
-      list.appendChild(line);
+      if (item.kind === "todo") todoAt += 1;
+      list.appendChild(item.kind === "todo" && writable
+        ? taskCheckLine(row, item, todoAt)
+        : taskReadLine(item));
     }
     if (items.length > TASK_CARD_LINES) {
       list.appendChild(element("div", "task-card-more",
-        `+${items.length - TASK_CARD_LINES} more`));
+        `+${items.length - TASK_CARD_LINES} more — open the sprint file to see them`));
     }
     card.appendChild(list);
   }
@@ -2486,10 +2502,213 @@ function taskRow(row) {
     chip.append(element("span", "task-card-person-role", other.role), ` @${other.handle}`);
     meta.appendChild(chip);
   }
-  if (meta.childNodes.length) card.appendChild(meta);
+  if (meta.childNodes.length && row.state !== "done") card.appendChild(meta);
 
-  if (row.status) card.appendChild(element("div", "task-card-status", row.status));
+  if (row.status && row.state !== "done" && !undo) {
+    card.appendChild(element("div", "task-card-status", row.status));
+  }
+
+  // The offer, and only an offer: Status is written when somebody presses it,
+  // never inferred from the boxes. Nothing remembers a "not yet" -- that would be
+  // a row keyed by a person -- so it simply stays while every box is ticked.
+  if (writable && row.status_col >= 0 && allTicked && row.state !== "done") {
+    const offer = element("div", "task-card-offer");
+    offer.appendChild(element("span", "task-card-offer-text",
+      "All ticked. Mark the task Done?"));
+    const mark = element("button", "task-card-mark", "Mark Done");
+    mark.type = "button";
+    mark.dataset.taskFocus = `${taskRowKey(row)}:mark`;
+    mark.title = `Writes "Done" into this row's Status cell in ${row.file}.`;
+    mark.onclick = () => markTaskDone(row, mark);
+    offer.appendChild(mark);
+    card.appendChild(offer);
+  }
+
+  const foot = element("div", "task-card-foot");
+  const go = element("button", "task-card-open", "Open in sprint ↗");
+  go.type = "button";
+  go.title = `Open ${row.file}${row.section ? ` — ${row.section}` : ""}.`;
+  go.onclick = open;
+  foot.appendChild(go);
+  foot.appendChild(element("span", "spacer"));
+  if (undo) {
+    foot.appendChild(element("span", "task-card-saved", `Status set to ${undo.text}`));
+    const back = element("button", "task-card-undo", "Undo");
+    back.type = "button";
+    back.dataset.taskFocus = `${taskRowKey(row)}:undo`;
+    back.title = `Put the Status cell back to "${undo.was || "(empty)"}".`;
+    back.onclick = () => undoTaskStatus(row, undo, back);
+    foot.appendChild(back);
+  } else if (state.mine.saved === taskRowKey(row)) {
+    foot.appendChild(element("span", "task-card-saved", "saved"));
+  }
+  card.appendChild(foot);
   return card;
+}
+
+function taskReadLine(item) {
+  const line = element("div", `task-card-line is-${item.kind}`);
+  if (item.kind === "todo") {
+    line.classList.toggle("is-done", item.done);
+    line.appendChild(element("span", "task-card-box", item.done ? "☑" : "☐"));
+  }
+  line.appendChild(taskCardText("task-card-line-text", item.text));
+  return line;
+}
+
+// A real checkbox. A line naming a deliverable or checkpoint ticks that, the
+// same write a Sprint-tab tick makes, and the marker in every file follows; any
+// other line is a cell write of the Task cell with one box flipped.
+function taskCheckLine(row, item, todoAt) {
+  const line = element("label", "task-card-line is-todo is-live");
+  line.classList.toggle("is-done", item.done);
+  const box = element("input", "task-card-check");
+  box.type = "checkbox";
+  box.checked = item.done;
+  box.dataset.taskFocus = `${taskRowKey(row)}:${todoAt}`;
+  box.onchange = () => tickTaskLine(row, item, todoAt, box);
+  line.appendChild(box);
+  // A reference is drawn as a chip at the end rather than as its markdown: the
+  // box in front of it is that deliverable's tick, and the chip says whose.
+  const ref = DELIVERABLE_REF.exec(item.text);
+  const words = ref ? item.text.replace(ref[0], "").replace(/\s{2,}/g, " ").trim() : item.text;
+  line.appendChild(taskCardText("task-card-line-text", words));
+  if (ref) {
+    const kind = ref[1] || "D";
+    const chip = element("span", "task-card-ref", `${kind}-${ref[2] || ref[3]}`);
+    chip.title = kind === "M"
+      ? "A checkpoint. This box is the same tick as the Project tab's."
+      : "A deliverable. This box is the same tick as the Project tab's.";
+    line.appendChild(chip);
+  }
+  return line;
+}
+
+// What a card needs to write: a table it can name and the cell the task is in.
+function taskRowWritable(row) {
+  return Array.isArray(row.head) && row.row !== null && row.row !== undefined
+    && row.task_col >= 0;
+}
+
+function taskRowKey(row) {
+  return `${row.sprint}:${row.block}:${row.row}`;
+}
+
+function taskUndoFor(row) {
+  const undo = state.mine.undo;
+  return undo && undo.key === taskRowKey(row) ? undo : null;
+}
+
+// The Task cell with its `index`-th checkbox line flipped, every other byte as
+// it was. Counted the way `taskCellParts` counts -- the first non-empty line is
+// the title and never a box -- so the index a card drew is the line it writes.
+function toggleTaskTodo(text, index) {
+  const parts = String(text || "").split(/(<br\s*\/?>|\n)/i);
+  let seenTitle = false;
+  let todoAt = -1;
+  for (let at = 0; at < parts.length; at += 2) {
+    if (!parts[at].trim()) continue;
+    if (!seenTitle) {
+      seenTitle = true;
+      continue;
+    }
+    if (!TASK_LINE_TODO.test(parts[at])) continue;
+    todoAt += 1;
+    if (todoAt !== index) continue;
+    parts[at] = parts[at]
+      .replace(/\[([ xX])\]/, (_, mark) => (mark === " " ? "[x]" : "[ ]"))
+      .replace(/[☐☑]/u, (glyph) => (glyph === "☐" ? "☑" : "☐"));
+    return parts.join("");
+  }
+  return null;
+}
+
+// The one cell write every card action goes through.
+async function writeTaskCells(row, cells) {
+  const open = state.sprint && state.sprint.number;
+  if (open === row.sprint && sprintHasUnsavedWork()) {
+    throw new Error(`${row.file} is open with unsaved typing. Let it save, then tick here.`);
+  }
+  await api(`/api/sprints/${row.sprint}/cells`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      at: row.block,
+      head: row.head,
+      cells: cells.map((cell) => ({ r: row.row, ...cell })),
+    }),
+  });
+  // `pushMarks`'s reason: the open file's mtime moved under it, and its next
+  // autosave would be refused as a conflict.
+  if (open === row.sprint) {
+    await loadSprintFile(open);
+    renderSprintView();
+  }
+}
+
+async function tickTaskLine(row, item, todoAt, box) {
+  const done = box.checked;
+  const ref = DELIVERABLE_REF.exec(item.text);
+  box.disabled = true;
+  try {
+    if (ref) {
+      const kind = ref[1] || "D";
+      const id = Number(ref[2] || ref[3]);
+      await api(kind === "M" ? `/api/milestones/${id}` : `/api/deliverables/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(kind === "M" ? { achieved: done } : { done }),
+      });
+      await pushMarks(kind, id, done);
+    } else {
+      const text = toggleTaskTodo(row.task, todoAt);
+      if (text === null) throw new Error("That line is not in the cell any more.");
+      await writeTaskCells(row, [{ c: row.task_col, expect: row.task, text }]);
+    }
+    state.mine.saved = taskRowKey(row);
+    state.mine.undo = null;
+  } catch (failure) {
+    box.checked = !done;
+    showToast(taskWriteFailure(failure));
+  }
+  await refreshTaskCard(box.dataset.taskFocus);
+}
+
+async function markTaskDone(row, button) {
+  button.disabled = true;
+  try {
+    await writeTaskCells(row, [{ c: row.status_col, expect: row.status, text: "Done" }]);
+    state.mine.undo = { key: taskRowKey(row), was: row.status, text: "Done" };
+    state.mine.saved = "";
+  } catch (failure) {
+    showToast(taskWriteFailure(failure));
+  }
+  await refreshTaskCard(`${taskRowKey(row)}:undo`);
+}
+
+async function undoTaskStatus(row, undo, button) {
+  button.disabled = true;
+  try {
+    await writeTaskCells(row, [{ c: row.status_col, expect: row.status, text: undo.was }]);
+  } catch (failure) {
+    showToast(taskWriteFailure(failure));
+  }
+  state.mine.undo = null;
+  await refreshTaskCard(`${taskRowKey(row)}:mark`);
+}
+
+function taskWriteFailure(failure) {
+  return failure.status === 409
+    ? "Somebody changed that row since it was read. The card has been refreshed — try again."
+    : `Not saved: ${failure.message}`;
+}
+
+// Re-read and redraw, then put the caret back where it was. The panel is rebuilt
+// from scratch, so without this a Tab-and-Space run across the boxes would drop
+// to the page body after every tick.
+async function refreshTaskCard(focusKey) {
+  await refreshMine();
+  const target = focusKey
+    && document.querySelector(`[data-task-focus="${CSS.escape(focusKey)}"]`);
+  if (target && !target.disabled) target.focus();
 }
 
 // The Sprint tab, on the file the row came from. A tab switch rather than a
@@ -2668,6 +2887,11 @@ async function loadGraph() {
 const isScheduled = (phase) => Boolean(phase.start_date && phase.end_date);
 
 function renderProjectView() {
+  // Every field below is rebuilt, so the one the caret is in is replaced by a
+  // twin that is not focused. Tab from Weeks to Points saves Weeks, the save
+  // redraws, and the caret would land on the page body. Remember the field by its
+  // presence key (or, for a control with none, its focus key) and put the caret back.
+  const held = heldField();
   renderTopbar();
   renderProjectFields();
   renderSettingsFields();
@@ -2691,6 +2915,29 @@ function renderProjectView() {
   // than re-read, so panning the window costs nothing: `loadPlan` is what asks
   // the server again, because a write is what changes the answer.
   drawBlame();
+  restoreHeldField(held);
+}
+
+function heldField() {
+  const node = document.activeElement;
+  const key = node && node.dataset && (node.dataset.presence || node.dataset.focusKey);
+  if (!key) return null;
+  const caret = typeof node.selectionStart === "number"
+    ? { start: node.selectionStart, end: node.selectionEnd } : null;
+  return { key, node, caret };
+}
+
+function restoreHeldField(held) {
+  if (!held || held.node.isConnected) return;
+  const name = CSS.escape(held.key);
+  const twin = document.querySelector(`[data-presence="${name}"], [data-focus-key="${name}"]`);
+  if (!twin || twin.disabled) return;
+  twin.focus({ preventScroll: true });
+  if (held.caret && typeof twin.setSelectionRange === "function") {
+    try {
+      twin.setSelectionRange(held.caret.start, held.caret.end);
+    } catch (_) { /* number and date inputs have no caret to set */ }
+  }
 }
 
 function renderUnscheduled() {
@@ -3931,6 +4178,7 @@ function statusCell(phase) {
     select.appendChild(option);
   }
   select.value = phase.status;
+  select.dataset.focusKey = `phase:${phase.id}:status`;
   select.title = "Set by hand. Nothing moves this for you.";
   select.onchange = () => savePhase(phase.id,
     { status: select.value, expect: { status: phase.status } });
@@ -4063,6 +4311,7 @@ function deliverableRow(phase) {
     tick.type = "checkbox";
     tick.checked = Boolean(deliverable.done);
     tick.title = deliverable.done ? "Done" : "Still ongoing";
+    tick.dataset.focusKey = `deliverable:${deliverable.id}:done`;
     tick.onchange = () => saveDeliverableTick(deliverable.id, tick.checked);
     tickCell.appendChild(tick);
     line.appendChild(tickCell);

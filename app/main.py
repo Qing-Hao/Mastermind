@@ -2641,7 +2641,8 @@ def row_people(row, head, person_columns, status_at, section, handles):
     Remarks, say -- carries an empty `role` rather than being dropped: it is
     still somebody's name on somebody's work.
     """
-    task = next((cell.strip() for cell in row if cell.strip()), "")
+    task_col = next((index for index, cell in enumerate(row) if cell.strip()), -1)
+    task = row[task_col].strip() if task_col >= 0 else ""
     status = row[status_at].strip() if 0 <= status_at < len(row) else ""
     state = task_state(status)
 
@@ -2659,6 +2660,7 @@ def row_people(row, head, person_columns, status_at, section, handles):
     return [
         {"handle": handle, "role": role, "task": task, "section": section,
          "status": status, "state": state, "points": points, "priority": priority,
+         "task_col": task_col, "status_col": status_at,
          "others": [{"handle": other, "role": other_role}
                     for other, other_role in seen.items()
                     if other != handle and other_role]}
@@ -2690,6 +2692,11 @@ def sprint_task_people(text, handles):
     Repeats are kept. One person on two rows is two entries, and what that means
     is the caller's to decide.
 
+    A table row also carries `head`, `task_col` and `status_col`: the address a
+    task card needs to tick a subtask or set Status through the ordinary cell
+    write (`PATCH /api/sprints/{number}/cells`), quoting the cell it read. A list
+    line carries -1 and None, and its card stays read-only.
+
     `block` and `row` point a task card at its row in the editor. Both are
     positions, so they are only as fresh as the scan: a block inserted above
     moves them, and the card then lands on the file with nothing flashed.
@@ -2712,7 +2719,8 @@ def sprint_task_people(text, handles):
                 continue
             status_at = head.index(STATUS_COLUMN) if STATUS_COLUMN in head else -1
             for number, row in enumerate(table["rows"]):
-                found.extend({**entry, "block": at, "row": number}
+                found.extend({**entry, "block": at, "row": number,
+                              "head": list(table["head"])}
                              for entry in row_people(row, head, person_columns,
                                                      status_at, section, handles))
             continue
@@ -2735,6 +2743,7 @@ def sprint_task_people(text, handles):
                               "section": section, "status": status,
                               "state": task_state(status), "points": "",
                               "priority": "", "others": [],
+                              "task_col": -1, "status_col": -1, "head": None,
                               "block": at, "row": None})
     return found
 

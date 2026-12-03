@@ -6116,6 +6116,45 @@ def test_the_scan_names_the_block_and_row_a_card_jumps_to(client, realm, sprints
     assert line["row"] is None
 
 
+def test_a_task_card_can_write_its_own_cells(client, realm, sprints):
+    """The card's address is enough for the ordinary cell write, and nothing more.
+
+    A subtask tick and Mark Done are both `PATCH .../cells` quoting what the scan
+    read, so the file stays the one record and a stale card is refused, not merged.
+    """
+    client.put("/api/sso", json={"issuer": STUB_ISSUER, "client_id": "mastermind",
+                                 "identity_claim": "preferred_username",
+                                 "allowlist": "qinghao", "mode": "allowlist"})
+    table = WORK_TABLE.replace(
+        "| Auth API | @qinghao |",
+        "| **Auth API**<br>- [x] endpoint<br>- [ ] retry | @qinghao |")
+    write_sprint(sprints, "01.md", table + "\n## Done list\n\n- [ ] @qinghao wrote it up\n")
+
+    rows = client.get("/api/mine?handle=qinghao").json()["rows"]
+    auth = next(row for row in rows if row["task"].startswith("**Auth API**"))
+    assert auth["head"][0] == "Task" and auth["task_col"] == 0
+    assert auth["head"][auth["status_col"]] == "Status"
+    line = next(row for row in rows if "wrote it up" in row["task"])
+    assert (line["head"], line["task_col"], line["status_col"]) == (None, -1, -1)
+
+    ticked = auth["task"].replace("- [ ] retry", "- [x] retry")
+    done = client.patch("/api/sprints/1/cells", json={
+        "at": auth["block"], "head": auth["head"], "cells": [
+            {"r": auth["row"], "c": auth["task_col"], "expect": auth["task"], "text": ticked},
+            {"r": auth["row"], "c": auth["status_col"], "expect": auth["status"],
+             "text": "Done"},
+        ]})
+    assert done.status_code == 200
+    after = next(row for row in client.get("/api/mine?handle=qinghao").json()["rows"]
+                 if row["task"].startswith("**Auth API**"))
+    assert after["state"] == "done" and "- [x] retry" in after["task"]
+
+    stale = client.patch("/api/sprints/1/cells", json={
+        "at": auth["block"], "head": auth["head"], "cells": [
+            {"r": auth["row"], "c": auth["task_col"], "expect": auth["task"], "text": "x"}]})
+    assert stale.status_code == 409
+
+
 def test_no_deliverable_ever_gains_an_assignee(client, realm, sprints):
     """Assignment is markdown. Non-negotiable 4 is untouched by any of this."""
     project = make_project(client)

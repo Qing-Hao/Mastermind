@@ -748,10 +748,8 @@
   background: #f7f7fe;
   font-size: 12.5px;
   color: var(--ink-2);
-  cursor: pointer;
 }
-.task-card:hover { background: #eeeffc; border-color: #cfd4f5; border-left-color: #6366f1; }
-.task-card:focus-visible { outline: 2px solid #6366f1; outline-offset: 1px; }
+.task-card:hover { border-color: #cfd4f5; border-left-color: #6366f1; }
 .task-card.is-blocked { border-left-color: #f87171; }
 .task-card.is-done { border-left-color: #86efac; }
 
@@ -792,6 +790,86 @@
 .task-card-box { flex: 0 0 auto; color: #6366f1; }
 .task-card-line.is-done .task-card-box { color: #16a34a; }
 .task-card-more { padding-left: 4px; font-size: 11px; color: var(--muted); }
+
+/* A tickable line: the whole row is the label, so the hit area is the text too. */
+/* A <label>, and the global `label` rule stacks its children for form fields --
+   so the row direction, size and weight are set back here. */
+.task-card-line.is-live {
+  flex-direction: row;
+  gap: 6px;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+  align-items: center;
+  margin: 0 -4px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.task-card-line.is-live:hover { background: #eef0fd; }
+.task-card-check {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: #6366f1;
+  cursor: pointer;
+}
+.task-card-check:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+.task-card-check:disabled { cursor: progress; }
+
+.task-card-offer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #bbf7d0;
+  border-radius: var(--radius);
+  background: #ecfdf3;
+  font-size: 12px;
+  color: #166534;
+}
+.task-card-offer-text { flex: 1; }
+.task-card-mark {
+  flex: none;
+  padding: 3px 10px;
+  border: 1px solid #16a34a;
+  border-radius: var(--radius);
+  background: #16a34a;
+  font: inherit;
+  font-weight: 600;
+  color: #fff;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.task-card-mark:hover { background: #15803d; border-color: #15803d; }
+.task-card-mark:focus-visible { outline: 2px solid #16a34a; outline-offset: 2px; }
+
+.task-card-foot { display: flex; align-items: center; gap: 8px; font-size: 11.5px; }
+.task-card-open,
+.task-card-undo {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+.task-card-open:hover,
+.task-card-undo:hover { color: var(--accent-hover); text-decoration: underline; }
+.task-card-saved { color: var(--muted); }
+.task-card-ref {
+  flex: none;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
 
 .task-card-meta { display: flex; flex-wrap: wrap; gap: 4px; }
 .task-card-chip {
