@@ -795,6 +795,26 @@ def test_portfolio_returns_every_project_and_phase(client):
     assert {p["project_id"] for p in portfolio["phases"]} == {first["id"], second["id"]}
 
 
+def test_portfolio_marks_a_phase_overdue_exactly_when_v6_fires(client):
+    """The folded lane's red block is V6 read per phase, not a rule of its own.
+
+    Past its end and not done is overdue; done is never overdue however late it
+    finished; a phase still running or still ahead is not. Nothing is stored.
+    """
+    project = make_project(client, "Payments", "2020-01-06")
+    late = make_phase(client, project["id"], "Late", "2020-01-06", 2, 5)
+    closed = make_phase(client, project["id"], "Closed", "2020-01-20", 2, 5)
+    client.put(f"/api/phases/{closed['id']}", json={"status": "done"})
+    ahead = make_phase(client, project["id"], "Ahead", "2099-01-05", 2, 5)
+
+    flags = {phase["id"]: phase["overdue"]
+             for phase in client.get("/api/portfolio").json()["phases"]}
+    assert flags == {late["id"]: True, closed["id"]: False, ahead["id"]: False}
+    v6 = {warning["phase_id"] for warning in plan_of(client, project["id"])["warnings"]
+          if warning["rule"] == "V6"}
+    assert v6 == {late["id"]}
+
+
 def test_portfolio_carries_each_project_span_and_totals(client):
     """The swimlane title's content: the project's own dates, counts and stage."""
     project = make_project(client, "Payments", "2026-01-05")

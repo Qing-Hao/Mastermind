@@ -43,6 +43,7 @@ from app.validation import (
     UNSCHEDULED,
     as_date,
     as_optional_date,
+    check_phase_overdue,
     completion_fraction,
     deliverable_progress,
     find_dependency_cycle,
@@ -1666,6 +1667,9 @@ def read_portfolio():
     chart draws phases, so the project's own dates -- the question this tab
     exists to answer -- were the one thing on it that could not be read anywhere.
 
+    Each scheduled phase carries `overdue`: whether V6 fires for it today. The
+    folded lane draws it red; nothing else reads it, and nothing is stored.
+
     `milestones` is every dated checkpoint on a committed project, flat and
     carrying `project_id`, so the chart can draw the same diamonds the project
     timeline does. Same rule as `phases`: dated only.
@@ -1674,7 +1678,13 @@ def read_portfolio():
     committed = {project["id"] for project in projects}
     phases = [phase for phase in db.list_all_phases()
               if phase["project_id"] in committed]
+    today = date.today()
     scheduled = [with_end_date(phase) for phase in phases if is_scheduled(phase)]
+    # V6, read per phase so the folded lane can draw an overdue block red. The
+    # rule's own function decides it -- the chart repeats a warning the Project
+    # tab already gives, it does not hold a second copy of when one fires.
+    for phase in scheduled:
+        phase["overdue"] = check_phase_overdue(phase, today) is not None
 
     owned = {}
     for phase in phases:
@@ -1690,7 +1700,7 @@ def read_portfolio():
     # The ladder reads checkpoints since the milestone work, so the swimlane
     # stage has to be derived from them as well -- a lane claiming `planning`
     # while the picker says `done` would be two answers to one question.
-    with_derived_stage(projects, owned, deliverables, milestones, date.today())
+    with_derived_stage(projects, owned, deliverables, milestones, today)
     # So a swimlane's dot can tell a delivered project from a cancelled one, the
     # same as the picker and the top bar.
     with_milestone_tally(projects, milestones)

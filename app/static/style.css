@@ -2891,26 +2891,65 @@ table.deliverables tr.dragging .grip-handle { cursor: grabbing; }
 .lane-chevron { padding: 0 2px; }
 .lane-twisty:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
 
-/* Not a phase, so it wears none of the `status-` colours: the track is neutral
-   and the fill is how much of the work is ticked off. A project naming no
-   deliverables gets no fill at all rather than an empty one -- there is no
-   honest fraction of nothing, which is why the tally is never divided. */
-.bar.lane-summary {
+/* The folded lane: one row, every phase a block at its own dates (see
+   `lanePhaseStrip`). Data colours, the same three a phase bar wears, plus V6's
+   red for a phase past its end and not Done -- the `bar-warn` red, so the two
+   charts mean one thing by it. Blocks are absolutely placed in one row, which is
+   why they are not `.bar`: `fitBarText` and the drag code read that class. */
+.lane-strip {
   position: relative;
-  background: #eceff1;
-  color: #37474f;
+  height: 24px;
+  margin-bottom: 4px;
 }
-.bar-fill {
+.lane-seg {
   position: absolute;
-  left: 0;
   top: 0;
-  bottom: 0;
-  background: #90caf9;
-  /* The bar's own padding must not inset the fill: it measures a fraction of
-     the span, and 6px of either end would be a lie at the 22px/week floor. */
-  border-radius: 3px 0 0 3px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px;
+  border-radius: 3px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 20px;
+  cursor: default;
 }
-/* Above the fill, which is absolutely positioned and would otherwise cover it. */
+.lane-seg-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.lane-seg.seg-planned { background: #90caf9; color: #0d47a1; }
+.lane-seg.seg-in_progress { background: #a5d6a7; color: #1b5e20; }
+.lane-seg.seg-done { background: #cfd8dc; color: #546e7a; }
+.lane-seg.seg-overdue {
+  background: #fde2e2;
+  color: #b00020;
+  box-shadow: inset 0 0 0 2px #b00020;
+  font-weight: 600;
+}
+.lane-seg.clip-start { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 2px dotted #546e7a; }
+.lane-seg.clip-end { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: 2px dotted #546e7a; }
+.lane-seg .challenge-tag { flex: none; margin: 0; }
+.lane-now {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 0;
+  border-left: 2px solid #1a1a1a;
+  z-index: 1;
+  pointer-events: none;
+}
+.lane-end {
+  position: absolute;
+  top: 0;
+  font-size: 11.5px;
+  line-height: 24px;
+  color: var(--muted);
+  white-space: nowrap;
+  background: var(--surface);
+  padding: 0 3px;
+}
+.lane-end.is-late { color: #b00020; font-weight: 600; }
+/* Above anything absolutely placed inside a bar. */
 .bar-text { position: relative; }
 /* A Portfolio bar too short for its own text prints it beside the bar instead of
    clipping it to a letter. Set by `fitBarText` only where there is room. */

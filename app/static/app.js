@@ -5220,49 +5220,104 @@ function laneTwisty(project, open, hue) {
   return twisty;
 }
 
-// The whole project as one bar: its own span, filled to how much of the work is
-// ticked off. It is the collapsed lane's only row, and it is **not draggable** --
-// a drag on this chart moves one phase to a date, and there is nothing honest for
-// a drop on a summary to write. Open the lane to move something.
+// The folded lane: every phase of the project as one block, at its own dates,
+// on a single row -- so the today line cuts through the phase the project is in,
+// and a phase whose end has passed without being Done is red. The three things
+// management asks of a row: which phase, are we behind, what is challenged.
 //
-// The span comes off the payload, never from the bars on screen: a lane only
-// draws the phases inside the current window, so measuring those would make one
-// project report a different length depending on where the chart is scrolled.
-// Placed by `placeBar`, so a span running off either end of the window keeps the
-// dotted clip edge every other bar uses.
-function laneSummaryBar(project, view) {
-  const bar = element("div", "bar lane-summary");
-  placeBar(bar,
-    daysBetween(view.origin, parseDate(project.span_start)),
-    daysBetween(view.origin, parseDate(project.span_end)), view);
+// Not draggable, for the summary bar's old reason: a drag on this chart moves
+// one phase, and the folded row is a reading, not a handle. Open the lane to move
+// something. Red is V6 as the server decided it (`phase.overdue`), never a second
+// copy of the rule here, and it is the only warning colour on the row -- a
+// planned phase the calendar has already entered stays blue on purpose.
+//
+// The deliverable fraction the old bar was filled with now lives in each block's
+// hover: it says how much is ticked, which is not when, and the row is about when.
+function lanePhaseStrip(project, phases, view) {
+  const strip = element("div", "lane-strip");
+  const facts = `${laneSummary(project)}\n${completionNote(project)}`;
+  const ordered = [...phases].sort((one, two) =>
+    one.start_date.localeCompare(two.start_date));
+  for (const phase of ordered) {
+    const { from, to } = phaseSpan(phase, view);
+    const left = Math.max(from, 0);
+    const right = Math.min(to, view.totalDays);
+    if (right <= left) continue;
+    const kind = phase.overdue ? "overdue" : phase.status;
+    const block = element("div", `lane-seg seg-${kind}`);
+    block.style.left = `${left * view.pxPerDay}px`;
+    // A hairline of gap between neighbours, so two blocks of one colour still
+    // read as two phases.
+    block.style.width = `${Math.max((right - left) * view.pxPerDay - 2, 2)}px`;
+    block.classList.toggle("clip-start", from < 0);
+    block.classList.toggle("clip-end", to > view.totalDays);
 
-  // A project with no phases has no frame to measure against, so it draws no
-  // fill at all rather than an empty one -- the server sends `null`, never 0,
-  // and the difference is the whole point. A lane only exists where a phase is
-  // on screen, so this is the belt to the payload's braces.
-  const filled = project.completion;
-  if (filled !== null && filled !== undefined) {
-    const fill = element("div", "bar-fill");
-    fill.style.width = `${filled * 100}%`;
-    bar.appendChild(fill);
-  }
-  bar.appendChild(element("span", "bar-text", filled === null
-    ? `${project.phase_count} phase(s) · nothing to measure`
-    : `${percentText(filled)} · ${project.phases_done}/${project.phase_count} phases`
-      + ` · ${project.deliverables_done}/${project.deliverables_total} delivered`));
+    const challenge = phaseChallenge(phase);
+    if (challenge) block.appendChild(challengeTag("", "span"));
+    block.appendChild(element("span", "lane-seg-name", phase.name));
 
-  bar.title = `${laneSummary(project)}\n${completionNote(project)}`
-    + "\n\nOpen the lane to move a phase.";
-  // The folded lane cannot show which bar raised what, so it counts them -- every
-  // phase, dated or not, read off the payload rather than the bars on screen.
-  const raised = project.challenges || [];
-  if (raised.length) {
-    bar.insertBefore(challengeTag(String(raised.length), "span"), bar.lastChild);
-    bar.title += "\n\nChallenges:\n"
-      + raised.map((one) => `  ${one.name} — ${one.challenge}`).join("\n");
+    const said = phase.overdue
+      ? `ended ${longDate(phase.last_weekday || phase.end_date)}, not Done`
+      : STATUS_LABEL[phase.status] || phase.status;
+    block.title = `${phase.name}\n${longDate(phase.start_date)} → `
+      + `${longDate(phase.last_weekday || phase.end_date)} · ${said}`
+      + (challenge ? `\n\nChallenge: ${challenge}` : "")
+      + `\n\n${facts}\n\nOpen the lane to move a phase.`;
+    strip.appendChild(block);
   }
-  return bar;
+
+  // The today line runs under the lanes, so on a solid block it would vanish
+  // exactly where it matters. The strip draws its own short stroke over itself.
+  const now = daysBetween(view.origin, parseDate(todayISO()));
+  if (now >= 0 && now < view.totalDays) {
+    const cut = element("span", "lane-now");
+    cut.style.left = `${now * view.pxPerDay}px`;
+    strip.appendChild(cut);
+  }
+
+  // Where the project lands, said at the end of the row. Read off the payload's
+  // span, never the blocks on screen, for `laneSummary`'s reason. Red when any
+  // phase of the project -- drawn or not -- is overdue.
+  if (project.span_end) {
+    const end = daysBetween(view.origin, parseDate(project.span_end));
+    if (end >= 0 && end <= view.totalDays) {
+      const late = state.portfolio.phases.some((phase) =>
+        phase.project_id === project.id && phase.overdue);
+      const tag = element("span", `lane-end${late ? " is-late" : ""}`,
+        `ends ${longDate(project.span_end)}`);
+      // After the last block when it fits; otherwise before the first, so a
+      // project ending near the window's edge does not lose its date off it.
+      // The width is estimated from the text because the tag is not laid out yet.
+      const wide = tag.textContent.length * 6.6 + 12;
+      const after = end * view.pxPerDay + 6;
+      const first = Math.max(0, Math.min(...phases.map((phase) =>
+        phaseSpan(phase, view).from)));
+      if (after + wide <= view.totalDays * view.pxPerDay) {
+        tag.style.left = `${after}px`;
+      } else if (first * view.pxPerDay >= wide + 6) {
+        tag.style.left = `${first * view.pxPerDay - wide - 6}px`;
+        tag.classList.add("is-before");
+      } else {
+        tag.style.left = `${after}px`;
+      }
+      tag.title = late
+        ? "A phase of this project has passed its end without being marked Done."
+        : "The project's last phase end.";
+      strip.appendChild(tag);
+    }
+  }
+  return strip;
 }
+
+// "14 Dec 2026": the one way a date is written for reading, day first and the
+// month as a word, so nobody's browser locale decides which number is the day.
+function longDate(iso) {
+  if (!iso) return "";
+  const day = parseDate(iso);
+  return `${day.getDate()} ${MONTH_SHORT[day.getMonth()]} ${day.getFullYear()}`;
+}
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // Who answers for the project, under its rung. Empty says so: the Portfolio
 // draws committed work only, and a gap there is worth seeing (amendment 10).
@@ -5673,7 +5728,7 @@ function renderPortfolio() {
       // with one mark per row and nothing to stack -- "the cheap way back if a
       // compact all-checkpoints strip is ever wanted". This is it, and the sweep
       // below has a real input again.
-      rows.appendChild(laneSummaryBar(project, view));
+      rows.appendChild(lanePhaseStrip(project, own, view));
       if (marks.length) rows.appendChild(milestoneLane(marks));
     } else {
       for (const row of mergePlanRows(own, checkpoints.get(project.id))) {
