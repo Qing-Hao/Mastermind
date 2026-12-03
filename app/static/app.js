@@ -1530,8 +1530,7 @@ function pinRow(view) {
   const row = element("div", "ruler-row ruler-pins");
   const lines = [];
   for (const pin of placed) {
-    const label = `${pin.label} ${parseDate(pin.date).toLocaleDateString(
-      undefined, { day: "numeric", month: "short", year: "numeric" })}`;
+    const label = `${pin.label} ${longDate(pin.date)}`;
     const flag = element("div", "ruler-pin", label);
     flag.title = `${pin.title}: ${pin.date}`;
     // The end date is exclusive -- the day after the last day -- so the pin
@@ -1539,9 +1538,8 @@ function pinRow(view) {
     // which is what a customer reading a screenshot takes "End" to mean.
     if (pin.lastWeekday) {
       flag.appendChild(element("span", "pin-last",
-        ` · last working day ${parseDate(pin.lastWeekday).toLocaleDateString(
-          undefined, { weekday: "short", day: "numeric", month: "short" })}`));
-      flag.title += `\nLast working day: ${pin.lastWeekday} (weekends skipped, `
+        ` · last working day ${weekdayDate(pin.lastWeekday)}`));
+      flag.title += `\nLast working day: ${longDate(pin.lastWeekday)} (weekends skipped, `
         + "holidays not known)";
     }
     const inward = pin.side === "end" && (!start || pin.x - start.x >= PIN_PAIR_PX);
@@ -1751,8 +1749,8 @@ function renderWindowBar(container) {
   const last = addDays(origin, weeks * 7 - 1);
   if (period) container.appendChild(element("span", "window-period", periodLabel(period)));
   const range = element("span", "window-range",
-    `${origin.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`
-    + ` – ${last.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`
+    `${longDate(formatDate(origin))}`
+    + ` – ${longDate(formatDate(last))}`
     + ` (${weeks} weeks)`);
   container.appendChild(range);
 
@@ -2196,7 +2194,7 @@ function renderTopbar() {
   // the swimlane title's own rule, and `span_*` is `""` on whichever half is
   // unscheduled, so a half-dated project still reports the half it has.
   const dates = project.span_start && project.span_end
-    ? `${project.span_start} → ${project.span_end}`
+    ? `${longDate(project.span_start)} → ${longDate(project.span_end)}`
     : "no dates yet";
   const facts = [
     project.track || "no track",
@@ -3954,9 +3952,9 @@ function phaseBar(phase, view, isWarned) {
   const bar = element("div", `bar status-${phase.status}${isWarned ? " bar-warn" : ""}`);
   bar.dataset.shiftKey = `phase:${phase.id}`;  // what `slideFrom` follows across a redraw
   placeBar(bar, from, to, view);
-  bar.title = `${phase.name}: ${phase.start_date} to ${phase.end_date} `
+  bar.title = `${phase.name}: ${longDate(phase.start_date)} to ${longDate(phase.end_date)} `
     + `(${phase.duration_weeks}w, ${phase.effort_points} pts)`
-    + (phase.last_weekday ? `\nLast working day: ${phase.last_weekday}` : "");
+    + (phase.last_weekday ? `\nLast working day: ${longDate(phase.last_weekday)}` : "");
   // A raised challenge is a tag inside the bar and its text on the hover. The
   // bar keeps its status colour and gains no outline -- an outline is a rule's
   // warning, and a challenge is not a rule (amendment 10). The flag alone, no
@@ -4016,7 +4014,7 @@ function milestoneLane(marks) {
       `milestone-mark${milestone.achieved ? " reached" : ""}`);
     mark.style.left = `${x}px`;
     mark.dataset.shiftKey = `milestone:${milestone.id}`;
-    mark.title = `${milestone.name}${milestone.target_date ? ` — ${milestone.target_date}` : ""}`
+    mark.title = `${milestone.name}${milestone.target_date ? ` — ${longDate(milestone.target_date)}` : ""}`
       + (milestone.achieved ? " (reached)" : "");
     mark.appendChild(element("span", "milestone-diamond"));
     mark.appendChild(element("span", "milestone-label", milestone.name));
@@ -4475,7 +4473,7 @@ function phaseRow(phase, warned) {
 
   row.appendChild(statusCell(phase));
 
-  row.appendChild(element("td", "muted", phase.end_date || "unscheduled"));
+  row.appendChild(element("td", "muted", phase.end_date ? longDate(phase.end_date) : "unscheduled"));
 
   const actionCell = element("td");
   // The same ✕ the checkpoint row beside it has always used, rather than the word
@@ -6223,7 +6221,7 @@ function fitBarText(root) {
 // chart. `validation.project_span` owns the arithmetic.
 function laneSummary(project) {
   const dates = project.span_start && project.span_end
-    ? `${project.span_start} → ${project.span_end}`
+    ? `${longDate(project.span_start)} → ${longDate(project.span_end)}`
     : "no dates yet";
   return `${project.name}\n${dates} · ${project.phase_count} phase(s) · `
     + `${project.total_points} pts\n${STAGE_BADGE[project.derived_stage] || ""} `
@@ -6252,7 +6250,7 @@ function renderTray(body, view) {
     }
     if (entry.start_date) {
       chip.appendChild(element("span", "tray-note",
-        `starts ${entry.start_date} — dropping moves it`));
+        `starts ${longDate(entry.start_date)} — dropping moves it`));
     }
     chip.title = `${entry.project_name}\n`
       + entry.phases.map((phase) =>
@@ -6299,9 +6297,9 @@ function hideDragPill() {
 // Monday deliberately is the only reason to hold it -- so that is exactly when
 // the weekday is worth printing.
 function dropLabel(iso, altKey) {
-  if (!altKey) return iso;
-  return `${iso} · ${parseDate(iso).toLocaleDateString(
-    undefined, { weekday: "short" })}`;
+  if (!altKey) return longDate(iso);
+  return `${longDate(iso)} · ${parseDate(iso).toLocaleDateString(
+    "en-GB", { weekday: "short" })}`;
 }
 
 // How far the pointer has to travel before a press on a chip counts as a drag.
@@ -6589,8 +6587,12 @@ const BAND_NOTE = {
   lead_out: "starts in the lead-out week",
 };
 
-const shortDate = (iso) => parseDate(iso).toLocaleDateString(
-  undefined, { day: "numeric", month: "short" });
+// "7 Sep": day first, the app's own month names -- a browser's "en-GB" writes
+// "Sept", which would put two spellings on one screen.
+const shortDate = (iso) => {
+  const day = parseDate(iso);
+  return `${day.getDate()} ${MONTH_SHORT[day.getMonth()]}`;
+};
 
 // The strip is the fortnight plus its lead-out, so it is measured off the
 // window rather than assumed: the server owns how long either half is.
@@ -6694,7 +6696,7 @@ function sliceRuler(window, days) {
     const cell = element("div", sliceDayClass(window, day, index, "slice-tick"),
       String(day.getDate()));
     cell.title = day.toLocaleDateString(
-      undefined, { weekday: "long", day: "numeric", month: "long" });
+      "en-GB", { weekday: "long", day: "numeric", month: "long" });
     ruler.appendChild(cell);
   }
   return ruler;
@@ -6778,7 +6780,7 @@ function sliceBar(lane, window, days) {
   // it apportioned to the fortnight.
   bar.textContent = `${lane.effort_points} pts`;
   bar.title = `${lane.project_name} · ${lane.phase_name}\n`
-    + `${lane.start_date} to ${lane.end_date} `
+    + `${longDate(lane.start_date)} to ${longDate(lane.end_date)} `
     + `(${lane.duration_weeks}w, ${lane.effort_points} pts, ${lane.status})\n`
     + BAND_NOTE[lane.band];
   return bar;
@@ -9548,8 +9550,9 @@ function renderFortnightDrawer() {
 // all.
 const plannedFrom = (window) => state.fortnight.planFrom || window.start;
 
-const weekdayDate = (iso) => parseDate(iso).toLocaleDateString(
-  undefined, { weekday: "short", day: "numeric", month: "short" });
+// "Thu 3 Dec".
+const weekdayDate = (iso) => `${WEEKDAY_SHORT[parseDate(iso).getDay()]} ${shortDate(iso)}`;
+const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 // The drawer's one write, and it writes a file rather than a plan: the sprint
 // template, copied and numbered. The drawer still only reads the roadmap -- what
@@ -11104,7 +11107,7 @@ function projectNode(project, point, radius, place, branch) {
   } else {
     meta.push("no phases yet");
   }
-  if (project.next_date) meta.push(`next ${project.next_date}`);
+  if (project.next_date) meta.push(`next ${longDate(project.next_date)}`);
   // Marked on the first meta line rather than a line of its own: an extra line
   // would grow every label block by one, and the map's label clearances are
   // sized against the block. Marked at all because the circle cannot separate a
@@ -11190,7 +11193,7 @@ function projectNode(project, point, radius, place, branch) {
     project.milestones_total
       ? `${project.milestones_reached}/${project.milestones_total} milestones reached`
       : null,
-    project.next_date ? `next ${project.next_date}` : null,
+    project.next_date ? `next ${longDate(project.next_date)}` : null,
   ].filter(Boolean);
   if (said.length) {
     group.setAttribute("data-tip", head);
@@ -11650,8 +11653,7 @@ async function writeQuarterGoal(period, fields, note) {
 // the column it sits on. `shortDate` above is the app's one day formatter and
 // this is the only thing here that is not it.
 function monthRange(column) {
-  const month = (iso) => parseDate(iso).toLocaleDateString(
-    undefined, { month: "short" });
+  const month = (iso) => MONTH_SHORT[parseDate(iso).getMonth()];
   return `${month(column.start)} – ${month(column.end)}`;
 }
 
@@ -13915,7 +13917,7 @@ function bindEvents() {
       return;
     }
     if (!confirm(`Give ${pending} undated phase(s) dates, back to back from `
-      + `${state.plan.project.start_date}? Phases that already have dates keep them.`)) {
+      + `${longDate(state.plan.project.start_date)}? Phases that already have dates keep them.`)) {
       return;
     }
     await api(`/api/projects/${state.currentProjectId}/layout`, { method: "POST" });
