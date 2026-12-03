@@ -567,6 +567,352 @@ async function api(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 
+// --- date fields -------------------------------------------------------------
+//
+// Every `<input type="date">` in the app -- the four in index.html and every one
+// a render builds -- is upgraded in place into a text field that reads
+// "7 Sep 2026" and opens a calendar. The browser's own date input writes the
+// date in whatever order the viewer's locale says, so the same plan read
+// "09/07/2026" on one laptop and "07/09/2026" on the next.
+//
+// **The element is the same element.** Its `value` still reads and writes ISO,
+// its `change` still fires once per committed date, and its presence key, focus
+// and disabled state are untouched -- which is why no render or save had to
+// change. Only what is drawn in the box is different. Typed text is read day
+// first (`17/12` is the 17th of December), and on leaving the field it is
+// rewritten in full, so a misread is on screen rather than in the plan.
+
+// Null outside a real browser -- the check scripts load this file behind a stub
+// DOM -- and `watchDateFields` then upgrades nothing.
+const NATIVE_VALUE = typeof HTMLInputElement === "undefined" ? null
+  : Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+const DATE_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun",
+  "jul", "aug", "sep", "oct", "nov", "dec"];
+const DATE_WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+function watchDateFields() {
+  if (!NATIVE_VALUE || typeof MutationObserver === "undefined" || !document.body) return;
+  const upgradeAll = (root) => {
+    if (root.matches && root.matches('input[type="date"]')) upgradeDateField(root);
+    if (root.querySelectorAll) {
+      for (const input of root.querySelectorAll('input[type="date"]')) upgradeDateField(input);
+    }
+  };
+  upgradeAll(document.body);
+  new MutationObserver((changes) => {
+    for (const change of changes) {
+      for (const node of change.addedNodes) {
+        if (node.nodeType === 1) upgradeAll(node);
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true });
+}
+
+function upgradeDateField(input) {
+  if (input.dataset.dateField) return;
+  const iso = NATIVE_VALUE.get.call(input);
+  input.dataset.dateField = "1";
+  input.type = "text";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.classList.add("date-input");
+  if (!input.placeholder) input.placeholder = "No date";
+  input.setAttribute("aria-haspopup", "dialog");
+  let stored = isoOrEmpty(iso);
+
+  // The ISO value is held beside the box; the box shows it written out.
+  Object.defineProperty(input, "value", {
+    configurable: true,
+    get: () => stored,
+    set: (next) => {
+      stored = isoOrEmpty(next);
+      NATIVE_VALUE.set.call(input, stored ? longDate(stored) : "");
+    },
+  });
+  input.value = stored;
+
+  // An icon beside the text, inside one wrapper so the pair lays out as a field.
+  const wrap = element("span", "date-field");
+  input.replaceWith(wrap);
+  wrap.appendChild(dateIcon());
+  wrap.appendChild(input);
+
+  // Capture, so this runs before the page's own `onchange`: a box the text does
+  // not parse is put back and the change goes no further; a parse that lands on
+  // the date already held is no change either.
+  input.addEventListener("change", (event) => {
+    const typed = NATIVE_VALUE.get.call(input).trim();
+    const next = typed ? parseTypedDate(typed, stored || todayISO()) : "";
+    if (next === null || next === stored) {
+      event.stopImmediatePropagation();
+      input.value = stored;
+      if (next === null && typed) flashDateRefusal(input);
+      return;
+    }
+    input.value = next;
+  }, true);
+
+  input.addEventListener("mousedown", () => {
+    if (!input.disabled && !input.readOnly) openDateCalendar(input);
+  });
+  input.addEventListener("keydown", (event) => dateFieldKey(event, input));
+  input.addEventListener("input", () => {
+    const typed = parseTypedDate(NATIVE_VALUE.get.call(input).trim(), stored || todayISO());
+    if (typed && calendar.input === input) moveCalendar(typed);
+  });
+  input.addEventListener("blur", () => {
+    // Leaving for the calendar itself is not leaving.
+    setTimeout(() => {
+      if (calendar.input === input && !calendar.node.contains(document.activeElement)
+          && document.activeElement !== input) closeDateCalendar();
+    }, 0);
+  });
+}
+
+function isoOrEmpty(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(value || "")) ? String(value) : "";
+}
+
+function dateIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("class", "date-icon");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [tag, attrs] of [
+    ["rect", { x: "2.5", y: "3.5", width: "11", height: "10", rx: "2" }],
+    ["path", { d: "M2.5 6.5h11M5.5 2v3M10.5 2v3" }],
+  ]) {
+    const part = document.createElementNS(ns, tag);
+    for (const [name, value] of Object.entries(attrs)) part.setAttribute(name, value);
+    svg.appendChild(part);
+  }
+  return svg;
+}
+
+// What a person types, read as a date. Day first always; a year left out is the
+// year of the date already in the box. Returns ISO, or null when it is not one.
+function parseTypedDate(text, around) {
+  const words = text.toLowerCase().replace(/,/g, " ").trim();
+  if (!words) return "";
+  const base = parseDate(around);
+  const make = (year, month, day) => {
+    const made = new Date(year, month, day);
+    return made.getMonth() === month && made.getDate() === day ? formatDate(made) : null;
+  };
+  let found = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(words);
+  if (found) return make(+found[1], +found[2] - 1, +found[3]);
+  found = /^(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{2}|\d{4}))?$/.exec(words);
+  if (found) {
+    const year = found[3] ? (found[3].length === 2 ? 2000 + +found[3] : +found[3]) : base.getFullYear();
+    return make(year, +found[2] - 1, +found[1]);
+  }
+  const monthAt = (word) => DATE_MONTHS.indexOf(word.slice(0, 3));
+  found = /^(\d{1,2})\s*([a-z]+)\s*(\d{4})?$/.exec(words);
+  if (found && monthAt(found[2]) >= 0) {
+    return make(found[3] ? +found[3] : base.getFullYear(), monthAt(found[2]), +found[1]);
+  }
+  found = /^([a-z]+)\s*(\d{1,2})\s*(\d{4})?$/.exec(words);
+  if (found && monthAt(found[1]) >= 0) {
+    return make(found[3] ? +found[3] : base.getFullYear(), monthAt(found[1]), +found[2]);
+  }
+  if (words === "today") return todayISO();
+  if (words === "tomorrow") return shiftDate(todayISO(), 1);
+  const weekday = DATE_WEEKDAYS.indexOf(words.slice(0, 3));
+  if (weekday >= 0 && /^[a-z]+$/.test(words)) {
+    // The next one after today, never today itself.
+    const now = new Date();
+    const ahead = ((weekday - now.getDay() + 7) % 7) || 7;
+    return shiftDate(todayISO(), ahead);
+  }
+  return null;
+}
+
+function flashDateRefusal(input) {
+  input.classList.add("date-refused");
+  input.title = "Not a date this field can read. Try 17 Dec, 17/12 or 2026-12-17.";
+  setTimeout(() => input.classList.remove("date-refused"), 1600);
+}
+
+// --- the calendar: one, shared, attached to whichever field asked ---
+
+const calendar = { node: null, input: null, month: null, cursor: "" };
+
+function openDateCalendar(input) {
+  if (!calendar.node) {
+    calendar.node = element("div", "date-calendar");
+    calendar.node.setAttribute("role", "dialog");
+    calendar.node.setAttribute("aria-label", "Choose a date");
+    calendar.node.hidden = true;
+    // Keep the field's focus when the calendar is clicked.
+    calendar.node.addEventListener("mousedown", (event) => event.preventDefault());
+    document.body.appendChild(calendar.node);
+    document.addEventListener("mousedown", (event) => {
+      if (calendar.input && !calendar.node.contains(event.target)
+          && !calendar.input.parentElement.contains(event.target)) closeDateCalendar();
+    });
+    window.addEventListener("resize", closeDateCalendar);
+    document.addEventListener("scroll", () => calendar.input && placeDateCalendar(), true);
+  }
+  calendar.input = input;
+  calendar.cursor = input.value || todayISO();
+  calendar.month = calendar.cursor.slice(0, 7);
+  calendar.node.hidden = false;
+  input.setAttribute("aria-expanded", "true");
+  drawDateCalendar();
+  placeDateCalendar();
+}
+
+function closeDateCalendar() {
+  if (!calendar.node || !calendar.input) return;
+  calendar.input.setAttribute("aria-expanded", "false");
+  calendar.node.hidden = true;
+  calendar.input = null;
+}
+
+function placeDateCalendar() {
+  const box = calendar.input.getBoundingClientRect();
+  const high = calendar.node.offsetHeight;
+  const below = box.bottom + 6 + high <= window.innerHeight;
+  calendar.node.style.top = `${below ? box.bottom + 6 : Math.max(8, box.top - 6 - high)}px`;
+  calendar.node.style.left = `${Math.min(box.left, window.innerWidth - calendar.node.offsetWidth - 8)}px`;
+}
+
+function moveCalendar(iso) {
+  calendar.cursor = iso;
+  calendar.month = iso.slice(0, 7);
+  drawDateCalendar();
+}
+
+function commitCalendar(iso) {
+  const input = calendar.input;
+  if (!input) return;
+  closeDateCalendar();
+  if (iso === input.value) {
+    input.value = iso;
+    return;
+  }
+  NATIVE_VALUE.set.call(input, iso ? longDate(iso) : "");
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  input.focus();
+}
+
+// The fortnight the calendar shades: the sprint file whose window holds today,
+// if the Sprint tab has listed them. Nothing is fetched for it.
+function sprintWindowToday() {
+  const files = (state.sprint && state.sprint.files) || [];
+  const today = todayISO();
+  return files.find((file) => file.window && file.window.start <= today
+    && today <= file.window.end)?.window || null;
+}
+
+function drawDateCalendar() {
+  const node = calendar.node;
+  node.innerHTML = "";
+  const [year, month] = calendar.month.split("-").map(Number);
+  const first = new Date(year, month - 1, 1);
+
+  const head = element("div", "cal-head");
+  head.appendChild(element("span", "cal-title",
+    `${first.toLocaleDateString("en-GB", { month: "long" })} ${year}`));
+  const nav = element("span", "cal-nav");
+  for (const [label, step, hint] of [["‹", -1, "Previous month"], ["›", 1, "Next month"]]) {
+    const go = element("button", "cal-step", label);
+    go.type = "button";
+    go.title = hint;
+    go.onclick = () => moveCalendar(shiftMonth(calendar.cursor, step));
+    nav.appendChild(go);
+  }
+  head.appendChild(nav);
+  node.appendChild(head);
+
+  const grid = element("div", "cal-grid");
+  for (const name of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
+    grid.appendChild(element("span", "cal-dow", name));
+  }
+  // Monday first, as the week columns on every chart are.
+  const lead = (first.getDay() + 6) % 7;
+  const start = new Date(year, month - 1, 1 - lead);
+  const sprint = sprintWindowToday();
+  const today = todayISO();
+  const picked = calendar.input ? calendar.input.value : "";
+  for (let at = 0; at < 42; at += 1) {
+    const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + at);
+    const iso = formatDate(day);
+    const cell = element("button", "cal-day", String(day.getDate()));
+    cell.type = "button";
+    cell.tabIndex = -1;
+    cell.title = longDate(iso);
+    cell.classList.toggle("is-out", day.getMonth() !== month - 1);
+    cell.classList.toggle("is-weekend", day.getDay() === 0 || day.getDay() === 6);
+    cell.classList.toggle("is-today", iso === today);
+    cell.classList.toggle("is-picked", iso === picked);
+    cell.classList.toggle("is-cursor", iso === calendar.cursor);
+    if (sprint && sprint.start <= iso && iso <= sprint.end) {
+      cell.classList.add("in-sprint");
+      if (iso === sprint.start || day.getDay() === 1) cell.classList.add("sprint-from");
+      if (iso === sprint.end || day.getDay() === 0) cell.classList.add("sprint-to");
+    }
+    cell.onclick = () => commitCalendar(iso);
+    grid.appendChild(cell);
+    if (at === 34 && start.getMonth() !== month - 1 && day.getMonth() !== month - 1) break;
+  }
+  node.appendChild(grid);
+
+  const foot = element("div", "cal-foot");
+  const now = element("button", "cal-link", "Today");
+  now.type = "button";
+  now.onclick = () => commitCalendar(today);
+  const clear = element("button", "cal-link is-quiet", "Clear");
+  clear.type = "button";
+  clear.title = "Dates are optional. This leaves the field empty.";
+  clear.onclick = () => commitCalendar("");
+  foot.append(now, clear, element("span", "spacer"));
+  if (sprint) foot.appendChild(element("span", "cal-key", "current sprint"));
+  node.appendChild(foot);
+}
+
+function shiftMonth(iso, step) {
+  const day = parseDate(iso);
+  const target = new Date(day.getFullYear(), day.getMonth() + step, 1);
+  const last = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  target.setDate(Math.min(day.getDate(), last));
+  return formatDate(target);
+}
+
+// Arrows move a day or a week, PgUp/PgDn a month, Enter takes the highlighted
+// day, Esc closes and keeps what was there. Typing still types: the calendar
+// follows the text when it parses.
+function dateFieldKey(event, input) {
+  const open = calendar.input === input;
+  if (!open && (event.key === "ArrowDown" || (event.altKey && event.key === "ArrowDown"))) {
+    event.preventDefault();
+    openDateCalendar(input);
+    return;
+  }
+  if (!open) return;
+  const moves = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+  if (event.key in moves) {
+    event.preventDefault();
+    moveCalendar(shiftDate(calendar.cursor, moves[event.key]));
+  } else if (event.key === "PageUp" || event.key === "PageDown") {
+    event.preventDefault();
+    moveCalendar(shiftMonth(calendar.cursor, event.key === "PageUp" ? -1 : 1));
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    const typed = parseTypedDate(NATIVE_VALUE.get.call(input).trim(), input.value || todayISO());
+    const shown = typed && typed !== input.value ? typed : calendar.cursor;
+    commitCalendar(shown);
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeDateCalendar();
+    input.value = input.value;
+  } else if (event.key === "Tab") {
+    closeDateCalendar();
+  }
+}
+
 // --- helpers ----------------------------------------------------------------
 
 const $ = (id) => document.getElementById(id);
@@ -14719,6 +15065,9 @@ watchSprintLocks();
 // redraws that editor does, so the app keeps one.
 watchSprintUndo();
 watchTheClock();
+// Every date input, the ones in index.html and every one a render builds, reads
+// "7 Sep 2026" and opens the app's own calendar. See `watchDateFields`.
+watchDateFields();
 // Before the first load, so the sidebar is already the width it was left at when
 // the charts measure their container -- `weekGrid` fits its columns to that
 // width, so applying it after would fit them to the wrong one and need a redraw.

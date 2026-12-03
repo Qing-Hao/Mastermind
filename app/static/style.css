@@ -1050,9 +1050,106 @@ h3 { font-size: 13px; font-weight: 600; margin: 0 0 2px; }
 }
 .field-wide { grid-column: 1 / -1; }
 .field-grid input, .field-grid select, .field-grid .track-picker,
-.field-grid .owner-picker { width: 100%; }
+.field-grid .owner-picker, .field-grid .date-field { width: 100%; }
 
 label { display: flex; flex-direction: column; font-size: 12px; color: var(--ink-3); gap: 5px; font-weight: 500; }
+
+/* --- date fields ----------------------------------------------------------
+   Every date input is upgraded by `watchDateFields` into a text box reading
+   "7 Sep 2026" with the app's own calendar. The icon sits inside the box's left
+   padding; the wrapper is what lays the pair out, so it takes the width a bare
+   input would have had. */
+.date-field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.date-icon {
+  position: absolute;
+  left: 9px;
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.4;
+  pointer-events: none;
+}
+.date-field input.date-input:not([type="checkbox"]):not([type="radio"]) {
+  width: 100%;
+  min-width: 128px;
+  padding-left: 31px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+input.date-input:focus { cursor: text; }
+input.date-input.date-refused { border-color: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.15); }
+
+.date-calendar {
+  position: fixed;
+  z-index: 60;
+  width: 272px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(24, 24, 27, 0.12), 0 2px 6px rgba(24, 24, 27, 0.06);
+  font-size: 13px;
+  color: var(--ink);
+}
+.date-calendar[hidden] { display: none; }
+.cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.cal-title { font-size: 14px; font-weight: 600; }
+.cal-nav { display: flex; gap: 2px; }
+.cal-step {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  font-size: 16px;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.cal-step:hover { background: var(--hover); color: var(--ink); }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; }
+.cal-dow { padding-bottom: 4px; text-align: center; font-size: 11px; font-weight: 600; color: var(--muted); }
+.cal-day {
+  position: relative;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+}
+.cal-day:hover { background: var(--hover); }
+.cal-day.is-weekend { color: var(--ink-3); }
+.cal-day.is-out { color: var(--faint); }
+.cal-day.in-sprint { border-radius: 0; background: var(--accent-soft); }
+.cal-day.in-sprint.sprint-from { border-top-left-radius: var(--radius); border-bottom-left-radius: var(--radius); }
+.cal-day.in-sprint.sprint-to { border-top-right-radius: var(--radius); border-bottom-right-radius: var(--radius); }
+/* Amber is the today marker's colour on the charts, so it means today here too. */
+.cal-day.is-today { box-shadow: inset 0 0 0 1.5px #f59e0b; border-radius: var(--radius); font-weight: 600; }
+.cal-day.is-cursor { outline: 2px solid var(--accent-ring); outline-offset: -2px; }
+.cal-day.is-picked { background: var(--accent); color: #fff; font-weight: 600; border-radius: var(--radius); }
+.cal-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12.5px;
+}
+.cal-link { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; }
+.cal-link.is-quiet { font-weight: 500; color: var(--muted); }
+.cal-link:hover { text-decoration: underline; }
+.cal-key { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+.cal-key::before { content: ""; width: 12px; height: 8px; border-radius: 2px; background: var(--accent-soft); }
 
 /* --- controls -------------------------------------------------------------
    The whole of the old control styling was `padding: 4px 6px`, so every field
@@ -2343,7 +2440,7 @@ table.deliverables tr.dragging .grip-handle { cursor: grabbing; }
 #phase-table tr.dragging .grip-handle { cursor: grabbing; }
 /* A date input has an intrinsic width and no need for the 100% every other cell
    input takes, which would otherwise push the name column narrow. */
-#phase-table td input[type="date"] { width: auto; min-width: 0; }
+#phase-table td .date-input { width: 136px; min-width: 0; }
 
 /* Both name fields -- a phase's and a checkpoint's -- are textareas, for the
    reason `table.deliverables textarea` is: a name is often a phrase and a single
