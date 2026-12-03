@@ -368,6 +368,15 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
   `style.css` and the test is whether a colour *means* something about the data.
 - Python is `snake_case`; the JS follows JS convention (camelCase).
 - **Answer questions before changing code — ask for confirmation before editing.**
+- **Once a design is agreed, how far to go alone depends on the blast radius.**
+  *(added 2026-12-02, at the requester's instruction.)* If the change only
+  *adds* — a new readout, a new offer, a new function, a new element — and no
+  existing rule, stage, date, payload key, write path or test changes meaning,
+  build it, verify it, and report back. If it would change what something
+  already built does — a rule fires differently, a stage reads differently, an
+  existing write or field changes, a test has to be edited to stay green —
+  **stop and discuss first**, naming what would break. Unsure which side a change
+  is on counts as the second.
 - Surface architecture tradeoffs as 2–4 named options with one-line pro/con, then
   a recommendation.
 - **Verify a destructive operation before it reaches the disk, not after.** The

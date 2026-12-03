@@ -43,6 +43,7 @@ from app.validation import (
     UNSCHEDULED,
     as_date,
     as_optional_date,
+    check_phase_overdue,
     completion_fraction,
     deliverable_progress,
     find_dependency_cycle,
@@ -73,6 +74,7 @@ from app.validation import (
     shift_date,
     shift_offer,
     stage_next_steps,
+    phases_left_open,
     stale_expectations,
     task_state,
     task_tally,
@@ -1621,6 +1623,9 @@ def read_project_plan(project_id: int):
     )
     project["next_steps"] = stage_next_steps(
         project, phases, flat_deliverables, milestones)
+    # Read by the tick that reaches the last checkpoint, which offers to close
+    # these. Derived here so the frontend holds no second copy of the rule.
+    project["phases_left_open"] = phases_left_open(phases, milestones, grouped)
     with_project_span(
         [project], {project_id: phases}, {project_id: flat_deliverables})
 
@@ -1662,6 +1667,9 @@ def read_portfolio():
     chart draws phases, so the project's own dates -- the question this tab
     exists to answer -- were the one thing on it that could not be read anywhere.
 
+    Each scheduled phase carries `overdue`: whether V6 fires for it today. The
+    folded lane draws it red; nothing else reads it, and nothing is stored.
+
     `milestones` is every dated checkpoint on a committed project, flat and
     carrying `project_id`, so the chart can draw the same diamonds the project
     timeline does. Same rule as `phases`: dated only.
@@ -1670,7 +1678,13 @@ def read_portfolio():
     committed = {project["id"] for project in projects}
     phases = [phase for phase in db.list_all_phases()
               if phase["project_id"] in committed]
+    today = date.today()
     scheduled = [with_end_date(phase) for phase in phases if is_scheduled(phase)]
+    # V6, read per phase so the folded lane can draw an overdue block red. The
+    # rule's own function decides it -- the chart repeats a warning the Project
+    # tab already gives, it does not hold a second copy of when one fires.
+    for phase in scheduled:
+        phase["overdue"] = check_phase_overdue(phase, today) is not None
 
     owned = {}
     for phase in phases:
@@ -1686,7 +1700,7 @@ def read_portfolio():
     # The ladder reads checkpoints since the milestone work, so the swimlane
     # stage has to be derived from them as well -- a lane claiming `planning`
     # while the picker says `done` would be two answers to one question.
-    with_derived_stage(projects, owned, deliverables, milestones, date.today())
+    with_derived_stage(projects, owned, deliverables, milestones, today)
     # So a swimlane's dot can tell a delivered project from a cancelled one, the
     # same as the picker and the top bar.
     with_milestone_tally(projects, milestones)
@@ -2637,7 +2651,8 @@ def row_people(row, head, person_columns, status_at, section, handles):
     Remarks, say -- carries an empty `role` rather than being dropped: it is
     still somebody's name on somebody's work.
     """
-    task = next((cell.strip() for cell in row if cell.strip()), "")
+    task_col = next((index for index, cell in enumerate(row) if cell.strip()), -1)
+    task = row[task_col].strip() if task_col >= 0 else ""
     status = row[status_at].strip() if 0 <= status_at < len(row) else ""
     state = task_state(status)
 
@@ -2655,6 +2670,7 @@ def row_people(row, head, person_columns, status_at, section, handles):
     return [
         {"handle": handle, "role": role, "task": task, "section": section,
          "status": status, "state": state, "points": points, "priority": priority,
+         "task_col": task_col, "status_col": status_at,
          "others": [{"handle": other, "role": other_role}
                     for other, other_role in seen.items()
                     if other != handle and other_role]}
@@ -2686,6 +2702,11 @@ def sprint_task_people(text, handles):
     Repeats are kept. One person on two rows is two entries, and what that means
     is the caller's to decide.
 
+    A table row also carries `head`, `task_col` and `status_col`: the address a
+    task card needs to tick a subtask or set Status through the ordinary cell
+    write (`PATCH /api/sprints/{number}/cells`), quoting the cell it read. A list
+    line carries -1 and None, and its card stays read-only.
+
     `block` and `row` point a task card at its row in the editor. Both are
     positions, so they are only as fresh as the scan: a block inserted above
     moves them, and the card then lands on the file with nothing flashed.
@@ -2708,7 +2729,8 @@ def sprint_task_people(text, handles):
                 continue
             status_at = head.index(STATUS_COLUMN) if STATUS_COLUMN in head else -1
             for number, row in enumerate(table["rows"]):
-                found.extend({**entry, "block": at, "row": number}
+                found.extend({**entry, "block": at, "row": number,
+                              "head": list(table["head"])}
                              for entry in row_people(row, head, person_columns,
                                                      status_at, section, handles))
             continue
@@ -2731,6 +2753,7 @@ def sprint_task_people(text, handles):
                               "section": section, "status": status,
                               "state": task_state(status), "points": "",
                               "priority": "", "others": [],
+                              "task_col": -1, "status_col": -1, "head": None,
                               "block": at, "row": None})
     return found
 

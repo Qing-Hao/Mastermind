@@ -427,6 +427,13 @@
         <div id="shift-offer" class="shift-offer" aria-live="polite" inert>
           <div class="shift-offer-clip"><div id="shift-offer-body" class="shift-card"></div></div>
         </div>
+        <!-- "Every checkpoint reached -- close the phases still open?", after the
+             tick that reached the last one. Same footing and styling as the
+             shift offer above: opens by `.is-open`, never `hidden`. Drawn by
+             `renderCloseOffer` in app.js. -->
+        <div id="close-offer" class="shift-offer" aria-live="polite" inert>
+          <div class="shift-offer-clip"><div id="close-offer-body" class="shift-card"></div></div>
+        </div>
         <table id="phase-table">
           <thead>
             <tr>

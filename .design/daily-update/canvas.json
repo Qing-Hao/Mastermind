@@ -1,0 +1,21 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-12-03T09:00:00Z" },
+  "title": "Daily update and the folded Portfolio lane",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "TaskCard.dc.html": { "x": 0, "y": 0, "w": 1380, "h": 600, "title": "My tasks card · tick on the card, offer Done (A)" },
+    "Portfolio.dc.html": { "x": 0, "y": 700, "w": 1060, "h": 720, "title": "Portfolio · one block per phase, cut by today" }
+  },
+  "order": ["TaskCard.dc.html", "Portfolio.dc.html"],
+  "notes": {
+    "brief": {
+      "x": 0,
+      "y": -300,
+      "w": 720,
+      "text": "WHY: the team fills in tasks daily, and leaves it blank when it takes too many steps. Management sees Portfolio twice a week and asks: which phase, are we on time, what is blocked.\n\nTASK CARD: subtask and deliverable ticks are made on the bell's card and written into the sprint file's cell. Status is left alone, except for one offer: when every box is ticked, 'Mark Done' writes Done into the Status cell (option A: offered, never inferred). No dismissal, because that would be remembered per person.\n\nPORTFOLIO: the folded lane draws its phases at their real dates. A phase whose end date has passed and is not Done is red. Challenges sit on the phase that raised them. The deliverable % moves to the hover.\n\nOPEN: a planned phase that today has already entered (Pilot rollout) stays blue, not red."
+    }
+  },
+  "designSystems": []
+}

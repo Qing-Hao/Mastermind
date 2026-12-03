@@ -897,6 +897,35 @@ def milestones_all_achieved(milestones):
         milestone.get("achieved") for milestone in milestones)
 
 
+def phases_left_open(phases, milestones, deliverables_by_phase):
+    """The phases still open in a project whose every checkpoint is reached.
+
+    **A readout for one moment, not a rule.** `project_stage` reads `done` off
+    the checkpoints alone, so a project can close itself with phases still
+    `planned` or `in_progress`. That is correct and stays correct -- this only
+    lists them, so the tick that finished the project can offer to close them
+    too. Nothing here writes, and nothing derives from the answer: the offer is a
+    list of tickboxes and a button someone presses (non-negotiable 5).
+
+    Empty unless `milestones_all_achieved`, which carries the 0-of-0 guard. A
+    phase is left open whatever its reason -- forgotten, tail work still running,
+    or descoped -- and telling those apart is the person's call, so each comes
+    back on its own and the offer lets them untick any.
+
+    `unnamed` marks a phase with no deliverables: closing it raises V7, and the
+    offer says so before rather than after. The order is the order given -- the
+    plan's own sequence.
+    """
+    if not milestones_all_achieved(milestones):
+        return []
+    return [
+        {"id": phase["id"], "name": phase["name"],
+         "status": phase.get("status"),
+         "unnamed": not deliverables_by_phase.get(phase["id"])}
+        for phase in phases if phase.get("status") != "done"
+    ]
+
+
 def last_open_milestone_date(milestones):
     """The furthest target date still being aimed at, or None.
 

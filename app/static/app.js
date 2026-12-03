@@ -491,6 +491,11 @@ let state = {
     // now, so something has to tell "nothing against your name" from "not asked
     // yet" -- see `taskRinging`.
     asked: false,
+    // The task card's last write, for this page only and forgotten on reload:
+    // `saved` is the row that shows "saved", `undo` the Mark Done that can be
+    // taken back. Page memory, never stored -- not a record of who did what.
+    saved: "",
+    undo: null,
   },
   // The directory, for the `@` picker and the Everyone list. Read on demand.
   people: [],
@@ -560,6 +565,352 @@ async function api(path, options = {}) {
     state.roadmapRevision += 1;
   }
   return response.status === 204 ? null : response.json();
+}
+
+// --- date fields -------------------------------------------------------------
+//
+// Every `<input type="date">` in the app -- the four in index.html and every one
+// a render builds -- is upgraded in place into a text field that reads
+// "7 Sep 2026" and opens a calendar. The browser's own date input writes the
+// date in whatever order the viewer's locale says, so the same plan read
+// "09/07/2026" on one laptop and "07/09/2026" on the next.
+//
+// **The element is the same element.** Its `value` still reads and writes ISO,
+// its `change` still fires once per committed date, and its presence key, focus
+// and disabled state are untouched -- which is why no render or save had to
+// change. Only what is drawn in the box is different. Typed text is read day
+// first (`17/12` is the 17th of December), and on leaving the field it is
+// rewritten in full, so a misread is on screen rather than in the plan.
+
+// Null outside a real browser -- the check scripts load this file behind a stub
+// DOM -- and `watchDateFields` then upgrades nothing.
+const NATIVE_VALUE = typeof HTMLInputElement === "undefined" ? null
+  : Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+const DATE_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun",
+  "jul", "aug", "sep", "oct", "nov", "dec"];
+const DATE_WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+function watchDateFields() {
+  if (!NATIVE_VALUE || typeof MutationObserver === "undefined" || !document.body) return;
+  const upgradeAll = (root) => {
+    if (root.matches && root.matches('input[type="date"]')) upgradeDateField(root);
+    if (root.querySelectorAll) {
+      for (const input of root.querySelectorAll('input[type="date"]')) upgradeDateField(input);
+    }
+  };
+  upgradeAll(document.body);
+  new MutationObserver((changes) => {
+    for (const change of changes) {
+      for (const node of change.addedNodes) {
+        if (node.nodeType === 1) upgradeAll(node);
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true });
+}
+
+function upgradeDateField(input) {
+  if (input.dataset.dateField) return;
+  const iso = NATIVE_VALUE.get.call(input);
+  input.dataset.dateField = "1";
+  input.type = "text";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.classList.add("date-input");
+  if (!input.placeholder) input.placeholder = "No date";
+  input.setAttribute("aria-haspopup", "dialog");
+  let stored = isoOrEmpty(iso);
+
+  // The ISO value is held beside the box; the box shows it written out.
+  Object.defineProperty(input, "value", {
+    configurable: true,
+    get: () => stored,
+    set: (next) => {
+      stored = isoOrEmpty(next);
+      NATIVE_VALUE.set.call(input, stored ? longDate(stored) : "");
+    },
+  });
+  input.value = stored;
+
+  // An icon beside the text, inside one wrapper so the pair lays out as a field.
+  const wrap = element("span", "date-field");
+  input.replaceWith(wrap);
+  wrap.appendChild(dateIcon());
+  wrap.appendChild(input);
+
+  // Capture, so this runs before the page's own `onchange`: a box the text does
+  // not parse is put back and the change goes no further; a parse that lands on
+  // the date already held is no change either.
+  input.addEventListener("change", (event) => {
+    const typed = NATIVE_VALUE.get.call(input).trim();
+    const next = typed ? parseTypedDate(typed, stored || todayISO()) : "";
+    if (next === null || next === stored) {
+      event.stopImmediatePropagation();
+      input.value = stored;
+      if (next === null && typed) flashDateRefusal(input);
+      return;
+    }
+    input.value = next;
+  }, true);
+
+  input.addEventListener("mousedown", () => {
+    if (!input.disabled && !input.readOnly) openDateCalendar(input);
+  });
+  input.addEventListener("keydown", (event) => dateFieldKey(event, input));
+  input.addEventListener("input", () => {
+    const typed = parseTypedDate(NATIVE_VALUE.get.call(input).trim(), stored || todayISO());
+    if (typed && calendar.input === input) moveCalendar(typed);
+  });
+  input.addEventListener("blur", () => {
+    // Leaving for the calendar itself is not leaving.
+    setTimeout(() => {
+      if (calendar.input === input && !calendar.node.contains(document.activeElement)
+          && document.activeElement !== input) closeDateCalendar();
+    }, 0);
+  });
+}
+
+function isoOrEmpty(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(value || "")) ? String(value) : "";
+}
+
+function dateIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("class", "date-icon");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [tag, attrs] of [
+    ["rect", { x: "2.5", y: "3.5", width: "11", height: "10", rx: "2" }],
+    ["path", { d: "M2.5 6.5h11M5.5 2v3M10.5 2v3" }],
+  ]) {
+    const part = document.createElementNS(ns, tag);
+    for (const [name, value] of Object.entries(attrs)) part.setAttribute(name, value);
+    svg.appendChild(part);
+  }
+  return svg;
+}
+
+// What a person types, read as a date. Day first always; a year left out is the
+// year of the date already in the box. Returns ISO, or null when it is not one.
+function parseTypedDate(text, around) {
+  const words = text.toLowerCase().replace(/,/g, " ").trim();
+  if (!words) return "";
+  const base = parseDate(around);
+  const make = (year, month, day) => {
+    const made = new Date(year, month, day);
+    return made.getMonth() === month && made.getDate() === day ? formatDate(made) : null;
+  };
+  let found = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(words);
+  if (found) return make(+found[1], +found[2] - 1, +found[3]);
+  found = /^(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{2}|\d{4}))?$/.exec(words);
+  if (found) {
+    const year = found[3] ? (found[3].length === 2 ? 2000 + +found[3] : +found[3]) : base.getFullYear();
+    return make(year, +found[2] - 1, +found[1]);
+  }
+  const monthAt = (word) => DATE_MONTHS.indexOf(word.slice(0, 3));
+  found = /^(\d{1,2})\s*([a-z]+)\s*(\d{4})?$/.exec(words);
+  if (found && monthAt(found[2]) >= 0) {
+    return make(found[3] ? +found[3] : base.getFullYear(), monthAt(found[2]), +found[1]);
+  }
+  found = /^([a-z]+)\s*(\d{1,2})\s*(\d{4})?$/.exec(words);
+  if (found && monthAt(found[1]) >= 0) {
+    return make(found[3] ? +found[3] : base.getFullYear(), monthAt(found[1]), +found[2]);
+  }
+  if (words === "today") return todayISO();
+  if (words === "tomorrow") return shiftDate(todayISO(), 1);
+  const weekday = DATE_WEEKDAYS.indexOf(words.slice(0, 3));
+  if (weekday >= 0 && /^[a-z]+$/.test(words)) {
+    // The next one after today, never today itself.
+    const now = new Date();
+    const ahead = ((weekday - now.getDay() + 7) % 7) || 7;
+    return shiftDate(todayISO(), ahead);
+  }
+  return null;
+}
+
+function flashDateRefusal(input) {
+  input.classList.add("date-refused");
+  input.title = "Not a date this field can read. Try 17 Dec, 17/12 or 2026-12-17.";
+  setTimeout(() => input.classList.remove("date-refused"), 1600);
+}
+
+// --- the calendar: one, shared, attached to whichever field asked ---
+
+const calendar = { node: null, input: null, month: null, cursor: "" };
+
+function openDateCalendar(input) {
+  if (!calendar.node) {
+    calendar.node = element("div", "date-calendar");
+    calendar.node.setAttribute("role", "dialog");
+    calendar.node.setAttribute("aria-label", "Choose a date");
+    calendar.node.hidden = true;
+    // Keep the field's focus when the calendar is clicked.
+    calendar.node.addEventListener("mousedown", (event) => event.preventDefault());
+    document.body.appendChild(calendar.node);
+    document.addEventListener("mousedown", (event) => {
+      if (calendar.input && !calendar.node.contains(event.target)
+          && !calendar.input.parentElement.contains(event.target)) closeDateCalendar();
+    });
+    window.addEventListener("resize", closeDateCalendar);
+    document.addEventListener("scroll", () => calendar.input && placeDateCalendar(), true);
+  }
+  calendar.input = input;
+  calendar.cursor = input.value || todayISO();
+  calendar.month = calendar.cursor.slice(0, 7);
+  calendar.node.hidden = false;
+  input.setAttribute("aria-expanded", "true");
+  drawDateCalendar();
+  placeDateCalendar();
+}
+
+function closeDateCalendar() {
+  if (!calendar.node || !calendar.input) return;
+  calendar.input.setAttribute("aria-expanded", "false");
+  calendar.node.hidden = true;
+  calendar.input = null;
+}
+
+function placeDateCalendar() {
+  const box = calendar.input.getBoundingClientRect();
+  const high = calendar.node.offsetHeight;
+  const below = box.bottom + 6 + high <= window.innerHeight;
+  calendar.node.style.top = `${below ? box.bottom + 6 : Math.max(8, box.top - 6 - high)}px`;
+  calendar.node.style.left = `${Math.min(box.left, window.innerWidth - calendar.node.offsetWidth - 8)}px`;
+}
+
+function moveCalendar(iso) {
+  calendar.cursor = iso;
+  calendar.month = iso.slice(0, 7);
+  drawDateCalendar();
+}
+
+function commitCalendar(iso) {
+  const input = calendar.input;
+  if (!input) return;
+  closeDateCalendar();
+  if (iso === input.value) {
+    input.value = iso;
+    return;
+  }
+  NATIVE_VALUE.set.call(input, iso ? longDate(iso) : "");
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  input.focus();
+}
+
+// The fortnight the calendar shades: the sprint file whose window holds today,
+// if the Sprint tab has listed them. Nothing is fetched for it.
+function sprintWindowToday() {
+  const files = (state.sprint && state.sprint.files) || [];
+  const today = todayISO();
+  return files.find((file) => file.window && file.window.start <= today
+    && today <= file.window.end)?.window || null;
+}
+
+function drawDateCalendar() {
+  const node = calendar.node;
+  node.innerHTML = "";
+  const [year, month] = calendar.month.split("-").map(Number);
+  const first = new Date(year, month - 1, 1);
+
+  const head = element("div", "cal-head");
+  head.appendChild(element("span", "cal-title",
+    `${first.toLocaleDateString("en-GB", { month: "long" })} ${year}`));
+  const nav = element("span", "cal-nav");
+  for (const [label, step, hint] of [["‹", -1, "Previous month"], ["›", 1, "Next month"]]) {
+    const go = element("button", "cal-step", label);
+    go.type = "button";
+    go.title = hint;
+    go.onclick = () => moveCalendar(shiftMonth(calendar.cursor, step));
+    nav.appendChild(go);
+  }
+  head.appendChild(nav);
+  node.appendChild(head);
+
+  const grid = element("div", "cal-grid");
+  for (const name of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
+    grid.appendChild(element("span", "cal-dow", name));
+  }
+  // Monday first, as the week columns on every chart are.
+  const lead = (first.getDay() + 6) % 7;
+  const start = new Date(year, month - 1, 1 - lead);
+  const sprint = sprintWindowToday();
+  const today = todayISO();
+  const picked = calendar.input ? calendar.input.value : "";
+  for (let at = 0; at < 42; at += 1) {
+    const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + at);
+    const iso = formatDate(day);
+    const cell = element("button", "cal-day", String(day.getDate()));
+    cell.type = "button";
+    cell.tabIndex = -1;
+    cell.title = longDate(iso);
+    cell.classList.toggle("is-out", day.getMonth() !== month - 1);
+    cell.classList.toggle("is-weekend", day.getDay() === 0 || day.getDay() === 6);
+    cell.classList.toggle("is-today", iso === today);
+    cell.classList.toggle("is-picked", iso === picked);
+    cell.classList.toggle("is-cursor", iso === calendar.cursor);
+    if (sprint && sprint.start <= iso && iso <= sprint.end) {
+      cell.classList.add("in-sprint");
+      if (iso === sprint.start || day.getDay() === 1) cell.classList.add("sprint-from");
+      if (iso === sprint.end || day.getDay() === 0) cell.classList.add("sprint-to");
+    }
+    cell.onclick = () => commitCalendar(iso);
+    grid.appendChild(cell);
+    if (at === 34 && start.getMonth() !== month - 1 && day.getMonth() !== month - 1) break;
+  }
+  node.appendChild(grid);
+
+  const foot = element("div", "cal-foot");
+  const now = element("button", "cal-link", "Today");
+  now.type = "button";
+  now.onclick = () => commitCalendar(today);
+  const clear = element("button", "cal-link is-quiet", "Clear");
+  clear.type = "button";
+  clear.title = "Dates are optional. This leaves the field empty.";
+  clear.onclick = () => commitCalendar("");
+  foot.append(now, clear, element("span", "spacer"));
+  if (sprint) foot.appendChild(element("span", "cal-key", "current sprint"));
+  node.appendChild(foot);
+}
+
+function shiftMonth(iso, step) {
+  const day = parseDate(iso);
+  const target = new Date(day.getFullYear(), day.getMonth() + step, 1);
+  const last = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  target.setDate(Math.min(day.getDate(), last));
+  return formatDate(target);
+}
+
+// Arrows move a day or a week, PgUp/PgDn a month, Enter takes the highlighted
+// day, Esc closes and keeps what was there. Typing still types: the calendar
+// follows the text when it parses.
+function dateFieldKey(event, input) {
+  const open = calendar.input === input;
+  if (!open && (event.key === "ArrowDown" || (event.altKey && event.key === "ArrowDown"))) {
+    event.preventDefault();
+    openDateCalendar(input);
+    return;
+  }
+  if (!open) return;
+  const moves = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+  if (event.key in moves) {
+    event.preventDefault();
+    moveCalendar(shiftDate(calendar.cursor, moves[event.key]));
+  } else if (event.key === "PageUp" || event.key === "PageDown") {
+    event.preventDefault();
+    moveCalendar(shiftMonth(calendar.cursor, event.key === "PageUp" ? -1 : 1));
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    const typed = parseTypedDate(NATIVE_VALUE.get.call(input).trim(), input.value || todayISO());
+    const shown = typed && typed !== input.value ? typed : calendar.cursor;
+    commitCalendar(shown);
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeDateCalendar();
+    input.value = input.value;
+  } else if (event.key === "Tab") {
+    closeDateCalendar();
+  }
 }
 
 // --- helpers ----------------------------------------------------------------
@@ -683,12 +1034,37 @@ function fillTip(el) {
   layer.textContent = "";
   layer.className = `tip-layer ${body ? "tip-panel" : "tip-pill"}`;
   if (!body) {
-    layer.textContent = head;
+    pillLines(layer, head);
     return;
   }
   layer.appendChild(element("span", "tip-head", head));
   layer.appendChild(element("span", "tip-body", body));
   if (meta) layer.appendChild(element("span", "tip-meta", meta));
+}
+
+// A pill keeps the structure its `title` was written with: a hint of several
+// lines leads with its first one in bold -- the phase name, the node's label --
+// and a blank line becomes a hairline, so a date range and a challenge note do
+// not run together. One line stays one plain line. No text is rewritten.
+function pillLines(layer, text) {
+  const lines = text.split("\n");
+  if (lines.length < 2) {
+    layer.textContent = text;
+    return;
+  }
+  layer.appendChild(element("span", "tip-lead", lines[0]));
+  let run = [];
+  const flush = () => {
+    if (run.length) layer.appendChild(element("span", "tip-line", run.join("\n")));
+    run = [];
+  };
+  for (const line of lines.slice(1)) {
+    if (line.trim() === "") {
+      flush();
+      layer.appendChild(element("span", "tip-rule"));
+    } else run.push(line);
+  }
+  flush();
 }
 
 // Centred above, flipped under when the target is against the top of the
@@ -1179,8 +1555,7 @@ function pinRow(view) {
   const row = element("div", "ruler-row ruler-pins");
   const lines = [];
   for (const pin of placed) {
-    const label = `${pin.label} ${parseDate(pin.date).toLocaleDateString(
-      undefined, { day: "numeric", month: "short", year: "numeric" })}`;
+    const label = `${pin.label} ${longDate(pin.date)}`;
     const flag = element("div", "ruler-pin", label);
     flag.title = `${pin.title}: ${pin.date}`;
     // The end date is exclusive -- the day after the last day -- so the pin
@@ -1188,9 +1563,8 @@ function pinRow(view) {
     // which is what a customer reading a screenshot takes "End" to mean.
     if (pin.lastWeekday) {
       flag.appendChild(element("span", "pin-last",
-        ` · last working day ${parseDate(pin.lastWeekday).toLocaleDateString(
-          undefined, { weekday: "short", day: "numeric", month: "short" })}`));
-      flag.title += `\nLast working day: ${pin.lastWeekday} (weekends skipped, `
+        ` · last working day ${weekdayDate(pin.lastWeekday)}`));
+      flag.title += `\nLast working day: ${longDate(pin.lastWeekday)} (weekends skipped, `
         + "holidays not known)";
     }
     const inward = pin.side === "end" && (!start || pin.x - start.x >= PIN_PAIR_PX);
@@ -1400,8 +1774,8 @@ function renderWindowBar(container) {
   const last = addDays(origin, weeks * 7 - 1);
   if (period) container.appendChild(element("span", "window-period", periodLabel(period)));
   const range = element("span", "window-range",
-    `${origin.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`
-    + ` – ${last.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`
+    `${longDate(formatDate(origin))}`
+    + ` – ${longDate(formatDate(last))}`
     + ` (${weeks} weeks)`);
   container.appendChild(range);
 
@@ -1845,7 +2219,7 @@ function renderTopbar() {
   // the swimlane title's own rule, and `span_*` is `""` on whichever half is
   // unscheduled, so a half-dated project still reports the half it has.
   const dates = project.span_start && project.span_end
-    ? `${project.span_start} → ${project.span_end}`
+    ? `${longDate(project.span_start)} → ${longDate(project.span_end)}`
     : "no dates yet";
   const facts = [
     project.track || "no track",
@@ -2287,7 +2661,22 @@ function keepRinging(on) {
 
 function renderTaskPanel() {
   const panel = $("task-panel");
+  // A rebuild arrives from more than the card's own write -- a roadmap
+  // announcement after a deliverable tick redraws this too -- so the caret is
+  // carried across every one of them, not only the redraw the card asked for.
+  const held = document.activeElement && document.activeElement.dataset
+    && document.activeElement.dataset.taskFocus;
   panel.innerHTML = "";
+  try {
+    drawTaskPanel(panel);
+  } finally {
+    const twin = held
+      && panel.querySelector(`[data-task-focus="${CSS.escape(held)}"]`);
+    if (twin && !twin.disabled) twin.focus({ preventScroll: true });
+  }
+}
+
+function drawTaskPanel(panel) {
 
   // Mine and Everyone are a filter on the heading, not a second row of tabs
   // inside the first.
@@ -2413,28 +2802,22 @@ function taskCardText(className, text) {
   return node;
 }
 
-// A row is a way into the sprint file it came from -- the same move a late row
-// makes into a project. It reads; nothing here writes, and the Status cell stays
-// the file's to change. A `<div>` rather than a button, because a deliverable
-// chip or link drawn inside it is interactive in its own right.
+// A row is a way into the sprint file it came from, and -- for a table row --
+// the place to tick its subtasks and say it is done without opening that file.
+// Every write is the ordinary cell write the editor makes, quoting the cell as
+// the scan read it, so the markdown stays the one record and a card that went
+// stale is refused rather than merged. A list line carries no cell address and
+// stays read-only.
+//
+// The card opens the file only from its "Open in sprint" button: a tick landing
+// a page away from where it was made would be the four steps this replaces.
 function taskRow(row) {
   const card = element("div", `task-card is-${row.state}`);
-  card.tabIndex = 0;
-  card.setAttribute("role", "button");
-  card.title = `Open ${row.file}${row.section ? ` — ${row.section}` : ""}.`;
+  const writable = taskRowWritable(row);
   const open = async () => {
     closeTask();
     await openSprintFromTask(row.sprint);
     revealTaskRow(row);
-  };
-  card.onclick = (event) => {
-    if (event.target.closest("a, button")) return;
-    open();
-  };
-  card.onkeydown = (event) => {
-    if (event.target !== card || (event.key !== "Enter" && event.key !== " ")) return;
-    event.preventDefault();
-    open();
   };
 
   const head = element("div", "task-card-head");
@@ -2448,6 +2831,7 @@ function taskRow(row) {
   card.appendChild(taskCardText("task-card-title", title || "(unnamed)"));
 
   const todos = items.filter((item) => item.kind === "todo");
+  const allTicked = todos.length > 0 && todos.every((item) => item.done);
   if (todos.length) {
     const done = todos.filter((item) => item.done).length;
     const progress = element("div", "task-card-progress");
@@ -2460,20 +2844,21 @@ function taskRow(row) {
     card.appendChild(progress);
   }
 
-  if (items.length) {
+  // A finished row folds to its title: the subtasks are still in the file, and
+  // a done card is what the fortnight did rather than what is left to do.
+  const undo = taskUndoFor(row);
+  if (items.length && row.state !== "done") {
     const list = element("div", "task-card-lines");
+    let todoAt = -1;
     for (const item of items.slice(0, TASK_CARD_LINES)) {
-      const line = element("div", `task-card-line is-${item.kind}`);
-      if (item.kind === "todo") {
-        line.classList.toggle("is-done", item.done);
-        line.appendChild(element("span", "task-card-box", item.done ? "☑" : "☐"));
-      }
-      line.appendChild(taskCardText("task-card-line-text", item.text));
-      list.appendChild(line);
+      if (item.kind === "todo") todoAt += 1;
+      list.appendChild(item.kind === "todo" && writable
+        ? taskCheckLine(row, item, todoAt)
+        : taskReadLine(item));
     }
     if (items.length > TASK_CARD_LINES) {
       list.appendChild(element("div", "task-card-more",
-        `+${items.length - TASK_CARD_LINES} more`));
+        `+${items.length - TASK_CARD_LINES} more — open the sprint file to see them`));
     }
     card.appendChild(list);
   }
@@ -2486,10 +2871,213 @@ function taskRow(row) {
     chip.append(element("span", "task-card-person-role", other.role), ` @${other.handle}`);
     meta.appendChild(chip);
   }
-  if (meta.childNodes.length) card.appendChild(meta);
+  if (meta.childNodes.length && row.state !== "done") card.appendChild(meta);
 
-  if (row.status) card.appendChild(element("div", "task-card-status", row.status));
+  if (row.status && row.state !== "done" && !undo) {
+    card.appendChild(element("div", "task-card-status", row.status));
+  }
+
+  // The offer, and only an offer: Status is written when somebody presses it,
+  // never inferred from the boxes. Nothing remembers a "not yet" -- that would be
+  // a row keyed by a person -- so it simply stays while every box is ticked.
+  if (writable && row.status_col >= 0 && allTicked && row.state !== "done") {
+    const offer = element("div", "task-card-offer");
+    offer.appendChild(element("span", "task-card-offer-text",
+      "All ticked. Mark the task Done?"));
+    const mark = element("button", "task-card-mark", "Mark Done");
+    mark.type = "button";
+    mark.dataset.taskFocus = `${taskRowKey(row)}:mark`;
+    mark.title = `Writes "Done" into this row's Status cell in ${row.file}.`;
+    mark.onclick = () => markTaskDone(row, mark);
+    offer.appendChild(mark);
+    card.appendChild(offer);
+  }
+
+  const foot = element("div", "task-card-foot");
+  const go = element("button", "task-card-open", "Open in sprint ↗");
+  go.type = "button";
+  go.title = `Open ${row.file}${row.section ? ` — ${row.section}` : ""}.`;
+  go.onclick = open;
+  foot.appendChild(go);
+  foot.appendChild(element("span", "spacer"));
+  if (undo) {
+    foot.appendChild(element("span", "task-card-saved", `Status set to ${undo.text}`));
+    const back = element("button", "task-card-undo", "Undo");
+    back.type = "button";
+    back.dataset.taskFocus = `${taskRowKey(row)}:undo`;
+    back.title = `Put the Status cell back to "${undo.was || "(empty)"}".`;
+    back.onclick = () => undoTaskStatus(row, undo, back);
+    foot.appendChild(back);
+  } else if (state.mine.saved === taskRowKey(row)) {
+    foot.appendChild(element("span", "task-card-saved", "saved"));
+  }
+  card.appendChild(foot);
   return card;
+}
+
+function taskReadLine(item) {
+  const line = element("div", `task-card-line is-${item.kind}`);
+  if (item.kind === "todo") {
+    line.classList.toggle("is-done", item.done);
+    line.appendChild(element("span", "task-card-box", item.done ? "☑" : "☐"));
+  }
+  line.appendChild(taskCardText("task-card-line-text", item.text));
+  return line;
+}
+
+// A real checkbox. A line naming a deliverable or checkpoint ticks that, the
+// same write a Sprint-tab tick makes, and the marker in every file follows; any
+// other line is a cell write of the Task cell with one box flipped.
+function taskCheckLine(row, item, todoAt) {
+  const line = element("label", "task-card-line is-todo is-live");
+  line.classList.toggle("is-done", item.done);
+  const box = element("input", "task-card-check");
+  box.type = "checkbox";
+  box.checked = item.done;
+  box.dataset.taskFocus = `${taskRowKey(row)}:${todoAt}`;
+  box.onchange = () => tickTaskLine(row, item, todoAt, box);
+  line.appendChild(box);
+  // A reference is drawn as a chip at the end rather than as its markdown: the
+  // box in front of it is that deliverable's tick, and the chip says whose.
+  const ref = DELIVERABLE_REF.exec(item.text);
+  const words = ref ? item.text.replace(ref[0], "").replace(/\s{2,}/g, " ").trim() : item.text;
+  line.appendChild(taskCardText("task-card-line-text", words));
+  if (ref) {
+    const kind = ref[1] || "D";
+    const chip = element("span", "task-card-ref", `${kind}-${ref[2] || ref[3]}`);
+    chip.title = kind === "M"
+      ? "A checkpoint. This box is the same tick as the Project tab's."
+      : "A deliverable. This box is the same tick as the Project tab's.";
+    line.appendChild(chip);
+  }
+  return line;
+}
+
+// What a card needs to write: a table it can name and the cell the task is in.
+function taskRowWritable(row) {
+  return Array.isArray(row.head) && row.row !== null && row.row !== undefined
+    && row.task_col >= 0;
+}
+
+function taskRowKey(row) {
+  return `${row.sprint}:${row.block}:${row.row}`;
+}
+
+function taskUndoFor(row) {
+  const undo = state.mine.undo;
+  return undo && undo.key === taskRowKey(row) ? undo : null;
+}
+
+// The Task cell with its `index`-th checkbox line flipped, every other byte as
+// it was. Counted the way `taskCellParts` counts -- the first non-empty line is
+// the title and never a box -- so the index a card drew is the line it writes.
+function toggleTaskTodo(text, index) {
+  const parts = String(text || "").split(/(<br\s*\/?>|\n)/i);
+  let seenTitle = false;
+  let todoAt = -1;
+  for (let at = 0; at < parts.length; at += 2) {
+    if (!parts[at].trim()) continue;
+    if (!seenTitle) {
+      seenTitle = true;
+      continue;
+    }
+    if (!TASK_LINE_TODO.test(parts[at])) continue;
+    todoAt += 1;
+    if (todoAt !== index) continue;
+    parts[at] = parts[at]
+      .replace(/\[([ xX])\]/, (_, mark) => (mark === " " ? "[x]" : "[ ]"))
+      .replace(/[☐☑]/u, (glyph) => (glyph === "☐" ? "☑" : "☐"));
+    return parts.join("");
+  }
+  return null;
+}
+
+// The one cell write every card action goes through.
+async function writeTaskCells(row, cells) {
+  const open = state.sprint && state.sprint.number;
+  if (open === row.sprint && sprintHasUnsavedWork()) {
+    throw new Error(`${row.file} is open with unsaved typing. Let it save, then tick here.`);
+  }
+  await api(`/api/sprints/${row.sprint}/cells`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      at: row.block,
+      head: row.head,
+      cells: cells.map((cell) => ({ r: row.row, ...cell })),
+    }),
+  });
+  // `pushMarks`'s reason: the open file's mtime moved under it, and its next
+  // autosave would be refused as a conflict.
+  if (open === row.sprint) {
+    await loadSprintFile(open);
+    renderSprintView();
+  }
+}
+
+async function tickTaskLine(row, item, todoAt, box) {
+  const done = box.checked;
+  const ref = DELIVERABLE_REF.exec(item.text);
+  box.disabled = true;
+  try {
+    if (ref) {
+      const kind = ref[1] || "D";
+      const id = Number(ref[2] || ref[3]);
+      await api(kind === "M" ? `/api/milestones/${id}` : `/api/deliverables/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(kind === "M" ? { achieved: done } : { done }),
+      });
+      await pushMarks(kind, id, done);
+    } else {
+      const text = toggleTaskTodo(row.task, todoAt);
+      if (text === null) throw new Error("That line is not in the cell any more.");
+      await writeTaskCells(row, [{ c: row.task_col, expect: row.task, text }]);
+    }
+    state.mine.saved = taskRowKey(row);
+    state.mine.undo = null;
+  } catch (failure) {
+    box.checked = !done;
+    showToast(taskWriteFailure(failure));
+  }
+  await refreshTaskCard(box.dataset.taskFocus);
+}
+
+async function markTaskDone(row, button) {
+  button.disabled = true;
+  try {
+    await writeTaskCells(row, [{ c: row.status_col, expect: row.status, text: "Done" }]);
+    state.mine.undo = { key: taskRowKey(row), was: row.status, text: "Done" };
+    state.mine.saved = "";
+  } catch (failure) {
+    showToast(taskWriteFailure(failure));
+  }
+  await refreshTaskCard(`${taskRowKey(row)}:undo`);
+}
+
+async function undoTaskStatus(row, undo, button) {
+  button.disabled = true;
+  try {
+    await writeTaskCells(row, [{ c: row.status_col, expect: row.status, text: undo.was }]);
+  } catch (failure) {
+    showToast(taskWriteFailure(failure));
+  }
+  state.mine.undo = null;
+  await refreshTaskCard(`${taskRowKey(row)}:mark`);
+}
+
+function taskWriteFailure(failure) {
+  return failure.status === 409
+    ? "Somebody changed that row since it was read. The card has been refreshed — try again."
+    : `Not saved: ${failure.message}`;
+}
+
+// Re-read and redraw, then put the caret back where it was. The panel is rebuilt
+// from scratch, so without this a Tab-and-Space run across the boxes would drop
+// to the page body after every tick.
+async function refreshTaskCard(focusKey) {
+  await refreshMine();
+  const target = focusKey
+    && document.querySelector(`[data-task-focus="${CSS.escape(focusKey)}"]`);
+  if (target && !target.disabled) target.focus();
 }
 
 // The Sprint tab, on the file the row came from. A tab switch rather than a
@@ -2668,6 +3256,11 @@ async function loadGraph() {
 const isScheduled = (phase) => Boolean(phase.start_date && phase.end_date);
 
 function renderProjectView() {
+  // Every field below is rebuilt, so the one the caret is in is replaced by a
+  // twin that is not focused. Tab from Weeks to Points saves Weeks, the save
+  // redraws, and the caret would land on the page body. Remember the field by its
+  // presence key (or, for a control with none, its focus key) and put the caret back.
+  const held = heldField();
   renderTopbar();
   renderProjectFields();
   renderSettingsFields();
@@ -2676,6 +3269,7 @@ function renderProjectView() {
   renderUnscheduled();
   renderTimeline();
   renderShiftOffer();
+  renderCloseOffer();
   // Checkpoints are rows in the phase table now, so `renderPhases` draws both
   // kinds and there is no milestone render of its own to call.
   renderPhases();
@@ -2690,6 +3284,29 @@ function renderProjectView() {
   // than re-read, so panning the window costs nothing: `loadPlan` is what asks
   // the server again, because a write is what changes the answer.
   drawBlame();
+  restoreHeldField(held);
+}
+
+function heldField() {
+  const node = document.activeElement;
+  const key = node && node.dataset && (node.dataset.presence || node.dataset.focusKey);
+  if (!key) return null;
+  const caret = typeof node.selectionStart === "number"
+    ? { start: node.selectionStart, end: node.selectionEnd } : null;
+  return { key, node, caret };
+}
+
+function restoreHeldField(held) {
+  if (!held || held.node.isConnected) return;
+  const name = CSS.escape(held.key);
+  const twin = document.querySelector(`[data-presence="${name}"], [data-focus-key="${name}"]`);
+  if (!twin || twin.disabled) return;
+  twin.focus({ preventScroll: true });
+  if (held.caret && typeof twin.setSelectionRange === "function") {
+    try {
+      twin.setSelectionRange(held.caret.start, held.caret.end);
+    } catch (_) { /* number and date inputs have no caret to set */ }
+  }
 }
 
 function renderUnscheduled() {
@@ -3360,9 +3977,9 @@ function phaseBar(phase, view, isWarned) {
   const bar = element("div", `bar status-${phase.status}${isWarned ? " bar-warn" : ""}`);
   bar.dataset.shiftKey = `phase:${phase.id}`;  // what `slideFrom` follows across a redraw
   placeBar(bar, from, to, view);
-  bar.title = `${phase.name}: ${phase.start_date} to ${phase.end_date} `
+  bar.title = `${phase.name}: ${longDate(phase.start_date)} to ${longDate(phase.end_date)} `
     + `(${phase.duration_weeks}w, ${phase.effort_points} pts)`
-    + (phase.last_weekday ? `\nLast working day: ${phase.last_weekday}` : "");
+    + (phase.last_weekday ? `\nLast working day: ${longDate(phase.last_weekday)}` : "");
   // A raised challenge is a tag inside the bar and its text on the hover. The
   // bar keeps its status colour and gains no outline -- an outline is a rule's
   // warning, and a challenge is not a rule (amendment 10). The flag alone, no
@@ -3422,7 +4039,7 @@ function milestoneLane(marks) {
       `milestone-mark${milestone.achieved ? " reached" : ""}`);
     mark.style.left = `${x}px`;
     mark.dataset.shiftKey = `milestone:${milestone.id}`;
-    mark.title = `${milestone.name}${milestone.target_date ? ` — ${milestone.target_date}` : ""}`
+    mark.title = `${milestone.name}${milestone.target_date ? ` — ${longDate(milestone.target_date)}` : ""}`
       + (milestone.achieved ? " (reached)" : "");
     mark.appendChild(element("span", "milestone-diamond"));
     mark.appendChild(element("span", "milestone-label", milestone.name));
@@ -3881,7 +4498,7 @@ function phaseRow(phase, warned) {
 
   row.appendChild(statusCell(phase));
 
-  row.appendChild(element("td", "muted", phase.end_date || "unscheduled"));
+  row.appendChild(element("td", "muted phase-ends", phase.end_date ? longDate(phase.end_date) : "unscheduled"));
 
   const actionCell = element("td");
   // The same ✕ the checkpoint row beside it has always used, rather than the word
@@ -3930,6 +4547,7 @@ function statusCell(phase) {
     select.appendChild(option);
   }
   select.value = phase.status;
+  select.dataset.focusKey = `phase:${phase.id}:status`;
   select.title = "Set by hand. Nothing moves this for you.";
   select.onchange = () => savePhase(phase.id,
     { status: select.value, expect: { status: phase.status } });
@@ -4062,6 +4680,7 @@ function deliverableRow(phase) {
     tick.type = "checkbox";
     tick.checked = Boolean(deliverable.done);
     tick.title = deliverable.done ? "Done" : "Still ongoing";
+    tick.dataset.focusKey = `deliverable:${deliverable.id}:done`;
     tick.onchange = () => saveDeliverableTick(deliverable.id, tick.checked);
     tickCell.appendChild(tick);
     line.appendChild(tickCell);
@@ -4674,6 +5293,159 @@ async function saveMilestoneTick(milestoneId, achieved) {
   const marks = await pushMarks("M", milestoneId, achieved);
   announceTick(milestoneName(milestoneId), achieved, marks,
     () => saveMilestoneTick(milestoneId, !achieved), null);
+  offerToClosePhases(achieved);
+}
+
+// --- the close offer ----------------------------------------------------------
+
+// The tick that reaches a project's last checkpoint closes the project -- the
+// ladder reads `done` off checkpoints alone -- and can leave phases `planned` or
+// `in_progress` behind. This offers to close them too: one tickbox per phase,
+// all on, and nothing is written until Close is pressed (non-negotiable 5).
+// Untick a phase with tail work still running; it stays open and V6 keeps
+// watching its date.
+//
+// **Once, at the moment of the tick, and never remembered.** There is no bell
+// entry and no dismissal to store: miss it and the phases are simply open, as
+// they were before this existed. The list is the server's
+// (`validation.phases_left_open`), read off the plan `saveMilestone` reloaded.
+//
+// Project tab only. A Sprint-tab tick has no plan on screen to draw this in.
+let closeState = null;
+
+function offerToClosePhases(achieved) {
+  const plan = state.plan;
+  const left = achieved && plan ? plan.project.phases_left_open || [] : [];
+  if (!left.length) {
+    // Unticking a checkpoint reopens the project; an open offer no longer holds.
+    if (closeState && !closeState.done) closeState = null;
+    renderCloseOffer();
+    return;
+  }
+  closeState = {
+    projectId: plan.project.id,
+    reached: (plan.milestones || []).length,
+    phases: left,
+    unticked: new Set(),
+    done: null,
+  };
+  renderCloseOffer();
+}
+
+function renderCloseOffer() {
+  const box = $("close-offer");
+  const body = $("close-offer-body");
+  const offer = closeState;
+  const open = Boolean(offer && offer.projectId === state.currentProjectId);
+  box.classList.toggle("is-open", open);
+  box.inert = !open;
+  if (!open) return;
+
+  body.replaceChildren();
+  body.classList.toggle("is-done", Boolean(offer.done));
+
+  if (offer.done) {
+    const head = element("div", "shift-head");
+    const count = offer.done.length;
+    head.appendChild(element("span", "",
+      `Marked ${count} phase${count === 1 ? "" : "s"} done.`));
+    const undo = element("button", "btn-ghost", "Undo");
+    undo.type = "button";
+    undo.onclick = undoClosePhases;
+    head.appendChild(undo);
+    body.appendChild(head);
+    return;
+  }
+
+  const chosen = offer.phases.filter((phase) => !offer.unticked.has(phase.id));
+  const left = offer.phases.length;
+  const head = element("div", "shift-head");
+  head.appendChild(element("strong", "",
+    `All ${offer.reached} checkpoint${offer.reached === 1 ? "" : "s"} reached — `
+    + `${left} phase${left === 1 ? " is" : "s are"} still open. Close `
+    + `${left === 1 ? "it" : "them"} too?`));
+  head.appendChild(element("span", "spacer"));
+  const leave = element("button", "", "Leave open");
+  leave.type = "button";
+  leave.onclick = () => {
+    closeState = null;
+    renderCloseOffer();
+  };
+  const apply = element("button", "btn-primary",
+    `Close ${chosen.length} phase${chosen.length === 1 ? "" : "s"}`);
+  apply.type = "button";
+  apply.disabled = chosen.length === 0;
+  apply.onclick = applyClosePhases;
+  head.append(leave, apply);
+  body.appendChild(head);
+
+  for (const phase of offer.phases) {
+    const line = element("label", "shift-replace");
+    const tick = element("input");
+    tick.type = "checkbox";
+    tick.id = `close-tick-${phase.id}`;
+    tick.checked = !offer.unticked.has(phase.id);
+    tick.onchange = () => {
+      if (tick.checked) offer.unticked.delete(phase.id);
+      else offer.unticked.add(phase.id);
+      renderCloseOffer();
+      $(tick.id)?.focus();
+    };
+    const status = (phase.status || "planned").replace("_", " ");
+    const note = phase.unnamed ? " — names no deliverables, so closing it shows V7" : "";
+    line.append(tick, element("span", "", `${phase.name} (${status})${note}`));
+    body.appendChild(line);
+  }
+
+  body.appendChild(element("div", "shift-foot",
+    "Untick a phase whose tail work is still running — it stays open and its "
+    + "date is still watched. Nothing changes until you press Close."));
+}
+
+// One status write per phase, the same write `closePhase` makes. The statuses
+// they had are kept so Undo puts each back where it was rather than guessing.
+async function applyClosePhases() {
+  const offer = closeState;
+  if (!offer || offer.done) return;
+  const chosen = offer.phases.filter((phase) => !offer.unticked.has(phase.id));
+  const written = [];
+  for (const phase of chosen) {
+    try {
+      await api(`/api/phases/${phase.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ status: "done" }),
+      });
+      written.push(phase);
+    } catch (failure) {
+      reportStaleWrite(failure);
+    }
+  }
+  offer.done = written;
+  offer.timer = setTimeout(() => {
+    if (closeState === offer) {
+      closeState = null;
+      renderCloseOffer();
+    }
+  }, 15000);
+  await afterPhaseClose();
+}
+
+async function undoClosePhases() {
+  const offer = closeState;
+  if (!offer || !offer.done) return;
+  clearTimeout(offer.timer);
+  closeState = null;
+  for (const phase of offer.done) {
+    try {
+      await api(`/api/phases/${phase.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ status: phase.status || "planned" }),
+      });
+    } catch (failure) {
+      reportStaleWrite(failure);
+    }
+  }
+  await afterPhaseClose();
 }
 
 // Both directions are listed together: what this project waits on, and what
@@ -4817,49 +5589,104 @@ function laneTwisty(project, open, hue) {
   return twisty;
 }
 
-// The whole project as one bar: its own span, filled to how much of the work is
-// ticked off. It is the collapsed lane's only row, and it is **not draggable** --
-// a drag on this chart moves one phase to a date, and there is nothing honest for
-// a drop on a summary to write. Open the lane to move something.
+// The folded lane: every phase of the project as one block, at its own dates,
+// on a single row -- so the today line cuts through the phase the project is in,
+// and a phase whose end has passed without being Done is red. The three things
+// management asks of a row: which phase, are we behind, what is challenged.
 //
-// The span comes off the payload, never from the bars on screen: a lane only
-// draws the phases inside the current window, so measuring those would make one
-// project report a different length depending on where the chart is scrolled.
-// Placed by `placeBar`, so a span running off either end of the window keeps the
-// dotted clip edge every other bar uses.
-function laneSummaryBar(project, view) {
-  const bar = element("div", "bar lane-summary");
-  placeBar(bar,
-    daysBetween(view.origin, parseDate(project.span_start)),
-    daysBetween(view.origin, parseDate(project.span_end)), view);
+// Not draggable, for the summary bar's old reason: a drag on this chart moves
+// one phase, and the folded row is a reading, not a handle. Open the lane to move
+// something. Red is V6 as the server decided it (`phase.overdue`), never a second
+// copy of the rule here, and it is the only warning colour on the row -- a
+// planned phase the calendar has already entered stays blue on purpose.
+//
+// The deliverable fraction the old bar was filled with now lives in each block's
+// hover: it says how much is ticked, which is not when, and the row is about when.
+function lanePhaseStrip(project, phases, view) {
+  const strip = element("div", "lane-strip");
+  const facts = `${laneSummary(project)}\n${completionNote(project)}`;
+  const ordered = [...phases].sort((one, two) =>
+    one.start_date.localeCompare(two.start_date));
+  for (const phase of ordered) {
+    const { from, to } = phaseSpan(phase, view);
+    const left = Math.max(from, 0);
+    const right = Math.min(to, view.totalDays);
+    if (right <= left) continue;
+    const kind = phase.overdue ? "overdue" : phase.status;
+    const block = element("div", `lane-seg seg-${kind}`);
+    block.style.left = `${left * view.pxPerDay}px`;
+    // A hairline of gap between neighbours, so two blocks of one colour still
+    // read as two phases.
+    block.style.width = `${Math.max((right - left) * view.pxPerDay - 2, 2)}px`;
+    block.classList.toggle("clip-start", from < 0);
+    block.classList.toggle("clip-end", to > view.totalDays);
 
-  // A project with no phases has no frame to measure against, so it draws no
-  // fill at all rather than an empty one -- the server sends `null`, never 0,
-  // and the difference is the whole point. A lane only exists where a phase is
-  // on screen, so this is the belt to the payload's braces.
-  const filled = project.completion;
-  if (filled !== null && filled !== undefined) {
-    const fill = element("div", "bar-fill");
-    fill.style.width = `${filled * 100}%`;
-    bar.appendChild(fill);
-  }
-  bar.appendChild(element("span", "bar-text", filled === null
-    ? `${project.phase_count} phase(s) · nothing to measure`
-    : `${percentText(filled)} · ${project.phases_done}/${project.phase_count} phases`
-      + ` · ${project.deliverables_done}/${project.deliverables_total} delivered`));
+    const challenge = phaseChallenge(phase);
+    if (challenge) block.appendChild(challengeTag("", "span"));
+    block.appendChild(element("span", "lane-seg-name", phase.name));
 
-  bar.title = `${laneSummary(project)}\n${completionNote(project)}`
-    + "\n\nOpen the lane to move a phase.";
-  // The folded lane cannot show which bar raised what, so it counts them -- every
-  // phase, dated or not, read off the payload rather than the bars on screen.
-  const raised = project.challenges || [];
-  if (raised.length) {
-    bar.insertBefore(challengeTag(String(raised.length), "span"), bar.lastChild);
-    bar.title += "\n\nChallenges:\n"
-      + raised.map((one) => `  ${one.name} — ${one.challenge}`).join("\n");
+    const said = phase.overdue
+      ? `ended ${longDate(phase.last_weekday || phase.end_date)}, not Done`
+      : STATUS_LABEL[phase.status] || phase.status;
+    block.title = `${phase.name}\n${longDate(phase.start_date)} → `
+      + `${longDate(phase.last_weekday || phase.end_date)} · ${said}`
+      + (challenge ? `\n\nChallenge: ${challenge}` : "")
+      + `\n\n${facts}\n\nOpen the lane to move a phase.`;
+    strip.appendChild(block);
   }
-  return bar;
+
+  // The today line runs under the lanes, so on a solid block it would vanish
+  // exactly where it matters. The strip draws its own short stroke over itself.
+  const now = daysBetween(view.origin, parseDate(todayISO()));
+  if (now >= 0 && now < view.totalDays) {
+    const cut = element("span", "lane-now");
+    cut.style.left = `${now * view.pxPerDay}px`;
+    strip.appendChild(cut);
+  }
+
+  // Where the project lands, said at the end of the row. Read off the payload's
+  // span, never the blocks on screen, for `laneSummary`'s reason. Red when any
+  // phase of the project -- drawn or not -- is overdue.
+  if (project.span_end) {
+    const end = daysBetween(view.origin, parseDate(project.span_end));
+    if (end >= 0 && end <= view.totalDays) {
+      const late = state.portfolio.phases.some((phase) =>
+        phase.project_id === project.id && phase.overdue);
+      const tag = element("span", `lane-end${late ? " is-late" : ""}`,
+        `ends ${longDate(project.span_end)}`);
+      // After the last block when it fits; otherwise before the first, so a
+      // project ending near the window's edge does not lose its date off it.
+      // The width is estimated from the text because the tag is not laid out yet.
+      const wide = tag.textContent.length * 6.6 + 12;
+      const after = end * view.pxPerDay + 6;
+      const first = Math.max(0, Math.min(...phases.map((phase) =>
+        phaseSpan(phase, view).from)));
+      if (after + wide <= view.totalDays * view.pxPerDay) {
+        tag.style.left = `${after}px`;
+      } else if (first * view.pxPerDay >= wide + 6) {
+        tag.style.left = `${first * view.pxPerDay - wide - 6}px`;
+        tag.classList.add("is-before");
+      } else {
+        tag.style.left = `${after}px`;
+      }
+      tag.title = late
+        ? "A phase of this project has passed its end without being marked Done."
+        : "The project's last phase end.";
+      strip.appendChild(tag);
+    }
+  }
+  return strip;
 }
+
+// "14 Dec 2026": the one way a date is written for reading, day first and the
+// month as a word, so nobody's browser locale decides which number is the day.
+function longDate(iso) {
+  if (!iso) return "";
+  const day = parseDate(iso);
+  return `${day.getDate()} ${MONTH_SHORT[day.getMonth()]} ${day.getFullYear()}`;
+}
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // Who answers for the project, under its rung. Empty says so: the Portfolio
 // draws committed work only, and a gap there is worth seeing (amendment 10).
@@ -5270,7 +6097,7 @@ function renderPortfolio() {
       // with one mark per row and nothing to stack -- "the cheap way back if a
       // compact all-checkpoints strip is ever wanted". This is it, and the sweep
       // below has a real input again.
-      rows.appendChild(laneSummaryBar(project, view));
+      rows.appendChild(lanePhaseStrip(project, own, view));
       if (marks.length) rows.appendChild(milestoneLane(marks));
     } else {
       for (const row of mergePlanRows(own, checkpoints.get(project.id))) {
@@ -5419,7 +6246,7 @@ function fitBarText(root) {
 // chart. `validation.project_span` owns the arithmetic.
 function laneSummary(project) {
   const dates = project.span_start && project.span_end
-    ? `${project.span_start} → ${project.span_end}`
+    ? `${longDate(project.span_start)} → ${longDate(project.span_end)}`
     : "no dates yet";
   return `${project.name}\n${dates} · ${project.phase_count} phase(s) · `
     + `${project.total_points} pts\n${STAGE_BADGE[project.derived_stage] || ""} `
@@ -5448,7 +6275,7 @@ function renderTray(body, view) {
     }
     if (entry.start_date) {
       chip.appendChild(element("span", "tray-note",
-        `starts ${entry.start_date} — dropping moves it`));
+        `starts ${longDate(entry.start_date)} — dropping moves it`));
     }
     chip.title = `${entry.project_name}\n`
       + entry.phases.map((phase) =>
@@ -5495,9 +6322,9 @@ function hideDragPill() {
 // Monday deliberately is the only reason to hold it -- so that is exactly when
 // the weekday is worth printing.
 function dropLabel(iso, altKey) {
-  if (!altKey) return iso;
-  return `${iso} · ${parseDate(iso).toLocaleDateString(
-    undefined, { weekday: "short" })}`;
+  if (!altKey) return longDate(iso);
+  return `${longDate(iso)} · ${parseDate(iso).toLocaleDateString(
+    "en-GB", { weekday: "short" })}`;
 }
 
 // How far the pointer has to travel before a press on a chip counts as a drag.
@@ -5785,8 +6612,12 @@ const BAND_NOTE = {
   lead_out: "starts in the lead-out week",
 };
 
-const shortDate = (iso) => parseDate(iso).toLocaleDateString(
-  undefined, { day: "numeric", month: "short" });
+// "7 Sep": day first, the app's own month names -- a browser's "en-GB" writes
+// "Sept", which would put two spellings on one screen.
+const shortDate = (iso) => {
+  const day = parseDate(iso);
+  return `${day.getDate()} ${MONTH_SHORT[day.getMonth()]}`;
+};
 
 // The strip is the fortnight plus its lead-out, so it is measured off the
 // window rather than assumed: the server owns how long either half is.
@@ -5890,7 +6721,7 @@ function sliceRuler(window, days) {
     const cell = element("div", sliceDayClass(window, day, index, "slice-tick"),
       String(day.getDate()));
     cell.title = day.toLocaleDateString(
-      undefined, { weekday: "long", day: "numeric", month: "long" });
+      "en-GB", { weekday: "long", day: "numeric", month: "long" });
     ruler.appendChild(cell);
   }
   return ruler;
@@ -5974,7 +6805,7 @@ function sliceBar(lane, window, days) {
   // it apportioned to the fortnight.
   bar.textContent = `${lane.effort_points} pts`;
   bar.title = `${lane.project_name} · ${lane.phase_name}\n`
-    + `${lane.start_date} to ${lane.end_date} `
+    + `${longDate(lane.start_date)} to ${longDate(lane.end_date)} `
     + `(${lane.duration_weeks}w, ${lane.effort_points} pts, ${lane.status})\n`
     + BAND_NOTE[lane.band];
   return bar;
@@ -8744,8 +9575,9 @@ function renderFortnightDrawer() {
 // all.
 const plannedFrom = (window) => state.fortnight.planFrom || window.start;
 
-const weekdayDate = (iso) => parseDate(iso).toLocaleDateString(
-  undefined, { weekday: "short", day: "numeric", month: "short" });
+// "Thu 3 Dec".
+const weekdayDate = (iso) => `${WEEKDAY_SHORT[parseDate(iso).getDay()]} ${shortDate(iso)}`;
+const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 // The drawer's one write, and it writes a file rather than a plan: the sprint
 // template, copied and numbered. The drawer still only reads the roadmap -- what
@@ -10300,7 +11132,7 @@ function projectNode(project, point, radius, place, branch) {
   } else {
     meta.push("no phases yet");
   }
-  if (project.next_date) meta.push(`next ${project.next_date}`);
+  if (project.next_date) meta.push(`next ${longDate(project.next_date)}`);
   // Marked on the first meta line rather than a line of its own: an extra line
   // would grow every label block by one, and the map's label clearances are
   // sized against the block. Marked at all because the circle cannot separate a
@@ -10386,7 +11218,7 @@ function projectNode(project, point, radius, place, branch) {
     project.milestones_total
       ? `${project.milestones_reached}/${project.milestones_total} milestones reached`
       : null,
-    project.next_date ? `next ${project.next_date}` : null,
+    project.next_date ? `next ${longDate(project.next_date)}` : null,
   ].filter(Boolean);
   if (said.length) {
     group.setAttribute("data-tip", head);
@@ -10846,8 +11678,7 @@ async function writeQuarterGoal(period, fields, note) {
 // the column it sits on. `shortDate` above is the app's one day formatter and
 // this is the only thing here that is not it.
 function monthRange(column) {
-  const month = (iso) => parseDate(iso).toLocaleDateString(
-    undefined, { month: "short" });
+  const month = (iso) => MONTH_SHORT[parseDate(iso).getMonth()];
   return `${month(column.start)} – ${month(column.end)}`;
 }
 
@@ -13111,7 +13942,7 @@ function bindEvents() {
       return;
     }
     if (!confirm(`Give ${pending} undated phase(s) dates, back to back from `
-      + `${state.plan.project.start_date}? Phases that already have dates keep them.`)) {
+      + `${longDate(state.plan.project.start_date)}? Phases that already have dates keep them.`)) {
       return;
     }
     await api(`/api/projects/${state.currentProjectId}/layout`, { method: "POST" });
@@ -14261,6 +15092,9 @@ watchSprintLocks();
 // redraws that editor does, so the app keeps one.
 watchSprintUndo();
 watchTheClock();
+// Every date input, the ones in index.html and every one a render builds, reads
+// "7 Sep 2026" and opens the app's own calendar. See `watchDateFields`.
+watchDateFields();
 // Before the first load, so the sidebar is already the width it was left at when
 // the charts measure their container -- `weekGrid` fits its columns to that
 // width, so applying it after would fit them to the wrong one and need a redraw.

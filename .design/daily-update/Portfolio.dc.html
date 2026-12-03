@@ -1,0 +1,91 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #18181b; background: #fafafa; }
+    .head { font-size: 11px; font-weight: 600; color: #555; text-transform: uppercase; letter-spacing: 0.04em; }
+    .note { font-size: 12.5px; color: #71717a; }
+    .card { padding: 16px 18px; border: 1px solid #e6e6ea; border-radius: 10px; background: #fff; }
+    .chart { position: relative; }
+    .rulerrow { display: flex; height: 22px; border-bottom: 1px solid #e6e6ea; }
+    .ruler { position: relative; width: 672px; }
+    .mon { position: absolute; top: 2px; font-size: 11px; color: #52525b; padding-left: 3px; border-left: 1px solid #e6e6ea; }
+    .row { display: flex; height: 46px; border-bottom: 1px solid #f1f1f4; }
+    .gut { width: 200px; flex: none; display: flex; flex-direction: column; justify-content: center; padding-right: 10px; }
+    .gut b { font-size: 13px; } .gut span { font-size: 11.5px; color: #71717a; }
+    .lane { position: relative; width: 672px; }
+    .body { position: relative; }
+    .today { position: absolute; top: 0; border-left: 2px solid #1a1a1a; z-index: 3; pointer-events: none; }
+    .todaylbl { position: absolute; top: -20px; font-size: 11px; font-weight: 700; transform: translateX(-50%); background: #fff; padding: 0 3px; }
+    .sum { position: absolute; top: 11px; height: 24px; border-radius: 3px; background: #eceff1; color: #37474f; font-size: 12px; line-height: 24px; white-space: nowrap; overflow: visible; }
+    .sumfill { position: absolute; inset: 0 auto 0 0; background: #90caf9; border-radius: 3px 0 0 3px; }
+    .sum span { position: relative; padding-left: 6px; }
+    .seg { position: absolute; top: 11px; height: 24px; border-radius: 3px; font-size: 11.5px; line-height: 24px; padding: 0 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; gap: 3px; align-items: center; }
+    .seg span { overflow: hidden; text-overflow: ellipsis; }
+    .seg.done { background: #cfd8dc; color: #546e7a; }
+    .seg.in_progress { background: #a5d6a7; color: #1b5e20; }
+    .seg.planned { background: #90caf9; color: #0d47a1; }
+    .seg.late { background: #fde2e2; color: #b00020; box-shadow: inset 0 0 0 2px #b00020; font-weight: 600; }
+    .seg.clip { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 2px dotted #546e7a; }
+    .flag { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 3px; background: #fff; color: #b45309; font-size: 11px; box-shadow: 0 0 0 1px #f59e0b; }
+    .endtag { position: absolute; top: 14px; font-size: 11px; color: #71717a; white-space: nowrap; }
+    .endtag.bad { color: #b00020; font-weight: 600; }
+    .legend { display: flex; gap: 16px; font-size: 12px; color: #52525b; align-items: center; margin-top: 10px; }
+    .sw { display: inline-block; width: 18px; height: 10px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  </style>
+</helmet>
+
+<div style="padding: 24px; display: flex; flex-direction: column; gap: 22px; width: 992px;">
+  <div style="display: flex; flex-direction: column; gap: 4px;">
+    <div class="head" style="color: #4338ca;">Portfolio, folded lane — one block per phase, cut by today</div>
+    <div class="note">Answers the three questions management asks, without opening a lane: which phase we are in (the block under the line), whether we are behind (any red block — a phase whose end date has passed and is not Done), and what is challenged (⚑ on the phase that raised it). Illustrative data; today is Dec 3.</div>
+  </div>
+
+  <div class="card">
+    <div class="head" style="margin-bottom: 8px;">Today — one summary bar, filled by ticked deliverables</div>
+    <div class="chart">
+      <div class="rulerrow"><div class="gut"></div><div class="ruler"><div class="mon" style="left:0px">Sep</div><div class="mon" style="left:104px">Oct</div><div class="mon" style="left:208px">Nov</div><div class="mon" style="left:338px">Dec</div><div class="mon" style="left:442px">Jan</div><div class="mon" style="left:546px">Feb</div><div class="mon" style="left:650px">Mar</div></div></div>
+      <div class="body"><div class="row"><div class="gut"><b>Customer Portal v2</b><span>T1 · Web · Dana</span></div>
+      <div class="lane"><div class="sum" style="left:0px;width:364px"><div class="sumfill" style="width:33%"></div><span>33% · 2/4 phases · 4/12 delivered</span></div></div></div><div class="row"><div class="gut"><b>Data warehouse migration</b><span>T1 · Platform · Priya</span></div>
+      <div class="lane"><div class="sum" style="left:0px;width:390px"><div class="sumfill" style="width:44%"></div><span>44% · 1/3 phases · 4/9 delivered</span></div></div></div><div class="row"><div class="gut"><b>AI Agent pilot</b><span>T2 · AI Agent · Lee</span></div>
+      <div class="lane"><div class="sum" style="left:104px;width:234px"><div class="sumfill" style="width:44%"></div><span>44% · 1/3 phases · 4/9 delivered</span></div></div></div><div class="row"><div class="gut"><b>Mobile push</b><span>T3 · Web · no owner yet</span></div>
+      <div class="lane"><div class="sum" style="left:468px;width:156px"><div class="sumfill" style="width:0%"></div><span>0% · 0/2 phases · 0/6 delivered</span></div></div></div><div style="position:absolute;top:0;left:200px"><div class="today" style="left:323px;height:184px"></div></div></div>
+    </div>
+    <div class="note" style="margin-top: 8px;">"33% delivered" says nothing about the calendar: Customer Portal reads the same whether Billing UI is on time or three weeks late.</div>
+  </div>
+
+  <div class="card" style="border-color: #c7d2fe;">
+    <div class="head" style="color: #4338ca; margin-bottom: 8px;">Proposed — the phases themselves</div>
+    <div class="chart" style="padding-top: 18px;">
+      <div class="rulerrow"><div class="gut"></div><div class="ruler"><div class="mon" style="left:0px">Sep</div><div class="mon" style="left:104px">Oct</div><div class="mon" style="left:208px">Nov</div><div class="mon" style="left:338px">Dec</div><div class="mon" style="left:442px">Jan</div><div class="mon" style="left:546px">Feb</div><div class="mon" style="left:650px">Mar</div><div class="todaylbl" style="left:323px">Today</div></div></div>
+      <div class="body"><div class="row"><div class="gut"><b>Customer Portal v2</b><span>T1 · Web · Dana</span></div>
+      <div class="lane"><div class="seg done" style="left:0px;width:50px" title="Discovery · Sep 7 → Sep 21 · done"><span>Discovery</span></div><div class="seg done" style="left:52px;width:102px" title="Auth · Sep 21 → Oct 19 · done"><span>Auth</span></div><div class="seg late" style="left:156px;width:102px" title="Billing UI · Oct 19 → Nov 16 · ended Nov 16, not done"><span>Billing UI</span></div><div class="seg in_progress" style="left:260px;width:102px" title="Beta hardening · Nov 16 → Dec 14 · in progress"><span class="flag" title="Payment sandbox access not granted">⚑</span><span>Beta hardening</span></div><div class="endtag bad" style="left:374px">ends Dec 14</div></div></div><div class="row"><div class="gut"><b>Data warehouse migration</b><span>T1 · Platform · Priya</span></div>
+      <div class="lane"><div class="seg done clip" style="left:0px;width:24px" title="Schema mapping · Aug 3 → Sep 14 · done"><span>Schema mapping</span></div><div class="seg in_progress" style="left:26px;width:310px" title="Dual write · Sep 14 → Dec 7 · in progress"><span>Dual write</span></div><div class="seg planned" style="left:338px;width:50px" title="Cutover · Dec 7 → Dec 21 · planned"><span>Cutover</span></div><div class="endtag" style="left:400px">ends Dec 21</div></div></div><div class="row"><div class="gut"><b>AI Agent pilot</b><span>T2 · AI Agent · Lee</span></div>
+      <div class="lane"><div class="seg done" style="left:104px;width:50px" title="Spike · Oct 5 → Oct 19 · done"><span>Spike</span></div><div class="seg late" style="left:156px;width:76px" title="Eval harness · Oct 19 → Nov 9 · ended Nov 9, not done"><span class="flag" title="Vendor contract unsigned">⚑</span><span>Eval harness</span></div><div class="seg planned" style="left:234px;width:102px" title="Pilot rollout · Nov 9 → Dec 7 · planned"><span>Pilot rollout</span></div><div class="endtag bad" style="left:348px">ends Dec 7</div></div></div><div class="row"><div class="gut"><b>Mobile push</b><span>T3 · Web · no owner yet</span></div>
+      <div class="lane"><div class="seg planned" style="left:468px;width:50px" title="Design · Jan 11 → Jan 25 · planned"><span>Design</span></div><div class="seg planned" style="left:520px;width:102px" title="Build · Jan 25 → Feb 22 · planned"><span>Build</span></div><div class="endtag" style="left:634px">ends Feb 22</div></div></div><div style="position:absolute;top:0;left:200px"><div class="today" style="left:323px;height:184px"></div></div></div>
+    </div>
+    <div class="legend">
+      <span><span class="sw" style="background:#cfd8dc"></span>Done</span>
+      <span><span class="sw" style="background:#a5d6a7"></span>In progress</span>
+      <span><span class="sw" style="background:#90caf9"></span>Planned</span>
+      <span><span class="sw" style="background:#fde2e2;box-shadow:inset 0 0 0 2px #b00020"></span>Overdue — ended, not Done</span>
+      <span><span class="flag" style="display:inline-flex">⚑</span> Challenge raised (hover for the note)</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>
