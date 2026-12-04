@@ -102,6 +102,8 @@ put FR-13 above FR-12, and both are built and gone from this table.
 
 | # | Request | Complexity | Frequency | Impact | Priority |
 |---|---|---|---|---|---|
+| FR-27 | Sprint tab: a click puts the caret where you clicked | Small | Every edit | High | **P1** — needs a yes, it moves where the caret lands |
+| FR-28 | Sprint tab: copy across blocks gives markdown | Small (copy) · Medium (block selection) | Daily | Medium | **P1** for the copy, **P2** for selecting from inside an open block |
 | FR-1 | Say that sprint task points and phase `effort_points` are one currency | Prose only | — | High | **P1** |
 | FR-19 | V1 fires on all 40 phases, so it says nothing | Setting or prose | High | High | **P2** — one decision, no code |
 | FR-3 | Overlap check across projects (**not** a points sum) | Small–medium | Low | Medium | **P3** — sprint 4 |
@@ -113,7 +115,13 @@ put FR-13 above FR-12, and both are built and gone from this table.
 | FR-26 | Per-block blame inside a sprint file | Large (file format) | — | Medium | **Won't build as asked** — block indices shift |
 | FR-24 | Ask the realm, on every request, whether an account is still valid | Medium | Every request | Low here | **Won't build** — known limitation, decided 2026-09-09 |
 
-**Nothing left in this table is code.** FR-19 and FR-1 are a number and a
+**FR-27 and FR-28 are the exception, and the only code in this table** *(added
+2026-12-04)*. Both came from using the Sprint tab while the whole team edits it
+live, and both were reproduced in a headless browser before being written down.
+They sit above FR-1 because frequency does the ranking: they are touched on every
+edit.
+
+**Apart from those two, nothing in this table is code.** FR-19 and FR-1 are a number and a
 paragraph, and **FR-19 goes first**: FR-1 writes down that SP and `effort_points`
 are one currency, and that is worth stating about numbers that mean something.
 Everything else is P3 — blocked on evidence (FR-3, FR-4, FR-5), deferred on
@@ -229,6 +237,138 @@ other branch renders into is rebased onto them, not the other way round.**
   servers at the one file.
 - **One port per tree.** `--port 8000`, `8001`, `8002`. Two `--reload` servers on
   one port fail in a way that looks like a code error.
+
+---
+
+## FR-27 · A click puts the caret where you clicked — **P1**
+
+*From the requester, 2026-12-04: "editing each item is like a block that I need
+to click two times to get in, instead of directly to that based on my cursor."*
+
+**Reproduced**, on a scratch file in headless Chromium, by clicking in the middle of
+a word in each kind of block:
+
+| Block | Where the caret landed | Where it was clicked |
+|---|---|---|
+| Paragraph / heading | the **end** of the block (offset 86) | mid-sentence (offset 48) |
+| List line | the **end** of the line | mid-line |
+| Table cell | the **start** of the cell (offset 0) | mid-cell |
+
+So the second click is not a slow open. The first click opens the block in the
+wrong place, and the second click is you moving the caret yourself. Three block
+types give two different wrong answers.
+
+**The cause is one line per type.** `sprintBlock`'s click calls
+`editSprintBlock(index)`, which re-renders and lets `renderSprintDocument` put the
+caret at `sprintCaret ?? Infinity`, which is the end. A list line goes the same
+way. `editSprintCell` calls `area.focus()`, and Chromium puts that caret at the
+start.
+
+**What holds do not explain.** The view block has `tabIndex = 0`, so the first
+click already gives it focus. `watchPresence` announces a hold on `focusin`, so
+the hold is claimed on the first click. Moving the caret changes nothing about
+who holds what.
+
+**How Notion does it**, for reference: every block is always editable, so there is
+no view to swap out. A click is the browser placing a caret in text that is
+already live.
+
+**Options**
+
+- **A. Measure the click, then swap.** Before the re-render, read the click point's
+  rendered-character offset with `document.caretPositionFromPoint`
+  (`caretRangeFromPoint` in Chromium). Hand that offset to `sprintCaret`, or pass
+  it into `editSprintCell`. `setInlineCaret` already counts rendered characters,
+  so the measuring half is the only new code.
+  *Pro:* small, and the open/commit model and holds are untouched. *Con:* where the
+  open editor shows source rather than the drawn text (a code fence, a raw-source
+  block), the offsets differ, so those keep the end-of-block answer.
+- **B. Always editable, like Notion.** Make every block a live `contenteditable`
+  and remove the view/editor swap.
+  *Pro:* the caret is right by construction, and FR-28's selection comes nearly
+  free. *Con:* it rewrites the open/commit model the whole editor is built on.
+  Every block that has focus would claim a hold, so scrolling through with the
+  keyboard would lock paragraphs you only passed through. `lock_check.js` would
+  need re-deriving.
+
+**Recommendation: A.** It fixes the thing you actually feel, at the size of the
+cause. B is a rewrite in exchange for a fix A already delivers.
+
+**Why this waits for a yes.** CLAUDE.md's blast-radius rule says a change that
+alters what something already built does is discussed first. A changes where an
+existing gesture puts the caret, so it is on that side of the line, even though
+no rule, payload or test changes.
+
+**Verify with:** the same probe (click mid-word, then read the selection offset)
+for each block type, plus `lock_check.js`, since that check covers holds and
+cell writes.
+
+---
+
+## FR-28 · Copy across blocks gives you markdown — **P1** / **P2**
+
+*From the requester, 2026-12-04: "then I also cannot copy other blocks."*
+
+**Reproduced in headless Chromium**, and it is three problems rather than one:
+
+1. **From inside an open block, a selection cannot leave it.** An open block is a
+   `contenteditable`, and a drag that starts in one stops at its edge. After
+   FR-27's first click you are always inside an open block, so this is very likely
+   the version you hit.
+2. **When no block is open, a drag across blocks does select and copy**, but the
+   clipboard holds the *drawn* text, not the file:
+   `…the sentence.\n\nh\nGoals\np\nA second paragraph…`. The `#` is gone, and so
+   are the `- [ ]` and the table's pipes. The rail's type labels (`h`, `p`,
+   `list`, `table`, from `.sprint-tag`) are in it, because the grip and the `+`
+   have `user-select: none` and the tag does not.
+3. **So a paste cannot rebuild the blocks.** A block's `onpaste` inserts plain
+   text, and a commit already re-splits a block through `/api/sprints/split`.
+   That means pasting *markdown* into a block already becomes several blocks once
+   you leave it. What breaks the round trip is the clipboard's contents, not the
+   paste.
+
+**How Notion does it**, for reference: a drag that crosses a block boundary
+switches from text selection to **block selection**, and whole blocks highlight.
+`Esc` selects the block you are in, and `Shift`-click extends the selection.
+Copying selected blocks writes markdown-like `text/plain` and rich `text/html`
+together, so pasting into Notion rebuilds the blocks and pasting into an email
+looks right.
+
+**Where Mastermind must differ from Notion: holds.** Notion has no locks.
+Here, a selection running from block 3 to block 7 can cross a block somebody else
+is typing in. **Copying is a read and is always safe.** Cut, delete,
+type-over-selection, or a paste replacing a multi-block selection would each write
+into a held block. That is exactly what `SPRINT_LOCK_REFUSED` exists to stop.
+
+**Options**
+
+- **A. Copy only, from a closed document.** Add one `copy` listener on the document:
+  when the selection spans more than one `.sprint-row`, write the covered blocks'
+  `raw` (joined by their `gap`s) as `text/plain` and their `html` as `text/html`.
+  Give `.sprint-tag` `user-select: none` so the labels stop leaking. Whole blocks
+  only, as Notion does: a half-selected first or last block is copied whole.
+  *Pro:* it only adds, nothing is written, and holds are irrelevant. *Con:* you have
+  to close the open block first (click the margin), so problem 1 stays.
+- **B. A, plus block selection.** `Esc` in an open block closes it and selects it
+  as a block, `Shift`+arrow or `Shift`-click extends, and `Ctrl+C` copies through
+  A. **Copy and `Esc` only.** No cut, no delete and no typing over the selection;
+  moving blocks stays the grip's job.
+  *Pro:* it solves problem 1, the one you actually hit. *Con:* it is a new mode with
+  its own keyboard handling, so `wire_check.js` and `lock_check.js` both need
+  cases.
+- **C. Full Notion: cut, delete and move a multi-block selection.**
+  *Con:* every one of those writes into blocks other people may hold. Either it
+  refuses half the time or it overrides holds. **Not recommended.**
+
+**Recommendation: A now, B next, never C.** A only adds, so CLAUDE.md lets it be
+built without waiting. It is held here only so it ships alongside FR-27's yes
+rather than ahead of it. The `.sprint-tag` line is a `style.css` edit, so it gets
+a `css_check.js` run.
+
+**Open question for the requester:** "copy other blocks" could also mean
+*duplicating* one block, such as a table, somewhere else in the file. That is a
+grip-menu entry ("Duplicate") rather than a selection, it is smaller than B, and it
+is not covered above.
 
 ---
 
