@@ -54,6 +54,15 @@ let sprintSaveTimer = null;
 // for one render and never a setting.
 let sprintCaret = null;
 
+// The same request made by a click: the point on screen that was pressed, so the
+// caret lands under the pointer rather than at the end of the box (FR-27). A point
+// rather than an offset, because the view and the surface that replaces it are
+// drawn by different renderers and only agree about where text is on screen -- an
+// offset counted in one is off by a character per line break in the other.
+// `sprintCaret` wins when both are set: an edit that asked for somewhere is more
+// specific than the press that preceded it.
+let sprintCaretPoint = null;
+
 // The two shapes an open editor can be: a `contenteditable` for prose, a textarea
 // where the source is the content. Named once because three things ask "what is
 // open" -- the blur guard, the focus pass and a row's own click.
@@ -564,13 +573,18 @@ function renderSprintDocument() {
   // for by an edit belongs to that edit's render and to no later one.
   const wanted = sprintCaret;
   sprintCaret = null;
+  const point = sprintCaretPoint;
+  sprintCaretPoint = null;
 
   // The end of the surface, unless an edit asked for somewhere else -- a merged line
-  // wants the caret at the join, not past what the join produced.
+  // wants the caret at the join, not past what the join produced -- or a click
+  // asked for the place it landed.
   const area = doc.querySelector(SPRINT_EDITING);
   if (area && area.value === undefined) {
     area.focus();
-    setInlineCaret(area, wanted === null ? Infinity : Math.max(0, wanted));
+    if (wanted !== null || !caretAtPoint(area, point)) {
+      setInlineCaret(area, wanted === null ? Infinity : Math.max(0, wanted));
+    }
   } else if (area) {
     area.focus();
     const at = wanted === null
@@ -641,7 +655,7 @@ function sprintBlock(block, index) {
       toggleSprintTask(index, box, node);
       return;
     }
-    editSprintBlock(index);
+    editSprintBlock(index, null, clickPoint(node, event));
   };
   node.onkeydown = (event) => {
     if (event.key !== "Enter") return;
@@ -825,6 +839,106 @@ function applyInlineTyped(host) {
     return true;
   }
   return false;
+}
+
+// A caret at a point on screen, if that point is text inside `host`. Asked of the
+// surface **after** it has replaced the view, so the answer is in the DOM the caret
+// will live in. False when the point is not in `host` -- the surface drew somewhere
+// else, or there was no click -- and the caller falls back to its own answer.
+// `caretPositionFromPoint` is the standard, `caretRangeFromPoint` what Chromium
+// shipped first; whichever exists.
+//
+// **The point alone is not enough.** The view draws a soft line break as a space
+// and the surface draws it as a break, so from the second line of a paragraph on
+// the two lay out differently and one point names two different characters. So a
+// click also carries what it pressed *in the view*: how many non-space characters
+// stood before it, a count no reflow and no `<br>` can move. The point is kept
+// when it agrees with the count -- exact, and right for every one-line case -- and
+// the count decides when it does not.
+function caretAtPoint(host, point) {
+  if (!point) return false;
+  const at = pointInText(point);
+  if (at && host.contains(at.node)) {
+    placeCaret(at.node, at.offset);
+    if (point.count === undefined || solidBefore(host, at.node, at.offset) === point.count) {
+      return true;
+    }
+  }
+  if (point.count === undefined) return false;
+  return caretAtSolid(host, point.count, point.spaced);
+}
+
+// The text position under a screen point. `caretPositionFromPoint` is the
+// standard, `caretRangeFromPoint` what Chromium shipped first; whichever exists.
+function pointInText(point) {
+  if (document.caretPositionFromPoint) {
+    const at = document.caretPositionFromPoint(point.x, point.y);
+    return at ? { node: at.offsetNode, offset: at.offset } : null;
+  }
+  if (document.caretRangeFromPoint) {
+    const at = document.caretRangeFromPoint(point.x, point.y);
+    return at ? { node: at.startContainer, offset: at.startOffset } : null;
+  }
+  return null;
+}
+
+function placeCaret(node, offset) {
+  const range = document.createRange();
+  range.setStart(node, offset);
+  range.collapse(true);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+// Characters before a position in `host`, spaces and breaks not counted.
+function solidBefore(host, node, offset) {
+  const upto = document.createRange();
+  upto.setStart(host, 0);
+  upto.setEnd(node, offset);
+  return upto.toString().replace(/\s/g, "").length;
+}
+
+// A click on the view, measured before the view is replaced: where it was on
+// screen, and the count `caretAtPoint` checks the point against. `spaced` is
+// whether a space stood right before it, which the count cannot say -- the caret
+// after `word` and the one before the next word are the same count apart.
+function clickPoint(view, event) {
+  const point = { x: event.clientX, y: event.clientY };
+  const at = pointInText(point);
+  if (!at || !view.contains(at.node)) return point;
+  const upto = document.createRange();
+  upto.setStart(view, 0);
+  upto.setEnd(at.node, at.offset);
+  const before = upto.toString();
+  point.count = before.replace(/\s/g, "").length;
+  point.spaced = /\s$/.test(before);
+  return point;
+}
+
+// The caret after the `count`th non-space character of `host` -- and past the
+// spaces that follow it, when the click was after one.
+function caretAtSolid(host, count, spaced) {
+  const walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+  let seen = 0;
+  let last = null;
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const text = node.nodeValue;
+    for (let i = 0; i <= text.length; i += 1) {
+      if (seen === count && (!spaced || i === text.length || !/\s/.test(text[i]))) {
+        if (i < text.length || !spaced) {
+          placeCaret(node, i);
+          return true;
+        }
+      }
+      if (i < text.length && !/\s/.test(text[i])) seen += 1;
+      if (seen > count) break;
+    }
+    last = node;
+  }
+  if (!last) return false;
+  placeCaret(last, last.nodeValue.length);
+  return true;
 }
 
 // The caret as a count of characters from the start of the surface -- **rendered**
@@ -1631,7 +1745,7 @@ function sprintListRow(block, index, lines, position, editing) {
       if (event.target !== area) area.focus();
       return;
     }
-    editSprintBlock(index, position);
+    editSprintBlock(index, position, clickPoint(row.querySelector(".sprint-line-label") || row, event));
   };
   return row;
 }
@@ -2994,10 +3108,13 @@ function autosizeSprintArea(area) {
 }
 
 // `line` is which line of a list block to open, and null for every other type --
-// they are edited whole.
-function editSprintBlock(index, line = null) {
+// they are edited whole. `point` is the click that opened it, if one did: set
+// after the early return, so a press on a box already open leaves no request
+// behind for some later render to honour.
+function editSprintBlock(index, line = null, point = null) {
   const sprint = state.sprint;
   if (sprint.editing === index && sprint.editingLine === line) return;
+  sprintCaretPoint = point;
   // The same reading as a cell visit: opening a box is the boundary, and typing in
   // it is not. A list line is edited in place, so this is where its snapshot comes
   // from as well.
@@ -3484,7 +3601,9 @@ function sprintCellHost(block, index, r, column) {
       if (event.target !== editor) editor.focus();
       return;
     }
-    editSprintCell(host, block, index, r, column);
+    const area = editSprintCell(host, block, index, r, column);
+    // Under the pointer, not at the start the browser's own `focus()` chose (FR-27).
+    if (area) caretAtPoint(area, { x: event.clientX, y: event.clientY });
   };
   showSprintCell(host, block, index, r, column);
   return host;
@@ -4809,6 +4928,16 @@ async function runSprintCommit(index, text) {
   if (fresh.length) fresh[fresh.length - 1].gap = original.gap;
   sprint.blocks.splice(index, 1, ...fresh);
   sprint.blocks.forEach((block, position) => { block.index = position; });
+
+  // The person may already be in the next block: the click that opened it is what
+  // blurred this one, and it landed while the split was in the air. Their caret is
+  // in the DOM this render is about to replace, so it is read now and asked for
+  // again -- otherwise the render puts it at the end of the box, and the click
+  // FR-27 placed has to be made a second time.
+  const open = document.querySelector(SPRINT_EDITING);
+  if (open && document.activeElement === open && sprintCaret === null) {
+    sprintCaret = open.value === undefined ? inlineCaret(open) : open.selectionStart;
+  }
 
   renderSprintDocument();
   scheduleSprintSave();
