@@ -184,6 +184,8 @@ async function loadSprintFile(number) {
   });
   // A stack of snapshots of another document names blocks that are not there.
   clearSprintUndo(state.sprint.number);
+  // Nor are this page's own writes to the last one any guide to this one.
+  sprintOwnMtimes.length = 0;
   // Switching files never goes through `refreshView`, so this is where the open
   // file gets remembered for the next reload, and where the route picks it up so
   // Back walks back through the files as well as the tabs.
@@ -5145,6 +5147,7 @@ async function writeSprintCells(number, writes) {
 function adoptLandedWrite(landed) {
   const sprint = state.sprint;
   sprint.mtime = landed.mtime;
+  rememberOwnSprintWrite(landed.mtime);
   sprint.disk = diskBlocks(landed.blocks);
   if (landed.blocks.length === fileSprintBlocks(sprint).length) return;
   adoptSprintBlocks(landed.blocks,
@@ -5208,6 +5211,7 @@ async function writeSprintWholeFile(number) {
   });
   if (sprint.number !== number) return;
   sprint.mtime = saved.mtime;
+  rememberOwnSprintWrite(saved.mtime);
   sprint.disk = diskBlocks(written);
 }
 
@@ -5255,6 +5259,29 @@ let sprintSaveWanted = false;
 // drops it for nothing exactly as designed. A write of somebody else's arriving
 // in that window is applied a round trip later and no differently.
 let liveSprintHeld = [];
+
+// **Every mtime this page's own writes produced, not only the last one.** One save
+// pass can make two writes -- the block you left and the block you are leaving
+// now -- and the two echoes are held until the pass is over. Replayed then, the
+// first one's mtime is no longer the one this page holds, so the guard in
+// `handleLiveMessage` read it as a stranger's write, re-read the file under you,
+// and emptied the `Ctrl+Z` stack with it. Editing one block and clicking straight
+// into the next was enough, alone in the file. Found by driving the real page.
+//
+// Bounded, because a page left open all day writes a great many times and only
+// the last few can still be in the air. Per file: `loadSprintFile` empties it.
+const SPRINT_OWN_MTIMES_KEPT = 32;
+const sprintOwnMtimes = [];
+
+function rememberOwnSprintWrite(mtime) {
+  if (mtime === undefined || mtime === null) return;
+  sprintOwnMtimes.push(mtime);
+  if (sprintOwnMtimes.length > SPRINT_OWN_MTIMES_KEPT) sprintOwnMtimes.shift();
+}
+
+function isOwnSprintWrite(mtime) {
+  return mtime !== undefined && mtime !== null && sprintOwnMtimes.includes(mtime);
+}
 
 function deferLiveSprint(message) {
   if (!sprintSaving) return false;

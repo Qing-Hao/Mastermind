@@ -14134,6 +14134,9 @@ function handleLiveMessage(message) {
     // is already holding the value the file now has. Ignoring it is what stops a
     // save reloading over the typing that followed it.
     if (message.mtime && message.mtime === state.sprint.mtime) return;
+    // ...or one save earlier: a pass that made two writes replays both echoes
+    // after it has adopted the second, and the first must not read as a stranger's.
+    if (isOwnSprintWrite(message.mtime)) return;
     // A write that named one run of blocks can be repeated here rather than
     // re-read, provided this page holds the text it replaced and owes nothing
     // inside it. That is the whole point of the block API: an edit of theirs
