@@ -31,9 +31,10 @@ const read = (name) => fs.readFileSync(path.join(STATIC_DIR, name), "utf8");
 
 // Attributes, `dataset` and `title`: all `drawBlame` and `clearTip` ask of one.
 class Field {
-  constructor(presence, attrs = {}) {
+  constructor(presence, attrs = {}, value = "") {
     this.dataset = { presence };
     this.attrs = { ...attrs };
+    this.value = value;
   }
 
   get title() { return this.attrs.title || ""; }
@@ -115,7 +116,7 @@ function load() {
 
   vm.runInContext(
     [read("editor.js"), app.slice(0, boot),
-      "globalThis.probe = { state, loadBlame, drawBlame };"].join("\n"),
+      "globalThis.probe = { state, loadBlame, drawBlame, historyValue, historyOrigin };"].join("\n"),
     context,
     { filename: "frontend.js" },
   );
@@ -224,6 +225,62 @@ async function run() {
   check("...but never carries one row's tip onto another",
     goal.getAttribute("data-tip-body") === null, JSON.stringify(tipOf(goal)));
 
+  // --- where a field started -------------------------------------------------
+
+  // The server logs a row's creation under the empty field. A field nobody has
+  // changed since is still holding what it was made with.
+  const made = { field: "", old_value: "", new_value: "Gamma", author: "alice",
+    at: new Date().toISOString(), changes: 1 };
+  const fresh = new Field("project:4:goal", {}, "Ship it");
+  const blank = new Field("project:4:start_date", {}, "");
+  page.fields = [fresh, blank];
+  loading = probe.loadBlame();
+  next(reads).answer({ 4: { "": made } });
+  await loading;
+  check("an unchanged field names who made its row",
+    fresh.getAttribute("data-tip") === "alice made this", JSON.stringify(tipOf(fresh)));
+  check("...and the value it was made with",
+    fresh.getAttribute("data-tip-body") === "Set when it was made: Ship it",
+    JSON.stringify(tipOf(fresh)));
+  check("...and an empty one says so",
+    blank.getAttribute("data-tip-body") === "Empty since it was made",
+    JSON.stringify(tipOf(blank)));
+
+  const dated = [{ field: "start_date", old_value: "2026-12-07", new_value: "2026-12-14" }];
+  check("the history's last line is the value before the oldest change",
+    probe.historyOrigin("start_date", made, dated, "2026-12-14") === "Made with 7 Dec 2026",
+    probe.historyOrigin("start_date", made, dated, "2026-12-14"));
+  check("...and says only \"Made\" when the page may not reach back that far",
+    probe.historyOrigin("goal", made, new Array(200).fill(dated[0]), "x") === "Made");
+
+  // --- values in the page's own words ----------------------------------------
+
+  const words = [
+    ["start_date", "2026-12-07", "7 Dec 2026"],
+    ["target_date", "2027-01-15", "15 Jan 2027"],
+    ["stage", "planned", "committed"],
+    ["stage", "active", "committed"],
+    ["stage", "done", "closed"],
+    ["tier", "0", "untiered"],
+    ["tier", "2", "tier 2"],
+    ["kind", "new", "new build"],
+    ["duration_weeks", "2.0", "2"],
+    ["velocity_override", "", "(empty)"],
+    ["goal", "Line one", "Line one"],
+  ];
+  for (const [field, stored, shown] of words) {
+    check(`${field} ${JSON.stringify(stored)} reads as ${JSON.stringify(shown)}`,
+      probe.historyValue(field, stored) === shown, probe.historyValue(field, stored));
+  }
+  const tipped = new Field("project:5:start_date");
+  page.fields = [tipped];
+  loading = probe.loadBlame();
+  next(reads).answer({ 5: { start_date: { ...dated[0], author: "", at: made.at, changes: 1 } } });
+  await loading;
+  check("a date's tip reads as the page writes dates",
+    tipped.getAttribute("data-tip-body") === "7 Dec 2026 → 14 Dec 2026",
+    JSON.stringify(tipOf(tipped)));
+
   await settle();
   check("every read was answered", reads.length === 0, `${reads.length} left`);
 }
@@ -237,7 +294,8 @@ setTimeout(() => {
 run().then(() => {
   if (failures === 0) {
     console.log("blame clean: a tip names its own row, a project with no history "
-      + "shows none, a late answer is dropped, a hint is never taken");
+      + "shows none, a late answer is dropped, a hint is never taken, an unchanged "
+      + "field names who made it, values read as the page writes them");
     process.exit(0);
   }
   console.log("");

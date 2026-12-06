@@ -14579,7 +14579,14 @@ function drawBlame() {
   for (const node of document.querySelectorAll("[data-presence]")) {
     const parts = blameParts(node);
     if (!parts) continue;
-    const row = (state.blame[blameKey(parts.entity, parts.id)] || {})[parts.field];
+    const fields = state.blame[blameKey(parts.entity, parts.id)] || {};
+    // **No change to this field yet means it still holds what it was made
+    // with**, so the row's creation answers "who put this here" as truly as a
+    // change would. Every write to a versioned row is logged, which is what
+    // makes the absence of a change row evidence rather than a gap. A row made
+    // before versioning existed has no creation entry, and says nothing.
+    const row = fields[parts.field]
+      || (fields[CREATED_FIELD] && { ...fields[CREATED_FIELD], madeWith: parts.field });
     if (!row) {
       // **A tip this code wrote is taken back when there is nothing to say.**
       // The project's own fields are fixed elements in `index.html`, reused by
@@ -14602,9 +14609,57 @@ function drawBlame() {
     // much history is behind it. `adoptTip` is bypassed deliberately -- a
     // `title` here would be hoisted over the body on the next hover.
     node.setAttribute("data-tip", blameHead(row));
-    node.setAttribute("data-tip-body", blameChange(row));
-    node.setAttribute("data-tip-meta", blameMeta(row));
+    node.setAttribute("data-tip-body", row.madeWith
+      ? blameMadeWith(row.madeWith, row, shownValue(node))
+      : blameChange(row));
+    node.setAttribute("data-tip-meta", row.madeWith
+      ? `${blameWhen(row.at)} · not changed since · Alt+click for the history`
+      : blameMeta(row));
   }
+}
+
+// The `field` the server logs a row's creation under. Empty, so it can never
+// collide with a column -- `db.CREATED_FIELD`, spelled the same way.
+const CREATED_FIELD = "";
+
+// What a box holds right now, in the stored form `historyValue` formats. A
+// select's value is the code; every date field reads and writes ISO.
+function shownValue(node) {
+  return node && typeof node.value === "string" ? node.value : "";
+}
+
+// A field nobody has changed since its row was made: the value it was made with.
+// The name is what the creation entry itself records, so it is said in its words.
+function blameMadeWith(field, created, value) {
+  if (field === "name" && created.new_value) return `Created as “${created.new_value}”`;
+  if (value === "") return "Empty since it was made";
+  return `Set when it was made: ${historyValue(field, value)}`;
+}
+
+// **A stored value in the words the page uses for it.** The log keeps what the
+// column holds -- an ISO date, a stage code, a 0/1 tick -- and a history that
+// read `2026-12-07 → 2026-12-14` beside a page that says "7 Dec 2026" made the
+// reader translate. Display only: nothing reads this back.
+const HISTORY_STAGE = { idea: "idea", planned: "committed", active: "committed", done: "closed" };
+const HISTORY_NUMBERS = ["duration_weeks", "effort_points", "velocity_override"];
+
+function historyValue(field, value) {
+  if (value === undefined || value === null || value === "") return "(empty)";
+  const text = String(value);
+  if (/(^|_)date$/.test(field) && /^\d{4}-\d{2}-\d{2}$/.test(text)) return longDate(text);
+  if (field === "stage" && HISTORY_STAGE[text]) return HISTORY_STAGE[text];
+  if (field === "tier" && TIER_LABEL[text] !== undefined) {
+    return text === "0" ? TIER_LABEL[text] : `tier ${text}`;
+  }
+  if (field === "kind" && KIND_LABEL[text] !== undefined) return KIND_LABEL[text];
+  if (field === "status" && STATUS_LABEL[text]) return STATUS_LABEL[text];
+  if (field === "done") return text === "1" ? "done" : "not done";
+  if (field === "achieved") return text === "1" ? "achieved" : "not achieved";
+  // `2.0` is how a REAL column hands back 2; the box shows 2.
+  if (HISTORY_NUMBERS.includes(field) && text.trim() !== "" && Number.isFinite(Number(text))) {
+    return String(Number(text));
+  }
+  return text;
 }
 
 // All three parts and the flag. `clearTip` does the head, and hides the tip if
@@ -14625,9 +14680,7 @@ function blameHead(row) {
 // the row was called instead of drawing an arrow from nothing.
 function blameChange(row) {
   if (!row.field) return row.new_value ? `Created as “${row.new_value}”` : "Created";
-  const was = row.old_value === "" ? "(empty)" : row.old_value;
-  const now = row.new_value === "" ? "(empty)" : row.new_value;
-  return `${was} → ${now}`;
+  return `${historyValue(row.field, row.old_value)} → ${historyValue(row.field, row.new_value)}`;
 }
 
 function blameMeta(row) {
@@ -14849,7 +14902,10 @@ async function openHistory(node) {
     // Same bargain the tips make: nobody asked for this beyond the press, so a
     // failed read says so in the panel rather than throwing a toast over the plan.
   }
-  if (!rows.length) {
+  // Where the field started, as the last line. Read off the creation entry the
+  // tips already hold rather than asked for again.
+  const created = (state.blame[blameKey(parts.entity, parts.id)] || {})[CREATED_FIELD];
+  if (!rows.length && !created) {
     panel.appendChild(element("span", "history-empty", "Nothing recorded yet."));
     placeHistory(panel, node);
     return;
@@ -14861,7 +14917,29 @@ async function openHistory(node) {
       `${row.author || "Somebody"} · ${blameWhen(row.at)}`));
     panel.appendChild(line);
   }
+  if (created) {
+    const line = element("div", "history-row");
+    line.appendChild(element("span", "history-change",
+      historyOrigin(parts.field, created, rows, shownValue(node))));
+    line.appendChild(element("span", "history-who",
+      `${created.author || "Somebody"} · ${blameWhen(created.at)}`));
+    panel.appendChild(line);
+  }
   placeHistory(panel, node);
+}
+
+// What the field held when its row was made. With changes since, that is the
+// oldest change's "before" -- every write is logged, so nothing came between.
+// A full page of rows may not reach back that far, and then it says only that
+// the row was made, rather than naming a value it cannot vouch for.
+const VERSION_LOG_LIMIT = 200;
+
+function historyOrigin(field, created, rows, value) {
+  if (!rows.length) return blameMadeWith(field, created, value);
+  if (rows.length >= VERSION_LOG_LIMIT) return "Made";
+  const first = rows[rows.length - 1].old_value;
+  if (field === "name" && created.new_value) return `Created as “${created.new_value}”`;
+  return first === "" ? "Made with this empty" : `Made with ${historyValue(field, first)}`;
 }
 
 // Built from spans rather than one string so the replaced value can be struck
@@ -14872,11 +14950,9 @@ function historyChange(row) {
     change.textContent = row.new_value ? `Created as “${row.new_value}”` : "Created";
     return change;
   }
-  change.appendChild(element("span", "history-was",
-    row.old_value === "" ? "(empty)" : row.old_value));
+  change.appendChild(element("span", "history-was", historyValue(row.field, row.old_value)));
   change.appendChild(element("span", null, " → "));
-  change.appendChild(element("span", "history-now",
-    row.new_value === "" ? "(empty)" : row.new_value));
+  change.appendChild(element("span", "history-now", historyValue(row.field, row.new_value)));
   return change;
 }
 
