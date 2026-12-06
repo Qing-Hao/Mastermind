@@ -54,6 +54,15 @@ let sprintSaveTimer = null;
 // for one render and never a setting.
 let sprintCaret = null;
 
+// The same request made by a click: the point on screen that was pressed, so the
+// caret lands under the pointer rather than at the end of the box (FR-27). A point
+// rather than an offset, because the view and the surface that replaces it are
+// drawn by different renderers and only agree about where text is on screen -- an
+// offset counted in one is off by a character per line break in the other.
+// `sprintCaret` wins when both are set: an edit that asked for somewhere is more
+// specific than the press that preceded it.
+let sprintCaretPoint = null;
+
 // The two shapes an open editor can be: a `contenteditable` for prose, a textarea
 // where the source is the content. Named once because three things ask "what is
 // open" -- the blur guard, the focus pass and a row's own click.
@@ -175,6 +184,8 @@ async function loadSprintFile(number) {
   });
   // A stack of snapshots of another document names blocks that are not there.
   clearSprintUndo(state.sprint.number);
+  // Nor are this page's own writes to the last one any guide to this one.
+  sprintOwnMtimes.length = 0;
   // Switching files never goes through `refreshView`, so this is where the open
   // file gets remembered for the next reload, and where the route picks it up so
   // Back walks back through the files as well as the tabs.
@@ -564,13 +575,18 @@ function renderSprintDocument() {
   // for by an edit belongs to that edit's render and to no later one.
   const wanted = sprintCaret;
   sprintCaret = null;
+  const point = sprintCaretPoint;
+  sprintCaretPoint = null;
 
   // The end of the surface, unless an edit asked for somewhere else -- a merged line
-  // wants the caret at the join, not past what the join produced.
+  // wants the caret at the join, not past what the join produced -- or a click
+  // asked for the place it landed.
   const area = doc.querySelector(SPRINT_EDITING);
   if (area && area.value === undefined) {
     area.focus();
-    setInlineCaret(area, wanted === null ? Infinity : Math.max(0, wanted));
+    if (wanted !== null || !caretAtPoint(area, point)) {
+      setInlineCaret(area, wanted === null ? Infinity : Math.max(0, wanted));
+    }
   } else if (area) {
     area.focus();
     const at = wanted === null
@@ -641,7 +657,10 @@ function sprintBlock(block, index) {
       toggleSprintTask(index, box, node);
       return;
     }
-    editSprintBlock(index);
+    // A drag ends in a click too, and opening here would replace the text it just
+    // selected (FR-28). A press that did not move still opens in one click.
+    if (draggedSelection(node)) return;
+    editSprintBlock(index, null, clickPoint(node, event));
   };
   node.onkeydown = (event) => {
     if (event.key !== "Enter") return;
@@ -825,6 +844,115 @@ function applyInlineTyped(host) {
     return true;
   }
   return false;
+}
+
+// A caret at a point on screen, if that point is text inside `host`. Asked of the
+// surface **after** it has replaced the view, so the answer is in the DOM the caret
+// will live in. False when the point is not in `host` -- the surface drew somewhere
+// else, or there was no click -- and the caller falls back to its own answer.
+// `caretPositionFromPoint` is the standard, `caretRangeFromPoint` what Chromium
+// shipped first; whichever exists.
+//
+// **The point alone is not enough.** The view draws a soft line break as a space
+// and the surface draws it as a break, so from the second line of a paragraph on
+// the two lay out differently and one point names two different characters. So a
+// click also carries what it pressed *in the view*: how many non-space characters
+// stood before it, a count no reflow and no `<br>` can move. The point is kept
+// when it agrees with the count -- exact, and right for every one-line case -- and
+// the count decides when it does not.
+function caretAtPoint(host, point) {
+  if (!point) return false;
+  const at = pointInText(point);
+  if (at && host.contains(at.node)) {
+    placeCaret(at.node, at.offset);
+    if (point.count === undefined || solidBefore(host, at.node, at.offset) === point.count) {
+      return true;
+    }
+  }
+  if (point.count === undefined) return false;
+  return caretAtSolid(host, point.count, point.spaced);
+}
+
+// The text position under a screen point. `caretPositionFromPoint` is the
+// standard, `caretRangeFromPoint` what Chromium shipped first; whichever exists.
+function pointInText(point) {
+  if (document.caretPositionFromPoint) {
+    const at = document.caretPositionFromPoint(point.x, point.y);
+    return at ? { node: at.offsetNode, offset: at.offset } : null;
+  }
+  if (document.caretRangeFromPoint) {
+    const at = document.caretRangeFromPoint(point.x, point.y);
+    return at ? { node: at.startContainer, offset: at.startOffset } : null;
+  }
+  return null;
+}
+
+function placeCaret(node, offset) {
+  const range = document.createRange();
+  range.setStart(node, offset);
+  range.collapse(true);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+// Characters before a position in `host`, spaces and breaks not counted.
+function solidBefore(host, node, offset) {
+  const upto = document.createRange();
+  upto.setStart(host, 0);
+  upto.setEnd(node, offset);
+  return upto.toString().replace(/\s/g, "").length;
+}
+
+// Whether the click about to open `node` is the end of a drag that selected text
+// in it. Selecting and opening share one button, so this is how they coexist: a
+// press that moved leaves its selection to be copied, and one that did not opens.
+function draggedSelection(node) {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return false;
+  return selection.getRangeAt(0).intersectsNode(node);
+}
+
+// A click on the view, measured before the view is replaced: where it was on
+// screen, and the count `caretAtPoint` checks the point against. `spaced` is
+// whether a space stood right before it, which the count cannot say -- the caret
+// after `word` and the one before the next word are the same count apart.
+function clickPoint(view, event) {
+  const point = { x: event.clientX, y: event.clientY };
+  const at = pointInText(point);
+  if (!at || !view.contains(at.node)) return point;
+  const upto = document.createRange();
+  upto.setStart(view, 0);
+  upto.setEnd(at.node, at.offset);
+  const before = upto.toString();
+  point.count = before.replace(/\s/g, "").length;
+  point.spaced = /\s$/.test(before);
+  return point;
+}
+
+// The caret after the `count`th non-space character of `host` -- and past the
+// spaces that follow it, when the click was after one.
+function caretAtSolid(host, count, spaced) {
+  const walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+  let seen = 0;
+  let last = null;
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const text = node.nodeValue;
+    for (let i = 0; i <= text.length; i += 1) {
+      if (seen === count && (!spaced || i === text.length || !/\s/.test(text[i]))) {
+        if (i < text.length || !spaced) {
+          placeCaret(node, i);
+          return true;
+        }
+      }
+      if (i < text.length && !/\s/.test(text[i])) seen += 1;
+      if (seen > count) break;
+    }
+    last = node;
+  }
+  if (!last) return false;
+  placeCaret(last, last.nodeValue.length);
+  return true;
 }
 
 // The caret as a count of characters from the start of the surface -- **rendered**
@@ -1072,9 +1200,18 @@ function inlineEditable(className, markdown, onInput, draw = renderCellInline) {
   };
   host.onpaste = (event) => {
     event.preventDefault();
-    const text = (event.clipboardData || window.clipboardData).getData("text");
-    // Through `execCommand` so the browser's own undo still knows about it.
-    if (text) document.execCommand("insertText", false, text);
+    // The markdown a copy out of a sprint file carried, when there is some: the
+    // drawn text would lose every heading mark and checkbox on the way in (FR-28).
+    const data = event.clipboardData || window.clipboardData;
+    const text = (data.getData && data.getData(SPRINT_MARKDOWN_TYPE)) || data.getData("text");
+    if (!text) return;
+    // One line is typed in as it is. Through `execCommand` so the browser's own
+    // undo still knows about it.
+    if (!/\n/.test(text)) {
+      document.execCommand("insertText", false, text);
+      return;
+    }
+    document.execCommand("insertHTML", false, pastedLinesHtml(host, text));
   };
   // A listener rather than `onkeydown`, because the caller owns that property. It is
   // registered here and therefore runs first, which is what lets the caller's own
@@ -1631,7 +1768,8 @@ function sprintListRow(block, index, lines, position, editing) {
       if (event.target !== area) area.focus();
       return;
     }
-    editSprintBlock(index, position);
+    if (draggedSelection(row)) return;
+    editSprintBlock(index, position, clickPoint(row.querySelector(".sprint-line-label") || row, event));
   };
   return row;
 }
@@ -2994,10 +3132,13 @@ function autosizeSprintArea(area) {
 }
 
 // `line` is which line of a list block to open, and null for every other type --
-// they are edited whole.
-function editSprintBlock(index, line = null) {
+// they are edited whole. `point` is the click that opened it, if one did: set
+// after the early return, so a press on a box already open leaves no request
+// behind for some later render to honour.
+function editSprintBlock(index, line = null, point = null) {
   const sprint = state.sprint;
   if (sprint.editing === index && sprint.editingLine === line) return;
+  sprintCaretPoint = point;
   // The same reading as a cell visit: opening a box is the boundary, and typing in
   // it is not. A list line is edited in place, so this is where its snapshot comes
   // from as well.
@@ -3484,7 +3625,10 @@ function sprintCellHost(block, index, r, column) {
       if (event.target !== editor) editor.focus();
       return;
     }
-    editSprintCell(host, block, index, r, column);
+    if (draggedSelection(host)) return;
+    const area = editSprintCell(host, block, index, r, column);
+    // Under the pointer, not at the start the browser's own `focus()` chose (FR-27).
+    if (area) caretAtPoint(area, { x: event.clientX, y: event.clientY });
   };
   showSprintCell(host, block, index, r, column);
   return host;
@@ -4810,6 +4954,16 @@ async function runSprintCommit(index, text) {
   sprint.blocks.splice(index, 1, ...fresh);
   sprint.blocks.forEach((block, position) => { block.index = position; });
 
+  // The person may already be in the next block: the click that opened it is what
+  // blurred this one, and it landed while the split was in the air. Their caret is
+  // in the DOM this render is about to replace, so it is read now and asked for
+  // again -- otherwise the render puts it at the end of the box, and the click
+  // FR-27 placed has to be made a second time.
+  const open = document.querySelector(SPRINT_EDITING);
+  if (open && document.activeElement === open && sprintCaret === null) {
+    sprintCaret = open.value === undefined ? inlineCaret(open) : open.selectionStart;
+  }
+
   renderSprintDocument();
   scheduleSprintSave();
 }
@@ -5016,6 +5170,7 @@ async function writeSprintCells(number, writes) {
 function adoptLandedWrite(landed) {
   const sprint = state.sprint;
   sprint.mtime = landed.mtime;
+  rememberOwnSprintWrite(landed.mtime);
   sprint.disk = diskBlocks(landed.blocks);
   if (landed.blocks.length === fileSprintBlocks(sprint).length) return;
   adoptSprintBlocks(landed.blocks,
@@ -5079,6 +5234,7 @@ async function writeSprintWholeFile(number) {
   });
   if (sprint.number !== number) return;
   sprint.mtime = saved.mtime;
+  rememberOwnSprintWrite(saved.mtime);
   sprint.disk = diskBlocks(written);
 }
 
@@ -5126,6 +5282,29 @@ let sprintSaveWanted = false;
 // drops it for nothing exactly as designed. A write of somebody else's arriving
 // in that window is applied a round trip later and no differently.
 let liveSprintHeld = [];
+
+// **Every mtime this page's own writes produced, not only the last one.** One save
+// pass can make two writes -- the block you left and the block you are leaving
+// now -- and the two echoes are held until the pass is over. Replayed then, the
+// first one's mtime is no longer the one this page holds, so the guard in
+// `handleLiveMessage` read it as a stranger's write, re-read the file under you,
+// and emptied the `Ctrl+Z` stack with it. Editing one block and clicking straight
+// into the next was enough, alone in the file. Found by driving the real page.
+//
+// Bounded, because a page left open all day writes a great many times and only
+// the last few can still be in the air. Per file: `loadSprintFile` empties it.
+const SPRINT_OWN_MTIMES_KEPT = 32;
+const sprintOwnMtimes = [];
+
+function rememberOwnSprintWrite(mtime) {
+  if (mtime === undefined || mtime === null) return;
+  sprintOwnMtimes.push(mtime);
+  if (sprintOwnMtimes.length > SPRINT_OWN_MTIMES_KEPT) sprintOwnMtimes.shift();
+}
+
+function isOwnSprintWrite(mtime) {
+  return mtime !== undefined && mtime !== null && sprintOwnMtimes.includes(mtime);
+}
 
 function deferLiveSprint(message) {
   if (!sprintSaving) return false;
@@ -5869,6 +6048,279 @@ function sprintUndoKey(event) {
 
 function watchSprintUndo() {
   document.addEventListener("keydown", sprintUndoKey, true);
+}
+
+// --- copying ------------------------------------------------------------------
+//
+// **A selection can be copied as the file says it, or as it reads** (FR-28). The
+// view draws markdown, so the browser's own copy of it is the drawn text: the `#`
+// gone, the `- [ ]` gone, a table's pipes gone, and the rail's type labels mixed
+// in. That is right for an email and wrong for anything that will be pasted back
+// into a sprint file, so both are on offer.
+//
+// - **`Ctrl+C`** writes the drawn text and its HTML, which is what every other
+//   page expects -- plus the markdown under a type of this page's own, which is
+//   what a paste into a sprint block reads first. So copying out of one sprint
+//   file and into another round-trips without anyone choosing anything.
+// - **The bar over a selection** says which one you want: "Copy as Markdown" or
+//   "Copy as text", each writing just that as plain text.
+//
+// **Copy only.** A selection can run through a block somebody else is typing in,
+// and reading it is harmless where cutting, deleting or typing over it would write
+// into their hold. Moving blocks stays the grip's job. The third piece of FR-28 --
+// a drag that starts inside an open block and carries on past its edge -- is held
+// until it proves necessary.
+
+// Set by a bar button for the one `copy` event its `execCommand` raises; null for
+// the keyboard's own. `execCommand` rather than the Clipboard API because the team
+// reaches this page over plain http, where `navigator.clipboard` does not exist.
+let sprintCopyAs = null;
+
+// Several lines pasted into an inline surface, as the `<br>`s `inlineMarkdown`
+// writes back as newlines. `insertText` would not do: Chrome turns a blank line
+// into one break, so two pasted blocks came back as one paragraph (FR-28).
+//
+// **Blocks land as blocks.** When the paste is more than one block -- a blank line
+// in it, or a first line that opens a heading, list, quote or table -- the surface
+// is broken either side of it, so the commit's split gives the text before the
+// caret, each pasted block, and the text after, each a block of its own. Without
+// that, a pasted `## Goals` landed mid-sentence as literal hashes.
+const PASTED_BLOCK_HEAD = /^(#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|>|\|)/;
+
+function pastedLinesHtml(host, text) {
+  let body = text.replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, "");
+  if (/\n[ \t]*\n/.test(body) || PASTED_BLOCK_HEAD.test(body)) {
+    const selection = window.getSelection();
+    const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+    if (range && host.contains(range.startContainer)) {
+      const before = document.createRange();
+      before.setStart(host, 0);
+      before.setEnd(range.startContainer, range.startOffset);
+      const after = document.createRange();
+      after.setStart(range.endContainer, range.endOffset);
+      after.setEnd(host, host.childNodes.length);
+      if (before.toString().replace(/\u200b/g, "").trim()) body = `\n\n${body}`;
+      if (after.toString().replace(/\u200b/g, "").trim()) body = `${body}\n\n`;
+    }
+  }
+  const escape = document.createElement("span");
+  return body.split("\n").map((line) => {
+    escape.textContent = line;
+    return escape.innerHTML;
+  }).join("<br>");
+}
+
+// The markdown riding along with a copy, for a paste into a sprint block to find.
+const SPRINT_MARKDOWN_TYPE = "text/x-mastermind-markdown";
+
+// The selection, if there is one and it is in the open sprint document.
+function sprintSelectionRange() {
+  if (state.view !== "sprint" || state.sprint.number === null) return null;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  const doc = $("sprint-document");
+  if (!doc || !doc.contains(range.commonAncestorContainer)) return null;
+  return range;
+}
+
+function rangeCovers(range, node) {
+  const whole = document.createRange();
+  whole.selectNodeContents(node);
+  return range.compareBoundaryPoints(Range.START_TO_START, whole) <= 0
+    && range.compareBoundaryPoints(Range.END_TO_END, whole) >= 0;
+}
+
+// The part of `node` the range covers, as inline markdown. The view's own
+// wrappers (`<p>`, `<h2>`) are tags `inlineMarkdown` does not know, so they give
+// up their text and keep nothing else -- the safe direction it already takes.
+function selectedInlineMarkdown(range, node) {
+  const part = document.createRange();
+  part.selectNodeContents(node);
+  if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) {
+    part.setStart(range.startContainer, range.startOffset);
+  }
+  if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) {
+    part.setEnd(range.endContainer, range.endOffset);
+  }
+  const box = document.createElement("div");
+  box.appendChild(part.cloneContents());
+  for (const furniture of box.querySelectorAll(".sprint-rail, input, button, .sprint-line-marker")) {
+    furniture.remove();
+  }
+  return inlineMarkdown(box).replace(/^\n+|\s+$/g, "");
+}
+
+// A list or quote, by line: every line the selection touches, marker and all.
+function selectedListMarkdown(range, content, block) {
+  const raw = block.raw.split("\n");
+  return [...content.querySelectorAll(".sprint-line")]
+    .map((line, position) => (range.intersectsNode(line) ? raw[position] : undefined))
+    .filter((line) => line !== undefined)
+    .join("\n");
+}
+
+// A table, by row: the header and its delimiter, then every body row the
+// selection touches -- still a table when it is pasted. A table whose source is
+// not one line per row is copied whole rather than guessed at.
+function selectedTableMarkdown(range, content, block) {
+  const raw = block.raw.replace(/\s+$/, "").split("\n");
+  if (raw.length !== block.table.rows.length + 2) return raw.join("\n");
+  const covered = new Set();
+  for (const host of content.querySelectorAll(".sprint-cell-host")) {
+    if (!range.intersectsNode(host)) continue;
+    const r = Number(String(host.dataset.presence).split(":cell:")[1].split(":")[0]);
+    if (r >= 0) covered.add(r);
+  }
+  const rows = [...covered].sort((one, two) => one - two).map((r) => raw[2 + r]);
+  return [raw[0], raw[1], ...rows].join("\n");
+}
+
+// One block's share of a selection that spans several. Whole and closed is its
+// own source, exactly. Otherwise by type: a partial heading keeps its level, a
+// list and a table are cut by line and by row, and a fence, raw HTML or a rule --
+// whose source *is* what you see -- comes whole.
+function selectedBlockMarkdown(range, row, block) {
+  const content = row.lastElementChild;
+  if (!content || !range.intersectsNode(content)) return "";
+  const open = content.matches(SPRINT_EDITING) ? content : content.querySelector(SPRINT_EDITING);
+  if (!open && rangeCovers(range, content)) return block.raw.replace(/\s+$/, "");
+  if (block.type === "table" && block.table) return selectedTableMarkdown(range, content, block);
+  if (block.type === "list" || block.type === "quote") return selectedListMarkdown(range, content, block);
+  if (block.type === "paragraph" || block.type === "heading") {
+    const text = selectedInlineMarkdown(range, open || content);
+    const level = block.type === "heading" ? (/^(#{1,6})[ \t]/.exec(block.raw) || [])[1] : null;
+    return text && level ? `${level} ${text}` : text;
+  }
+  return block.raw.replace(/\s+$/, "");
+}
+
+// The selection as markdown. Inside one line of text -- a cell, a list line, an
+// open surface, or part of one closed paragraph -- it is words, and words are what
+// is copied: no heading marks, no list marker. Across blocks it is blocks.
+function sprintSelectionMarkdown(range) {
+  const doc = $("sprint-document");
+  const rows = [...doc.children].filter((node) => node.classList.contains("sprint-row"));
+  const touched = rows
+    .map((row, index) => ({ row, block: state.sprint.blocks[index] }))
+    .filter(({ row, block }) => block && range.intersectsNode(row.lastElementChild || row));
+
+  const around = range.commonAncestorContainer.nodeType === 1
+    ? range.commonAncestorContainer
+    : range.commonAncestorContainer.parentElement;
+  const line = around && around.closest(".sprint-cell-host, .sprint-line, .sprint-inline");
+  if (line && doc.contains(line)) return selectedInlineMarkdown(range, line);
+
+  if (touched.length === 1) {
+    const { row, block } = touched[0];
+    const content = row.lastElementChild;
+    if ((block.type === "paragraph" || block.type === "heading") && !rangeCovers(range, content)) {
+      return selectedInlineMarkdown(range, content);
+    }
+  }
+  return touched
+    .map(({ row, block }) => selectedBlockMarkdown(range, row, block))
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+// The selection as it reads. The browser's own reading, which keeps the line
+// breaks layout puts between blocks; the rail's labels are `user-select: none`, so
+// they are not in it.
+function sprintSelectionText() {
+  return window.getSelection().toString().replace(/​/g, "");
+}
+
+function sprintSelectionHtml(range) {
+  const box = document.createElement("div");
+  box.appendChild(range.cloneContents());
+  for (const furniture of box.querySelectorAll(".sprint-rail, input, button")) furniture.remove();
+  return box.innerHTML;
+}
+
+function copySprintSelection(event) {
+  const range = sprintSelectionRange();
+  const as = sprintCopyAs;
+  sprintCopyAs = null;
+  if (!range || !event.clipboardData) return;
+  const markdown = sprintSelectionMarkdown(range);
+  event.preventDefault();
+  if (as === "markdown") {
+    event.clipboardData.setData("text/plain", markdown);
+  } else if (as === "text") {
+    event.clipboardData.setData("text/plain", sprintSelectionText());
+  } else {
+    event.clipboardData.setData("text/plain", sprintSelectionText());
+    event.clipboardData.setData("text/html", sprintSelectionHtml(range));
+  }
+  event.clipboardData.setData(SPRINT_MARKDOWN_TYPE, markdown);
+}
+
+// The bar. Made once, on first use, and kept on `body` so no render takes it away;
+// fixed-position, because a selection is measured in viewport coordinates.
+let sprintCopyBar = null;
+
+function sprintCopyBarNode() {
+  if (sprintCopyBar) return sprintCopyBar;
+  const bar = element("div", "sprint-copybar");
+  bar.hidden = true;
+  const choices = [["Copy as Markdown", "markdown"], ["Copy as text", "text"]];
+  for (const [label, as] of choices) {
+    const button = element("button", "sprint-copybar-item", label);
+    button.type = "button";
+    // Pressing a button would otherwise collapse the selection it is about to copy.
+    button.onmousedown = (event) => event.preventDefault();
+    button.onclick = () => {
+      sprintCopyAs = as;
+      const copied = document.execCommand("copy");
+      sprintCopyAs = null;
+      hideSprintCopyBar();
+      showToast(copied
+        ? (as === "markdown" ? "Copied as Markdown." : "Copied as text.")
+        : "The browser would not copy. Ctrl+C copies the selection too.");
+    };
+    bar.appendChild(button);
+  }
+  document.body.appendChild(bar);
+  sprintCopyBar = bar;
+  return bar;
+}
+
+function showSprintCopyBar() {
+  const range = sprintSelectionRange();
+  if (!range) {
+    hideSprintCopyBar();
+    return;
+  }
+  const bar = sprintCopyBarNode();
+  bar.hidden = false;
+  const at = range.getBoundingClientRect();
+  const above = at.top - bar.offsetHeight - 6;
+  bar.style.top = `${above >= 4 ? above : at.bottom + 6}px`;
+  bar.style.left = `${Math.max(4, Math.min(at.left, window.innerWidth - bar.offsetWidth - 4))}px`;
+}
+
+function hideSprintCopyBar() {
+  if (sprintCopyBar) sprintCopyBar.hidden = true;
+}
+
+function watchSprintCopy() {
+  document.addEventListener("copy", copySprintSelection);
+  // After the click a mouseup raises, which is what decides whether the press
+  // opened a block (and took the selection with it) or left the selection alone.
+  document.addEventListener("mouseup", () => setTimeout(showSprintCopyBar, 0));
+  document.addEventListener("keyup", (event) => {
+    if (event.shiftKey || event.key === "Shift") showSprintCopyBar();
+    else if (event.key === "Escape") hideSprintCopyBar();
+  });
+  document.addEventListener("selectionchange", () => {
+    if (!sprintSelectionRange()) hideSprintCopyBar();
+  });
+  // The bar is fixed and the selection scrolls; one re-measure is cheaper than a
+  // bar left pointing at the wrong line.
+  window.addEventListener("scroll", () => {
+    if (sprintCopyBar && !sprintCopyBar.hidden) showSprintCopyBar();
+  }, true);
 }
 
 // --- held by somebody else ----------------------------------------------------

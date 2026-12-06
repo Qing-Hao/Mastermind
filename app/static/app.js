@@ -14134,6 +14134,9 @@ function handleLiveMessage(message) {
     // is already holding the value the file now has. Ignoring it is what stops a
     // save reloading over the typing that followed it.
     if (message.mtime && message.mtime === state.sprint.mtime) return;
+    // ...or one save earlier: a pass that made two writes replays both echoes
+    // after it has adopted the second, and the first must not read as a stranger's.
+    if (isOwnSprintWrite(message.mtime)) return;
     // A write that named one run of blocks can be repeated here rather than
     // re-read, provided this page holds the text it replaced and owes nothing
     // inside it. That is the whole point of the block API: an edit of theirs
@@ -14536,7 +14539,14 @@ function blameParts(node) {
   return { entity: parts[0], id: parts[1], field: parts[2] };
 }
 
+// Which read is the newest. Every `loadPlan` starts one and they are not
+// queued, so opening project A and then B quickly can land A's answer after
+// B's -- and the last to land used to be the one kept, leaving B's fields
+// reading A's history until the next edit. Only the newest read may write.
+let blameReadSeq = 0;
+
 async function loadBlame() {
+  const seq = ++blameReadSeq;
   const wanted = {};
   for (const node of document.querySelectorAll("[data-presence]")) {
     const parts = blameParts(node);
@@ -14551,9 +14561,16 @@ async function loadBlame() {
       }
     } catch (_) {
       // `refreshLate`'s reason: nobody asked for this read. The tips stay as
-      // they were rather than blanking, and the next render asks again.
+      // they were rather than blanking, and the next render asks again -- so
+      // what this page already held for these very rows is carried over. Keyed
+      // by id, so it can only ever be the same row's answer.
+      for (const id of ids) {
+        const key = blameKey(entity, id);
+        if (state.blame[key]) found[key] = state.blame[key];
+      }
     }
   }
+  if (seq !== blameReadSeq) return;
   state.blame = found;
   drawBlame();
 }
@@ -14563,7 +14580,15 @@ function drawBlame() {
     const parts = blameParts(node);
     if (!parts) continue;
     const row = (state.blame[blameKey(parts.entity, parts.id)] || {})[parts.field];
-    if (!row) continue;
+    if (!row) {
+      // **A tip this code wrote is taken back when there is nothing to say.**
+      // The project's own fields are fixed elements in `index.html`, reused by
+      // every project: opening one with no history used to leave the last
+      // project's tip on the box, while Alt+click -- which asks afresh -- said
+      // "Nothing recorded yet". Only our own: a hint is never touched here.
+      if (node.dataset.blame === "1") forgetBlame(node);
+      continue;
+    }
     // **Never written over a hint the field already carries.** Those teach what
     // the box is for, which outranks who last touched it -- and by the time a
     // hover has happened the text has moved to `data-tip`, so both are checked.
@@ -14580,6 +14605,15 @@ function drawBlame() {
     node.setAttribute("data-tip-body", blameChange(row));
     node.setAttribute("data-tip-meta", blameMeta(row));
   }
+}
+
+// All three parts and the flag. `clearTip` does the head, and hides the tip if
+// it is the one showing; the body and meta lines are blame's own.
+function forgetBlame(node) {
+  delete node.dataset.blame;
+  clearTip(node);
+  node.removeAttribute("data-tip-body");
+  node.removeAttribute("data-tip-meta");
 }
 
 function blameHead(row) {
@@ -15091,6 +15125,9 @@ watchSprintLocks();
 // keydown. See `editor.js` -- the browser's own undo stack cannot survive the
 // redraws that editor does, so the app keeps one.
 watchSprintUndo();
+// Copying a selection in the Sprint tab as markdown or as text (FR-28). On the
+// document for the reason above, and so the bar survives every render.
+watchSprintCopy();
 watchTheClock();
 // Every date input, the ones in index.html and every one a render builds, reads
 // "7 Sep 2026" and opens the app's own calendar. See `watchDateFields`.
