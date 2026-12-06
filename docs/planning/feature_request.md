@@ -102,7 +102,8 @@ put FR-13 above FR-12, and both are built and gone from this table.
 
 | # | Request | Complexity | Frequency | Impact | Priority |
 |---|---|---|---|---|---|
-| FR-28 | Sprint tab: select and copy without opening a block, across blocks, as markdown | Small–medium | Daily | High | **P1** — needs a yes, it changes what a drag does |
+| FR-30 | Sprint tab: `Ctrl+Z` takes back a word, not a whole block visit | Medium–large | Every edit | High | **P1** — asked for; design needs a yes |
+| FR-29 | Sprint tab: a drag that starts in an open block carries on past its edge | Medium | Unknown | Low–medium | **P3** — held until it proves necessary |
 | FR-1 | Say that sprint task points and phase `effort_points` are one currency | Prose only | — | High | **P1** |
 | FR-19 | V1 fires on all 40 phases, so it says nothing | Setting or prose | High | High | **P2** — one decision, no code |
 | FR-3 | Overlap check across projects (**not** a points sum) | Small–medium | Low | Medium | **P3** — sprint 4 |
@@ -114,13 +115,15 @@ put FR-13 above FR-12, and both are built and gone from this table.
 | FR-26 | Per-block blame inside a sprint file | Large (file format) | — | Medium | **Won't build as asked** — block indices shift |
 | FR-24 | Ask the realm, on every request, whether an account is still valid | Medium | Every request | Low here | **Won't build** — known limitation, decided 2026-09-09 |
 
-**FR-28 is the exception, and the only code in this table** *(added 2026-12-04)*.
-It came from using the Sprint tab while the whole team edits it live, and was
-reproduced in a headless browser before being written down. It sits above FR-1
-because frequency does the ranking: it is touched every time anything is copied.
-Its sibling FR-27, a click putting the caret where you clicked, is built.
+**FR-30 and FR-29 are the exceptions, and the only code in this table** *(added
+2026-12-06)*. Both came from using the Sprint tab. FR-30 sits above FR-1 because
+frequency does the ranking: it is touched on every edit. Their siblings are built
+and deleted from here -- FR-27 (a click puts the caret where you clicked), FR-28
+(a drag selects instead of opening, and a selection copies as markdown or as
+text), and the bug behind "I cannot undo any more": a page's own save, echoed
+back late, was read as a stranger's and re-read the file, emptying the stack.
 
-**Apart from FR-28, nothing in this table is code.** FR-19 and FR-1 are a number and a
+**Apart from those two, nothing in this table is code.** FR-19 and FR-1 are a number and a
 paragraph, and **FR-19 goes first**: FR-1 writes down that SP and `effort_points`
 are one currency, and that is worth stating about numbers that mean something.
 Everything else is P3 — blocked on evidence (FR-3, FR-4, FR-5), deferred on
@@ -239,65 +242,78 @@ other branch renders into is rebased onto them, not the other way round.**
 
 ---
 
-## FR-28 · Select and copy without opening a block — **P1**
+## FR-30 · `Ctrl+Z` takes back a word, not a whole block visit — **P1**
 
-*From the requester, 2026-12-04 and 2026-12-05: "I also cannot copy other
-blocks"; "the first click just goes into the cell, then only I can start
-copying, and the copy is limited to its own [block], which is really not user
-friendly."*
+*From the requester, 2026-12-06: "I would prefer like Notion, word by word. At
+least it is easier to manage and expected."*
 
-**Reproduced in headless Chromium**, after FR-27:
+**What it does today.** A boundary is a *gesture*: arriving in a block or a cell.
+So one `Ctrl+Z` inside a paragraph you are typing in throws away everything typed
+since you arrived ("Took back what you typed in this block"), and after you leave
+it takes back the whole visit. That was deliberate -- see the comment above
+`SPRINT_UNDO_LIMIT` -- and this request reverses it, which is why it is a design
+question rather than a fix.
 
-| Drag | What happens |
-|---|---|
-| Inside one closed block | **Nothing is selected and the block opens.** The drag ends in a `click`, and the click opens the editor, which replaces the text that was being selected. |
-| Inside one table cell | The same: the cell opens and the selection is gone. |
-| Inside an open block, past its edge | The selection stops at the edge. An open block is a `contenteditable`, and a selection cannot leave one. |
-| From one closed block into another, or across cells | It selects, because the `click` lands on the common ancestor, which opens nothing. But the copy is the **drawn** text: `#`, `- [ ]` and table pipes are lost, and the rail's type labels (`h`, `p`, `list`, `table`, from `.sprint-tag`) come along with it. |
+**Found while measuring it** (headless Chromium, alone in the file):
 
-So, as the requester says, every route to a selection goes through opening the
-block first, and opening confines the selection to that block.
+- **Two quick visits merge into one step.** Edit A, then click straight into B:
+  A's step is sealed before A's save has landed, finds nothing changed, and is
+  dropped, so A's edit rides in B's step and one `Ctrl+Z` takes back both. The
+  same happens to text typed before an `Enter` that starts a new block.
+- **Undoing an `Enter`-made block leaves two blank lines** after the block it was
+  split from. The text is right; the file gains whitespace. Present on `main`.
 
-**Paste is not the problem.** A block's `onpaste` inserts plain text, and a commit
-re-splits the block through `/api/sprints/split`, so pasted *markdown* becomes
-blocks again once you leave. What breaks the round trip is what gets copied.
+**How Notion does it**, for reference: steps are runs of typing, ended by a pause
+or a change of kind (typing to deleting, a paste, a format); history carries on
+across blocks, and an undo puts the caret back where the change was.
 
-**How Notion does it**, for reference: a drag never opens anything, because
-nothing needs opening. A drag that crosses a block boundary switches to **block
-selection**, where whole blocks highlight, and copying writes markdown-like
-`text/plain` and rich `text/html` together.
+**Options**
 
-**Where Mastermind must differ from Notion: holds.** Notion has no locks. Here, a
-selection running from block 3 to block 7 can cross a block somebody else is
-typing in. **Copying is a read and is always safe.** Cut, delete,
-type-over-selection, or a paste replacing a multi-block selection would each write
-into a held block, which is what `SPRINT_LOCK_REFUSED` exists to stop.
+- **A. Word steps inside an open block, visit steps after it closes.** While a
+  block or cell is open, take a checkpoint (its markdown and caret) at each word
+  boundary, after a pause, and on paste, format or delete; `Ctrl+Z` inside steps
+  back one checkpoint. Once you leave, the visit is one step, as now.
+  *Pro:* contained; the open surface already reads and writes markdown with a
+  caret (`inlineSurface` and `writeInlineSurface`). *Con:* not quite Notion: after
+  you leave, the next `Ctrl+Z` is still the whole visit.
+- **B. A, plus word steps after leaving.** A committed visit keeps its checkpoints,
+  and `Ctrl+Z` reopens the block at the change and steps back one checkpoint at a
+  time, like Notion. *Pro:* the behaviour asked for. *Con:* undo now *opens* a
+  block, so it claims a hold; checkpoints must survive the commit's re-split (one
+  visit can become three blocks); and redo has to step forward the same way.
+- **C. The browser's own undo inside a block, the app's between blocks.** Let the
+  native `Ctrl+Z` act while a surface has focus. *Con:* the native stack dies with
+  every re-render, and this editor re-renders often. The comment on
+  `sprintUndoKey` already records why that was refused.
 
-**The proposal: three pieces, copy only.**
+**Recommendation: B, built as A first.** A alone fixes the moment people feel
+most -- "I want the last few words back" -- and it is the base B stands on. The
+merge and blank-line findings above get fixed along the way, because both sit in
+the code A changes.
 
-1. **A drag selects, a click opens.** In the click handlers of a closed block, a
-   list line and a cell, if the selection is not collapsed and lies inside the
-   thing pressed, return without opening. A press with no movement still opens in
-   one click and lands where FR-27 puts it. *This changes what an existing gesture
-   does, so it waits for a yes.*
-2. **Copy gives markdown.** One `copy` listener on the document: when the selection
-   covers more than one `.sprint-row`, write the covered blocks' `raw`, joined by
-   their `gap`s, as `text/plain`, and their `html` as `text/html`. Partly-selected
-   end blocks are copied whole, as Notion does. Within one block, the browser's own
-   copy is left alone. Give `.sprint-tag` `user-select: none`. *This only adds.*
-3. **Leaving an open block by dragging.** A drag that starts inside an open block
-   and crosses its edge closes it (a commit, exactly as a blur is) and carries on
-   as a document selection from the same anchor. *Medium:* the commit is
-   asynchronous and re-renders, so the anchor has to be re-found after the render.
-   This is the piece most likely to need iteration, which is why it is last.
+**Open questions for the requester before B:** should an undo after you left a
+block reopen it with the caret at the change (Notion), or change it in place
+while it stays closed? And does a word mean a word, or a pause in typing?
 
-**Never:** cut, delete, move or type over a multi-block selection. Moving blocks
-stays the grip's job.
+---
 
-**Verify with:** the probe above (all four rows should select, and the clipboard
-should hold the file's markdown), plus `css_check.js` for the `.sprint-tag` line
-and `lock_check.js`, because a held block must still be copyable but never
-openable by the press that ends a drag.
+## FR-29 · A drag that starts in an open block carries on past its edge — **P3**
+
+*The third piece of FR-28, held on 2026-12-06 at the requester's instruction:
+"hold piece 3 and see later whether it is necessary." FR-28's other two pieces
+are built and deleted from here.*
+
+An open block is a `contenteditable`, and a selection that starts inside one
+cannot leave it. With FR-28 built, the way round is to start the drag from a
+block that is not open, and one click in the margin closes the open one first.
+
+**If it is built:** a drag that starts inside an open block and crosses its edge
+commits it (exactly as a blur does) and carries on as a document selection from
+the same anchor. The commit is asynchronous and re-renders, so the anchor has to
+be found again after the render; that is where the risk is.
+
+**Evidence to wait for:** the requester, or anyone on the team, reaching for it
+after FR-28 has been in use for a while.
 
 ---
 

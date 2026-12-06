@@ -15094,6 +15094,9 @@ watchSprintLocks();
 // keydown. See `editor.js` -- the browser's own undo stack cannot survive the
 // redraws that editor does, so the app keeps one.
 watchSprintUndo();
+// Copying a selection in the Sprint tab as markdown or as text (FR-28). On the
+// document for the reason above, and so the bar survives every render.
+watchSprintCopy();
 watchTheClock();
 // Every date input, the ones in index.html and every one a render builds, reads
 // "7 Sep 2026" and opens the app's own calendar. See `watchDateFields`.
