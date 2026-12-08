@@ -1838,3 +1838,93 @@ def test_open_phases_are_listed_once_every_checkpoint_is_reached():
     assert [row["id"] for row in left] == [2, 3]
     # Phase 3 names nothing, so closing it would raise V7.
     assert [row["unnamed"] for row in left] == [False, True]
+
+
+# --- commitments: reasons, baselines, actual dates (amendment 14) ------------
+
+from app.validation import (  # noqa: E402 -- grouped with the tests that use them
+    actual_on_close,
+    baseline_fill,
+    crosses_commitment,
+    date_variance,
+    phase_due,
+    reason_needed_for,
+    uncommit_needs_reason,
+)
+
+DATED_PHASE = {"start_date": "2026-01-05", "duration_weeks": 2}
+
+
+def test_an_idea_moves_its_dates_without_a_reason():
+    assert reason_needed_for("phase", "idea", DATED_PHASE,
+                             {"start_date": "2026-02-02"}) == []
+
+
+def test_a_committed_date_change_needs_a_reason():
+    for stage in ("planned", "active", "done"):
+        assert reason_needed_for("phase", stage, DATED_PHASE,
+                                 {"start_date": "2026-02-02"}) == ["start_date"]
+    assert reason_needed_for("phase", "planned", DATED_PHASE,
+                             {"duration_weeks": 3}) == ["duration_weeks"]
+    # Clearing a promised date is a change too.
+    assert reason_needed_for("milestone", "planned", {"target_date": "2026-03-02"},
+                             {"target_date": ""}) == ["target_date"]
+
+
+def test_a_first_date_or_an_unchanged_one_needs_no_reason():
+    undated = {"start_date": "", "duration_weeks": 2}
+    assert reason_needed_for("phase", "planned", undated,
+                             {"start_date": "2026-02-02"}) == []
+    # Weeks on an undated phase move no date anybody could see.
+    assert reason_needed_for("phase", "planned", undated, {"duration_weeks": 5}) == []
+    # 2 and 2.0 are the same value in two shapes.
+    assert reason_needed_for("phase", "planned", DATED_PHASE,
+                             {"duration_weeks": 2.0, "name": "x"}) == []
+
+
+def test_uncommitting_needs_a_reason_and_both_crossings_are_seen():
+    assert uncommit_needs_reason("planned", "idea")
+    assert not uncommit_needs_reason("idea", "planned")
+    assert crosses_commitment("idea", "planned")
+    assert crosses_commitment("active", "idea")
+    assert not crosses_commitment("planned", "active")
+
+
+def test_the_baseline_is_the_promise_before_the_first_change():
+    after = {**DATED_PHASE, "start_date": "2026-02-02"}
+    assert baseline_fill("phase", "planned", DATED_PHASE, after) == {
+        "baseline_start": "2026-01-05", "baseline_end": "2026-01-16"}
+
+
+def test_an_undated_row_is_promised_the_date_it_is_given():
+    before = {"target_date": ""}
+    assert baseline_fill("milestone", "planned", before, {"target_date": "2026-03-02"}) \
+        == {"baseline_target": "2026-03-02"}
+
+
+def test_a_baseline_is_never_overwritten_and_an_idea_promises_nothing():
+    promised = {**DATED_PHASE, "baseline_end": "2026-01-16"}
+    assert baseline_fill("phase", "planned", promised, {**promised, "duration_weeks": 4}) == {}
+    assert baseline_fill("phase", "idea", DATED_PHASE, DATED_PHASE) == {}
+
+
+def test_a_phase_is_due_on_its_last_working_day():
+    # Two weeks from Monday 5 Jan end on Monday 19 Jan, exclusive: due Friday 16.
+    assert phase_due(DATED_PHASE) == date(2026, 1, 16)
+    assert phase_due({"start_date": "", "duration_weeks": 2}) is None
+
+
+def test_closing_writes_today_and_reopening_clears_it():
+    today = date(2026, 3, 4)
+    assert actual_on_close(False, True, "", today) == "2026-03-04"
+    # A corrected date is kept through a re-save of the tick.
+    assert actual_on_close(False, True, "2026-03-01", today) == "2026-03-01"
+    assert actual_on_close(True, False, "2026-03-01", today) == ""
+    assert actual_on_close(True, True, "2026-03-01", today) is None
+
+
+def test_variance_reads_slip_and_lateness_against_the_promise():
+    assert date_variance("2026-01-16", "2026-01-23", "2026-01-20") == {"slip": 7, "late": 4}
+    assert date_variance("2026-01-16", "2026-01-16", "2026-01-14") == {"slip": 0, "late": -2}
+    assert date_variance("", "2026-01-16", "2026-01-14") == {"slip": None, "late": None}
+    assert date_variance("2026-01-16", "2026-01-16", "") == {"slip": 0, "late": None}

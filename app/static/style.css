@@ -1568,6 +1568,63 @@ td.presence-held:has(.presence-take:not([hidden])) input { padding-right: 78px; 
   font-variant-numeric: tabular-nums;
 }
 .history-empty { font-size: 12.5px; color: var(--ink-3); }
+.history-why {
+  font-size: 12px;
+  color: var(--ink);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+/* --- why a promise moved (amendment 14) -------------------------------------
+   A native <dialog>, so the browser owns the backdrop, the focus trap and Esc.
+   Nothing toggles it with `hidden` -- `showModal`/`close` do -- so the
+   `display` the open state needs is set only under `[open]`. */
+.reason-dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 18px 20px 16px;
+  border: 1px solid var(--field);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.22);
+}
+.reason-dialog::backdrop { background: rgba(15, 23, 42, 0.38); }
+.reason-title { margin: 0 0 6px; font-size: 15px; }
+.reason-what, .reason-note { margin: 0 0 10px; font-size: 12.5px; color: var(--muted); }
+.reason-note { margin: 8px 0 12px; }
+.reason-text {
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 9px;
+  border: 1px solid var(--field);
+  border-radius: var(--radius);
+  resize: vertical;
+}
+.reason-text:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
+.reason-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* The promise and the delivery under a phase's end or beside a checkpoint.
+   Late is drawn in the overdue rung's colour because it *means* the same
+   thing: this landed after the day it was promised. */
+.promise-line {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.promise-line.is-late, .promise-verdict.is-late { color: var(--stage-overdue-line); }
+.promise-verdict { font-variant-numeric: tabular-nums; }
+.promise-date {
+  font: inherit;
+  font-size: 11.5px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+}
+.promise-date:hover, .promise-date:focus { border-color: var(--field); background: var(--surface); }
 .history-actions { display: flex; gap: 6px; margin-top: 4px; }
 .history-restore { font-size: 11.5px; padding: 2px 8px; }
 

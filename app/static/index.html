@@ -403,6 +403,12 @@
                  a class setting one would outrank the UA sheet's `[hidden]`,
                  which is the trap `.track-crumb[hidden]` documents. -->
             <button id="promote-project" hidden>Promote to plan</button>
+            <!-- Amendment 14: replace the promise with the plan as it stands.
+                 Asks for a reason before it writes; hidden on an idea, which
+                 has promised nothing. Same `[hidden]` caution as above. -->
+            <button id="rebaseline-project" class="btn-ghost" hidden
+              data-tip="Reset the baseline"
+              data-tip-body="Records today's dates as the new promise for every phase and checkpoint. For an agreed replan — it needs a reason, and the project's history keeps it.">Reset baseline</button>
           </span>
         </div>
         <details class="hint-fold">

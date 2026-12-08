@@ -551,6 +551,86 @@ function goToSignIn() {
   location.href = "/auth/signin?next=" + encodeURIComponent(here);
 }
 
+// --- asking why a promise moved (amendment 14) ---------------------------------
+//
+// One dialog for every write the server refuses for want of a reason. Built on
+// first use rather than in index.html, because it belongs to `api()` and not to
+// any one view. Resolves with the reason, or null when cancelled.
+const REASON_WHAT = {
+  start_date: "the start date",
+  duration_weeks: "the weeks (and so the end date)",
+  target_date: "the target date",
+  stage: "taking a committed project back to an idea",
+  shift: "moving the later items",
+  baseline: "resetting the baseline",
+};
+let reasonDialog = null;
+
+function askReason(fields) {
+  if (!reasonDialog) {
+    const dialog = element("dialog", "reason-dialog");
+    const form = element("form");
+    form.method = "dialog";
+    const title = element("h3", "reason-title", "Why is this changing?");
+    const what = element("p", "reason-what");
+    const box = element("textarea", "reason-text");
+    box.rows = 3;
+    box.maxLength = 500;
+    box.placeholder = "e.g. Vendor keys arrived late; agreed with Aisha on 3 Feb";
+    const note = element("p", "reason-note",
+      "Saved beside the change and shown on its hover — the plan keeps the promise it moved away from.");
+    const buttons = element("div", "reason-buttons");
+    const cancel = element("button", "btn-ghost", "Cancel");
+    cancel.type = "button";
+    const save = element("button", "btn-primary", "Save with reason");
+    save.type = "submit";
+    buttons.append(cancel, save);
+    form.append(title, what, box, note, buttons);
+    dialog.appendChild(form);
+    document.body.appendChild(dialog);
+    reasonDialog = { dialog, what, box, save, cancel, settle: null, pending: null };
+    box.oninput = () => { save.disabled = !box.value.trim(); };
+    box.onkeydown = (event) => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && box.value.trim()) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (!box.value.trim()) return;
+      dialog.close();
+      reasonDialog.settle(box.value.trim());
+    };
+    cancel.onclick = () => {
+      dialog.close();
+      reasonDialog.settle(null);
+    };
+    // Esc closes a modal dialog on its own; this makes it a cancel.
+    dialog.oncancel = () => reasonDialog.settle(null);
+  }
+  // A second write refused while the dialog is still open -- two quick edits,
+  // or one edit firing `change` twice -- waits for the same answer rather than
+  // replacing the first one's, which would leave that write hanging forever.
+  if (reasonDialog.pending) return reasonDialog.pending;
+  const named = fields.map((field) => REASON_WHAT[field] || field);
+  reasonDialog.what.textContent = named.length
+    ? `This project is committed. You are changing ${named.join(" and ")}.`
+    : "This project is committed.";
+  reasonDialog.box.value = "";
+  reasonDialog.save.disabled = true;
+  reasonDialog.pending = new Promise((resolve) => {
+    reasonDialog.settle = (value) => {
+      if (!reasonDialog.pending) return;
+      reasonDialog.pending = null;
+      resolve(value);
+    };
+    reasonDialog.dialog.showModal();
+    reasonDialog.box.focus();
+  });
+  return reasonDialog.pending;
+}
+
 async function api(path, options = {}) {
   const method = (options.method || "GET").toUpperCase();
   const response = await fetch(path, {
@@ -571,6 +651,24 @@ async function api(path, options = {}) {
     // editor's 409 carries the file's mtime beside its message. So the Error
     // keeps both -- `message` for the callers that only show it, `status` and
     // `detail` for the one that has to act on which failure this was.
+    // Amendment 14: a committed date moves only with a reason. The server says
+    // so with `needs_reason`; this asks once and sends the same write again
+    // with the reason on it, so every control that can move a date -- the
+    // table, a bar dragged on the Portfolio, the project form -- asks the same
+    // way without knowing it has to. Cancelling reads as a 409: nothing was
+    // written, and every caller already answers that by re-reading the truth.
+    if (response.status === 422 && detail && detail.needs_reason
+        && options.body && !options.reasonAsked) {
+      const reason = await askReason(detail.fields || []);
+      if (reason) {
+        const body = { ...JSON.parse(options.body), reason };
+        return api(path, { ...options, body: JSON.stringify(body), reasonAsked: true });
+      }
+      const refused = new Error("Not saved — a committed date moves only with a reason.");
+      refused.status = 409;
+      refused.detail = detail;
+      throw refused;
+    }
     const error = new Error(
       typeof detail === "string" ? detail : detail.error || response.statusText);
     error.status = response.status;
@@ -3466,6 +3564,7 @@ function milestoneRow(milestone) {
 
   const spanCell = element("td", "muted", "checkpoint");
   spanCell.colSpan = 4;
+  promiseLines(spanCell, milestone, "milestone");
   line.appendChild(spanCell);
 
   const actionCell = element("td");
@@ -3494,6 +3593,8 @@ function milestoneRow(milestone) {
 function renderPromote(count) {
   const button = $("promote-project");
   const isIdea = state.plan.project.stage === "idea";
+  // An idea has promised nothing, so there is nothing to reset.
+  $("rebaseline-project").hidden = isIdea;
 
   button.hidden = !isIdea;
   if (!isIdea) return;
@@ -4519,7 +4620,10 @@ function phaseRow(phase, warned) {
 
   row.appendChild(statusCell(phase));
 
-  row.appendChild(element("td", "muted phase-ends", phase.end_date ? longDate(phase.end_date) : "unscheduled"));
+  const ends = element("td", "muted phase-ends",
+    phase.end_date ? longDate(phase.end_date) : "unscheduled");
+  promiseLines(ends, phase, "phase");
+  row.appendChild(ends);
 
   const actionCell = element("td");
   // The same ✕ the checkpoint row beside it has always used, rather than the word
@@ -4538,6 +4642,73 @@ function phaseRow(phase, warned) {
   row.appendChild(actionCell);
 
   return { line: row, grip, extra: isOpen ? deliverableRow(phase) : null };
+}
+
+// --- the promise and the delivery (amendment 14) ------------------------------
+//
+// Under a phase's end, or beside a checkpoint: the promised day when the plan
+// has moved off it, and the day it was actually finished once it is. Read off
+// the row's `variance`, which the server derives; nothing here decides lateness.
+// The delivered day is a date field, because "today" is only the default --
+// somebody ticking a phase done on Monday for work that landed on Friday says so.
+const signedDays = (days) => days === 0 ? "on the day"
+  : `${Math.abs(days)}d ${days > 0 ? "late" : "early"}`;
+
+function promiseLines(cell, row, kind) {
+  const variance = row.variance || {};
+  const promised = kind === "phase" ? row.baseline_end : row.baseline_target;
+  if (promised && variance.slip) {
+    const moved = element("div", `promise-line${variance.slip > 0 ? " is-late" : ""}`,
+      `promised ${longDate(promised)} (${variance.slip > 0 ? "+" : ""}${variance.slip}d)`);
+    moved.title = "The date this was due when the project was committed. "
+      + "Hover the dates for who moved them and why.";
+    cell.appendChild(moved);
+  }
+  const closed = kind === "phase" ? row.status === "done" : Boolean(row.achieved);
+  if (!closed) return;
+  const field = kind === "phase" ? "delivered_on" : "achieved_on";
+  // Two lines rather than one, so the date control does not widen the column:
+  // "delivered · 4d late" over the date itself.
+  const line = element("div", "promise-line promise-actual");
+  const label = element("div", null, kind === "phase" ? "delivered" : "reached");
+  line.appendChild(label);
+  const input = element("input", "promise-date");
+  input.type = "date";
+  input.value = row[field] || "";
+  input.title = "The day it was actually finished. Set when it was ticked; correct it here.";
+  input.dataset.presence = presenceKey(kind, row.id, field);
+  input.onchange = async () => {
+    const path = kind === "phase" ? `/api/phases/${row.id}` : `/api/milestones/${row.id}`;
+    try {
+      await api(path, {
+        method: "PUT",
+        body: JSON.stringify({ [field]: input.value, expect: { [field]: row[field] } }),
+      });
+    } catch (failure) {
+      reportStaleWrite(failure);
+    }
+    await loadPlan();
+  };
+  if (variance.late !== null && variance.late !== undefined) {
+    label.appendChild(document.createTextNode(" · "));
+    label.appendChild(element("span",
+      `promise-verdict${variance.late > 0 ? " is-late" : ""}`, signedDays(variance.late)));
+  }
+  line.appendChild(input);
+  cell.appendChild(line);
+}
+
+async function rebaselineProject() {
+  const project = state.plan && state.plan.project;
+  if (!project) return;
+  const reason = await askReason(["baseline"]);
+  if (!reason) return;
+  await api(`/api/projects/${project.id}/baseline`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+  showToast("Baseline reset to the plan as it stands.");
+  await loadPlan();
 }
 
 // What the three statuses are called on screen, and the only place they are
@@ -5177,6 +5348,9 @@ async function applyShift() {
         days: offer.days,
         replace,
         items: chosen.map((item) => ({ kind: item.kind, id: item.id, expect: item.from })),
+        // The edited phase carries the real explanation (amendment 14); the
+        // rows that followed it say which edit they followed.
+        reason: `Moved with “${offer.phaseName || "the edited phase"}”`,
       }),
     });
   } catch (failure) {
@@ -5215,6 +5389,7 @@ async function undoShift() {
         days: -days,
         items: items.map((item) => ({ kind: item.kind, id: item.id, expect: item.to })),
         order: reordered.map((row) => ({ kind: row.kind, id: row.id, sort_order: row.from })),
+        reason: `Undid the move that followed “${offer.phaseName || "the edited phase"}”`,
       }),
     });
   } catch (failure) {
@@ -6503,6 +6678,9 @@ async function undoPlacement() {
         body: JSON.stringify({
           start_date: "",
           expect: { start_date: (last.placements || {})[phaseId] },
+          // Amendment 14: clearing a committed date needs a reason, and this
+          // one is the Undo that was pressed.
+          reason: "Undid a placement on the Portfolio",
         }),
       });
     }
@@ -6511,6 +6689,7 @@ async function undoPlacement() {
       body: JSON.stringify({
         start_date: last.previousStart,
         expect: { start_date: last.startDate },
+        reason: "Undid a placement on the Portfolio",
       }),
     });
   } catch (failure) {
@@ -13974,6 +14153,7 @@ function bindEvents() {
   }
 
   $("promote-project").onclick = promoteProject;
+  $("rebaseline-project").onclick = rebaselineProject;
   $("add-milestone").onclick = addMilestone;
   $("new-milestone-name").onkeydown = (event) => {
     if (event.key === "Enter") addMilestone();
@@ -14657,7 +14837,7 @@ function blameChange(row) {
   if (!row.field) return row.new_value ? `Created as “${row.new_value}”` : "Created";
   const was = row.old_value === "" ? "(empty)" : row.old_value;
   const now = row.new_value === "" ? "(empty)" : row.new_value;
-  return `${was} → ${now}`;
+  return row.reason ? `${was} → ${now} — why: ${row.reason}` : `${was} → ${now}`;
 }
 
 function blameMeta(row) {
@@ -14889,6 +15069,7 @@ async function openHistory(node) {
     line.appendChild(historyChange(row));
     line.appendChild(element("span", "history-who",
       `${row.author || "Somebody"} · ${blameWhen(row.at)}`));
+    if (row.reason) line.appendChild(element("span", "history-why", `why: ${row.reason}`));
     panel.appendChild(line);
   }
   placeHistory(panel, node);

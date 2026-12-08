@@ -134,7 +134,7 @@ def test_extending_a_project_never_reschedules_its_dependents(client):
     link(client, payments, ledger)
     assert not any(w["rule"] == "V2" for w in plan_of(client, ledger["id"])["warnings"])
 
-    client.put(f"/api/phases/{design['id']}", json={"duration_weeks": 12})
+    client.put(f"/api/phases/{design['id']}", json={"duration_weeks": 12, "reason": "test: date moved"})
 
     phases = {p["id"]: p for p in plan_of(client, ledger["id"])["phases"]}
     assert phases[build["id"]]["start_date"] == "2026-02-02"
@@ -313,7 +313,7 @@ def test_a_garbage_date_is_rejected_rather_than_stored(client):
 def test_clearing_a_date_returns_a_phase_to_unscheduled(client):
     project = make_project(client)
     phase = make_phase(client, project["id"], "Dev", "2026-01-05", 2, 20)
-    updated = client.put(f"/api/phases/{phase['id']}", json={"start_date": ""}).json()
+    updated = client.put(f"/api/phases/{phase['id']}", json={"start_date": "", "reason": "test: date moved"}).json()
     assert updated["start_date"] == ""
     assert updated["end_date"] == ""
 
@@ -424,7 +424,7 @@ def test_shift_moves_exactly_the_items_sent_and_undo_puts_them_back(client):
     url = f"/api/projects/{project['id']}/shift"
     items = [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"},
              {"kind": "milestone", "id": milestone["id"], "expect": "2026-12-21"}]
-    assert client.post(url, json={"days": 7, "items": items}).json()["moved"] == 2
+    assert client.post(url, json={"days": 7, "items": items, "reason": "test: date moved"}).json()["moved"] == 2
     plan = plan_of(client, project["id"])
     assert [p["start_date"] for p in plan["phases"]] == ["2026-11-16", "2026-12-07"]
     assert plan["milestones"][0]["target_date"] == "2026-12-28"
@@ -434,7 +434,7 @@ def test_shift_moves_exactly_the_items_sent_and_undo_puts_them_back(client):
 
     back = [{"kind": "phase", "id": build["id"], "expect": "2026-12-07"},
             {"kind": "milestone", "id": milestone["id"], "expect": "2026-12-28"}]
-    assert client.post(url, json={"days": -7, "items": back}).json()["moved"] == 2
+    assert client.post(url, json={"days": -7, "items": back, "reason": "test: date moved"}).json()["moved"] == 2
     plan = plan_of(client, project["id"])
     assert plan["phases"][1]["start_date"] == "2026-11-30"
     assert plan["milestones"][0]["target_date"] == "2026-12-21"
@@ -475,14 +475,14 @@ def test_shift_re_place_reorders_and_undo_puts_the_order_back(client):
     items = [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"},
              {"kind": "milestone", "id": launch["id"], "expect": "2026-12-21"},
              {"kind": "milestone", "id": sign["id"], "expect": "2026-11-30"}]
-    answer = client.post(url, json={"days": 7, "items": items, "replace": True}).json()
+    answer = client.post(url, json={"days": 7, "items": items, "replace": True, "reason": "test: date moved"}).json()
     assert table_order(client, project["id"]) == ["Design", "Build", "Sign-off", "Launch"]
 
     back = [{"kind": i["kind"], "id": i["id"],
              "expect": shift_date(i["expect"], 7)} for i in items]
     order = [{"kind": r["kind"], "id": r["id"], "sort_order": r["from"]}
              for r in answer["reordered"]]
-    client.post(url, json={"days": -7, "items": back, "order": order})
+    client.post(url, json={"days": -7, "items": back, "order": order, "reason": "test: date moved"})
     assert table_order(client, project["id"]) == ["Design", "Build", "Launch", "Sign-off"]
     assert plan_of(client, project["id"])["phases"][1]["start_date"] == "2026-11-30"
 
@@ -490,17 +490,17 @@ def test_shift_re_place_reorders_and_undo_puts_the_order_back(client):
 def test_shift_without_re_place_keeps_the_dragged_order(client):
     project, design, build, launch, sign = gate_setup(client)
     items = [{"kind": "milestone", "id": sign["id"], "expect": "2026-11-30"}]
-    client.post(f"/api/projects/{project['id']}/shift", json={"days": 7, "items": items})
+    client.post(f"/api/projects/{project['id']}/shift", json={"days": 7, "items": items, "reason": "test: date moved"})
     assert table_order(client, project["id"]) == ["Design", "Build", "Launch", "Sign-off"]
 
 
 def test_shift_refuses_the_whole_batch_if_one_date_moved_meanwhile(client):
     project, design, build, milestone = shift_setup(client)
-    client.put(f"/api/milestones/{milestone['id']}", json={"target_date": "2026-12-24"})
+    client.put(f"/api/milestones/{milestone['id']}", json={"target_date": "2026-12-24", "reason": "test: date moved"})
     items = [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"},
              {"kind": "milestone", "id": milestone["id"], "expect": "2026-12-21"}]
     response = client.post(f"/api/projects/{project['id']}/shift",
-                           json={"days": 7, "items": items})
+                           json={"days": 7, "items": items, "reason": "test: date moved"})
     assert response.status_code == 409
     assert response.json()["detail"]["stale"] == [
         {"kind": "milestone", "id": milestone["id"], "current": "2026-12-24"}]
@@ -512,7 +512,7 @@ def test_shift_refuses_a_row_from_another_project(client):
     project, design, build, milestone = shift_setup(client)
     other = make_project(client, name="Other")
     response = client.post(f"/api/projects/{other['id']}/shift", json={
-        "days": 7, "items": [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"}]})
+        "days": 7, "items": [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"}], "reason": "test: date moved"})
     assert response.status_code == 409
     assert plan_of(client, project["id"])["phases"][1]["start_date"] == "2026-11-30"
 
@@ -630,8 +630,8 @@ def test_undoing_a_placement_returns_the_project_to_the_tray(client):
     placed = client.post(f"/api/projects/{project['id']}/layout").json()
 
     for phase_id in placed["placements"]:
-        client.put(f"/api/phases/{phase_id}", json={"start_date": ""})
-    client.put(f"/api/projects/{project['id']}", json={"start_date": ""})
+        client.put(f"/api/phases/{phase_id}", json={"start_date": "", "reason": "test: date moved"})
+    client.put(f"/api/projects/{project['id']}", json={"start_date": "", "reason": "test: date moved"})
 
     portfolio = client.get("/api/portfolio").json()
     tray = portfolio["unscheduled"]
@@ -953,7 +953,7 @@ def test_portfolio_omits_an_undated_milestone(client):
 def test_portfolio_omits_an_idea_s_milestones(client):
     """An idea has no swimlane, so its checkpoints have no lane to draw in."""
     idea = make_project(client, "Someday", start="2026-01-05")
-    client.put(f"/api/projects/{idea['id']}", json={"name": "Someday", "stage": "idea"})
+    client.put(f"/api/projects/{idea['id']}", json={"name": "Someday", "stage": "idea", "reason": "test: date moved"})
     client.post(f"/api/projects/{idea['id']}/milestones",
                 json={"name": "Private beta", "target_date": "2026-02-02"})
 
@@ -1392,7 +1392,7 @@ def test_kind_survives_a_round_trip(client):
     })
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
     assert client.post("/api/import", json=exported).status_code == 200
@@ -1495,7 +1495,7 @@ def test_owner_and_challenge_survive_a_round_trip(client):
     client.put(f"/api/phases/{phase['id']}", json={"challenge": "Keys late"})
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
     assert exported["projects"][0]["owner"] == "Aisha Rahman"
     assert exported["phases"][0]["challenge"] == "Keys late"
 
@@ -1904,7 +1904,7 @@ def test_quarter_goals_survive_the_export_round_trip(client):
         "goal": "One platform.", "target": "Released.", "achieved": True,
     })
     export = client.get("/api/export").json()
-    assert export["version"] == 13
+    assert export["version"] == 14
     assert export["quarter_goals"][0]["period"] == "2026-Q3"
 
     assert client.post("/api/import", json=export).status_code == 200
@@ -1974,7 +1974,7 @@ def test_stage_track_and_department_survive_a_round_trip(client):
     make_direction(client, "Build caching", track="Developer experience")
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
 
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
@@ -2024,7 +2024,7 @@ def test_a_version_9_export_imports_and_drops_its_drafting_flag(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
     assert "draft_complete" not in exported["projects"][0]
     assert exported["milestones"] == []
     # A plan that was flagged drafted arrives with nothing to aim at, so the
@@ -2107,7 +2107,7 @@ def test_a_version_4_export_imports_with_every_deliverable_ongoing(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
     # Even under a phase marked done -- the tick is the user's to set, and a
     # phase status is not evidence about any particular deliverable.
     assert exported["deliverables"][0]["done"] == 0
@@ -3406,7 +3406,7 @@ def test_a_tick_and_a_date_compare_across_the_shapes_json_uses(client):
     assert client.put(f"/api/deliverables/{deliverable['id']}", json={
         "name": "Wireframes v2", "expect": {"done": True}}).status_code == 200
     assert client.put(f"/api/phases/{phase['id']}", json={
-        "start_date": "2026-02-02", "expect": {"duration_weeks": 4}}).status_code == 200
+        "start_date": "2026-02-02", "expect": {"duration_weeks": 4}, "reason": "test: date moved"}).status_code == 200
 
 
 def test_a_write_that_states_no_expectation_is_not_guarded(client):
@@ -3822,7 +3822,7 @@ def test_presence_never_refuses_a_write(client):
         time.sleep(0.05)
         # Somebody else writes the very cell that socket is sitting in.
         assert client.put(f"/api/phases/{phase['id']}",
-                          json={"duration_weeks": 3}).status_code == 200
+                          json={"duration_weeks": 3, "reason": "test: date moved"}).status_code == 200
 
 
 def test_the_name_comes_from_keycloak_once_the_gate_is_armed(client, realm):
@@ -6831,3 +6831,153 @@ def test_search_reads_only_the_disposable_sprint_folder(client, sprints):
     # `sprints` points SPRINTS_DIR at tmp_path; nothing staged there, nothing found.
     assert main.SPRINTS_DIR == str(sprints)
     assert [hit for hit in search(client, "sprint") if hit["kind"] == "sprint"] == []
+
+
+# --- commitments: reasons, baselines, actual dates (amendment 14) ------------
+
+
+def test_moving_a_committed_date_without_a_reason_is_refused_and_saves_nothing(client):
+    project = make_project(client)  # 'active': committed
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+
+    refused = client.put(f"/api/phases/{phase['id']}", json={"start_date": "2026-02-02"})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["needs_reason"] is True
+    assert refused.json()["detail"]["fields"] == ["start_date"]
+    assert plan_of(client, project["id"])["phases"][0]["start_date"] == "2026-01-05"
+
+    # A blank reason is no reason.
+    assert client.put(f"/api/phases/{phase['id']}", json={
+        "start_date": "2026-02-02", "reason": "   "}).status_code == 422
+
+
+def test_the_reason_is_logged_on_the_change_and_shown_on_its_tip(client):
+    project = make_project(client)
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+    assert client.put(f"/api/phases/{phase['id']}", json={
+        "start_date": "2026-02-02", "reason": "Vendor keys late"}).status_code == 200
+
+    rows = client.get(f"/api/versions/phase/{phase['id']}",
+                      params={"field": "start_date"}).json()["rows"]
+    assert rows[0]["reason"] == "Vendor keys late"
+    blame = client.get("/api/blame/phase", params={"ids": phase["id"]}).json()
+    assert blame["blame"][str(phase["id"])]["start_date"]["reason"] == "Vendor keys late"
+
+
+def test_an_idea_and_a_first_date_need_no_reason(client):
+    idea = client.post("/api/projects", json={
+        "name": "Someday", "start_date": "2026-01-05", "stage": "idea"}).json()
+    phase = make_phase(client, idea["id"], "Spike", "2026-01-05", 1, 5)
+    assert client.put(f"/api/phases/{phase['id']}",
+                      json={"start_date": "2026-03-02"}).status_code == 200
+
+    project = make_project(client)
+    undated = make_phase(client, project["id"], "Later", "", 2, 10)
+    assert client.put(f"/api/phases/{undated['id']}",
+                      json={"start_date": "2026-03-02"}).status_code == 200
+
+
+def test_the_first_change_records_the_promise_it_moved_away_from(client):
+    project = make_project(client)
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+    # Dated at birth on a committed project: that is the promise.
+    assert phase["baseline_end"] == "2026-01-16"
+
+    client.put(f"/api/phases/{phase['id']}", json={
+        "duration_weeks": 3, "reason": "Scope grew"})
+    moved = plan_of(client, project["id"])["phases"][0]
+    assert moved["baseline_end"] == "2026-01-16"
+    assert moved["variance"]["slip"] == 7
+
+
+def test_uncommitting_needs_a_reason_and_cannot_launder_a_slip(client):
+    """The loophole the requester named: commit, uncommit, re-date, recommit."""
+    project = client.post("/api/projects", json={
+        "name": "Payments", "start_date": "2026-01-05", "stage": "idea"}).json()
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+    assert phase["baseline_end"] == ""  # an idea promises nothing
+
+    client.put(f"/api/projects/{project['id']}", json={"stage": "planned"})
+    assert plan_of(client, project["id"])["phases"][0]["baseline_end"] == "2026-01-16"
+
+    assert client.put(f"/api/projects/{project['id']}",
+                      json={"stage": "idea"}).status_code == 422
+    assert client.put(f"/api/projects/{project['id']}", json={
+        "stage": "idea", "reason": "Paused by management"}).status_code == 200
+    # As an idea, the date moves freely...
+    assert client.put(f"/api/phases/{phase['id']}",
+                      json={"start_date": "2026-03-02"}).status_code == 200
+    client.put(f"/api/projects/{project['id']}", json={"stage": "planned"})
+    # ...but the promise is still the first one.
+    again = plan_of(client, project["id"])["phases"][0]
+    assert again["baseline_end"] == "2026-01-16"
+    assert again["variance"]["slip"] > 0
+
+
+def test_closing_a_phase_records_the_day_and_reopening_clears_it(client):
+    project = make_project(client)
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+    closed = client.put(f"/api/phases/{phase['id']}", json={"status": "done"}).json()
+    assert closed["delivered_on"] == date.today().isoformat()
+
+    corrected = client.put(f"/api/phases/{phase['id']}",
+                           json={"delivered_on": "2026-01-20"}).json()
+    assert corrected["variance"]["late"] == 4  # due Fri 16 Jan, done Tue 20th
+
+    reopened = client.put(f"/api/phases/{phase['id']}", json={"status": "in_progress"})
+    assert reopened.json()["delivered_on"] == ""
+
+
+def test_reaching_a_checkpoint_records_the_day(client):
+    project = make_project(client)
+    milestone = client.post(f"/api/projects/{project['id']}/milestones", json={
+        "name": "Launch", "target_date": "2026-03-02"}).json()
+    assert milestone["baseline_target"] == "2026-03-02"
+    reached = client.put(f"/api/milestones/{milestone['id']}",
+                         json={"achieved": True}).json()
+    assert reached["achieved_on"] == date.today().isoformat()
+    early = client.put(f"/api/milestones/{milestone['id']}",
+                       json={"achieved_on": "2026-02-27"}).json()
+    assert early["variance"]["late"] == -3
+
+
+def test_a_shift_needs_a_reason_and_keeps_each_promise(client):
+    project, design, build, milestone = shift_setup(client)
+    url = f"/api/projects/{project['id']}/shift"
+    items = [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"}]
+    assert client.post(url, json={"days": 7, "items": items}).status_code == 422
+    client.post(url, json={"days": 7, "items": items, "reason": "Moved with Design"})
+    moved = plan_of(client, project["id"])["phases"][1]
+    assert moved["start_date"] == "2026-12-07"
+    assert moved["baseline_start"] == "2026-11-30"
+    rows = client.get(f"/api/versions/phase/{build['id']}",
+                      params={"field": "start_date"}).json()["rows"]
+    assert rows[0]["reason"] == "Moved with Design"
+
+
+def test_rebaseline_resets_the_promise_only_with_a_reason(client):
+    project = make_project(client)
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+    client.put(f"/api/phases/{phase['id']}", json={"duration_weeks": 4, "reason": "Scope"})
+    url = f"/api/projects/{project['id']}/baseline"
+
+    assert client.post(url, json={}).status_code == 422
+    assert client.post(url, json={"reason": "Replan agreed 3 Feb"}).json()["reset"] == 1
+    rebased = plan_of(client, project["id"])["phases"][0]
+    assert rebased["baseline_end"] == "2026-01-30"
+    assert rebased["variance"]["slip"] == 0
+    rows = client.get(f"/api/versions/project/{project['id']}",
+                      params={"field": "baseline"}).json()["rows"]
+    assert rows[0]["reason"] == "Replan agreed 3 Feb"
+
+
+def test_promises_and_deliveries_survive_a_round_trip(client):
+    project = make_project(client)
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+    client.put(f"/api/phases/{phase['id']}", json={"status": "done",
+                                                    "delivered_on": "2026-01-15"})
+    exported = client.get("/api/export").json()
+    assert exported["version"] == 14
+    assert client.post("/api/import", json=exported).status_code == 200
+    back = plan_of(client, project["id"])["phases"][0]
+    assert (back["baseline_end"], back["delivered_on"]) == ("2026-01-16", "2026-01-15")

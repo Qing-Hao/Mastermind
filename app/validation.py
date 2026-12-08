@@ -1778,3 +1778,166 @@ def task_tally(rows):
     tally["ringing"] = sum(count for state, count in tally.items() if task_rings(state))
     tally["total"] = sum(tally[state] for state in (TASK_OPEN, TASK_BLOCKED, TASK_DONE))
     return tally
+
+
+# --- commitments: reasons, baselines, actual dates ---------------------------
+#
+# PROMPT.md amendment 14. Once a project is committed, its dates are a promise,
+# and moving one needs a sentence saying why. The baseline is the promise as it
+# stood when made; the actual date is when the thing was finished. Every function
+# here is pure -- the routes read the rows and today and hand them in.
+#
+# **Nothing here moves a date.** The reason check refuses a write that lacks a
+# sentence (non-negotiable 2's third refusal, amendment 14); the baseline fill
+# copies dates that already exist; the actual date is today only when somebody
+# ticks something done today. Non-negotiable 1 is untouched.
+
+# The date-bearing fields of each entity. Weeks are on the list because they move
+# a phase's end -- but only on a dated phase; on an undated one they move nothing.
+DATED_FIELDS = {
+    "project": ("start_date",),
+    "phase": ("start_date", "duration_weeks"),
+    "milestone": ("target_date",),
+}
+
+
+def is_committed(stage):
+    """Has somebody promised this work? Every stored stage but `idea` says so.
+
+    `done` counts: a closed project's dates are still the record of what was
+    promised, and moving one after the fact is exactly what needs a reason.
+    """
+    return (stage or "") != STAGE_IDEA
+
+
+def reason_needed_for(entity, stage, before, updates):
+    """The date fields of this write that need a reason, in order. Empty if none.
+
+    A field needs one when the project is committed, the write changes it, and
+    it moves a date somebody could already see: giving an undated row its first
+    date is a decision rather than a change, and so is the weeks of a phase that
+    has no start. Clearing a date that was set *is* a change.
+    """
+    if not is_committed(stage):
+        return []
+    needed = []
+    for field in DATED_FIELDS.get(entity, ()):
+        if field not in updates or same_stored_value(before.get(field), updates[field]):
+            continue
+        if field == "duration_weeks":
+            if not is_scheduled(before):
+                continue
+        elif not str(before.get(field) or "").strip():
+            continue
+        needed.append(field)
+    return needed
+
+
+def uncommit_needs_reason(stage_before, stage_after):
+    """Taking a committed project back to an idea is a change of promise too."""
+    return is_committed(stage_before) and not is_committed(stage_after)
+
+
+def crosses_commitment(stage_before, stage_after):
+    """Does this stage write move the project across the commit line, either way?
+
+    Either way, because the baseline is filled on both crossings: on the way in
+    it records the promise, and on the way out it pins whatever a project that
+    predates baselines had promised, so un-committing, re-dating and
+    re-committing cannot launder a slip.
+    """
+    return is_committed(stage_before) != is_committed(stage_after)
+
+
+def phase_due(phase):
+    """The last working day of a dated phase, as a date -- the day it is due.
+
+    `end_date` is exclusive (see `last_weekday_before`), and a promise is read
+    as "done by Friday", so the baseline and the actual both compare against the
+    day a reader would say. None while the phase is undated.
+    """
+    return last_weekday_before(phase_end_date(phase))
+
+
+def baseline_of(entity, row):
+    """The baseline columns as `row` stands now: what "commit to this" records."""
+    if entity == "phase":
+        due = phase_due(row)
+        return {
+            "baseline_start": str(row.get("start_date") or "") if due else "",
+            "baseline_end": due.isoformat() if due else "",
+        }
+    if entity == "milestone":
+        target = as_optional_date(row.get("target_date"))
+        return {"baseline_target": target.isoformat() if target else ""}
+    return {}
+
+
+def has_baseline(entity, row):
+    if entity == "phase":
+        return bool(str(row.get("baseline_end") or "").strip())
+    if entity == "milestone":
+        return bool(str(row.get("baseline_target") or "").strip())
+    return False
+
+
+def baseline_fill(entity, stage, before, after):
+    """Baseline columns a write should add, or {} when it should add none.
+
+    Only on a committed project, and only where the row has no baseline yet --
+    **a baseline is never overwritten here**; replacing one is the explicit
+    re-baseline, which carries its own reason. When the row was already dated,
+    the baseline is the date *before* this write, because this write is the
+    first change to the promise; when it was undated, it is the date this write
+    gives it, because that is the promise being made.
+    """
+    if not is_committed(stage) or has_baseline(entity, before):
+        return {}
+    for row in (before, after):
+        filled = baseline_of(entity, row)
+        if any(filled.values()):
+            return filled
+    return {}
+
+
+def actual_on_close(was_closed, now_closed, actual_before, today):
+    """The actual date a tick writes: today when it closes, '' when it reopens.
+
+    None means "leave the column alone" -- nothing about being closed changed.
+    A date somebody already entered is kept rather than replaced by today, so
+    correcting the actual date and then re-saving the tick does not undo it.
+    """
+    if now_closed and not was_closed:
+        return str(actual_before or "").strip() or as_date(today).isoformat()
+    if was_closed and not now_closed:
+        return ""
+    return None
+
+
+def date_variance(baseline, planned, actual):
+    """How far the plan and the delivery sit from the promise, in days.
+
+    `baseline`, `planned` and `actual` are dates or ISO strings, any of them
+    empty. `slip` is planned minus baseline -- how far the plan has moved since
+    the promise; `late` is actual minus baseline -- positive means delivered
+    after the promised day, negative early, None while not delivered or never
+    promised. A readout: no rule, stage, warning or date reads it.
+    """
+    promised = as_optional_date(baseline)
+    plan = as_optional_date(planned)
+    done = as_optional_date(actual)
+    return {
+        "slip": (plan - promised).days if promised and plan else None,
+        "late": (done - promised).days if promised and done else None,
+    }
+
+
+def phase_variance(phase):
+    """`date_variance` for one phase, against the day it is due."""
+    due = phase_due(phase)
+    return date_variance(phase.get("baseline_end"), due, phase.get("delivered_on"))
+
+
+def milestone_variance(milestone):
+    return date_variance(milestone.get("baseline_target"),
+                         milestone.get("target_date"), milestone.get("achieved_on"))

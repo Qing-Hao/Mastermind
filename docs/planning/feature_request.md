@@ -108,7 +108,6 @@ put FR-13 above FR-12, and both are built and gone from this table.
 | FR-2 | Portfolio-wide warnings, not just V2 | Small | High | — | **Won't build** — built, then removed |
 | FR-4 | Capacity roster — people and their available days | Medium (new table) | Fortnightly | Medium | **P3** — paper until sprint 4 |
 | FR-5 | Velocity learns from delivered history | Medium | Rare | Medium | **P3** — needs 3 baselines |
-| FR-6 | Slippage memory — has this date moved before? | Large | Low | High | **P3** — deferred deliberately |
 | FR-7 | Owners on phases | Small | — | Negative | **Won't build** — the project half was built as amendment 10 |
 | FR-26 | Per-block blame inside a sprint file | Large (file format) | — | Medium | **Won't build as asked** — block indices shift |
 | FR-24 | Ask the realm, on every request, whether an account is still valid | Medium | Every request | Low here | **Won't build** — known limitation, decided 2026-09-09 |
@@ -116,8 +115,8 @@ put FR-13 above FR-12, and both are built and gone from this table.
 **Nothing left in this table is code.** FR-19 and FR-1 are a number and a
 paragraph, and **FR-19 goes first**: FR-1 writes down that SP and `effort_points`
 are one currency, and that is worth stating about numbers that mean something.
-Everything else is P3 — blocked on evidence (FR-3, FR-4, FR-5), deferred on
-purpose (FR-6).
+Everything else is P3 — blocked on evidence (FR-3, FR-4, FR-5). *(FR-6,
+slippage memory, was built on 2026-12-08 as PROMPT.md amendment 14.)*
 
 **FR-23's other half is built.** It arrived on 2026-08-24 as one request and was
 split in two, because the two halves are different kinds of question: a gesture
@@ -150,11 +149,12 @@ were both taken and both built.
 FR-23 ──> a decision  the brief, not the code — and then a store
 ```
 
-- **FR-23 blocks on the brief, then on a store**, and shares that store with
-  FR-6. Neither should invent its own.
+- **FR-23 blocks on the brief, then on a store.** FR-6 was the other half of
+  that store and is built (amendment 14: `item_version.reason`, the baseline
+  columns) -- FR-23 should read what is there before inventing its own.
 
 - **Everything built is on `main`, and nothing left here opens a file.** FR-1 is
-  prose, FR-19 is a number and a conversation, FR-3/FR-4/FR-5/FR-6/FR-23 are all
+  prose, FR-19 is a number and a conversation, FR-3/FR-4/FR-5/FR-23 are all
   waiting on evidence or on an answer. So the merge-order reasoning that used to
   live here is spent.
 - **FR-2 was built and reverted the same day**, so its footprint is back to
@@ -497,31 +497,6 @@ disagreement; the user resolves it. Same shape as V1 itself, which cross-checks
 weeks against points and repairs neither.
 
 **Verdict: after three real baselines exist.** Depends on FR-1.
-
----
-
-## FR-6 · Slippage memory — **P3**
-
-**What:** Record that a date moved, so "has this slipped before?" is answerable.
-
-**Why it matters.** The tool can tell you a phase is late (V6). It cannot tell
-you it is late *for the third time*, because dates are overwritten in place and
-nothing remembers. Whether a plan is drifting — and how fast — is the question a
-roadmap is supposed to answer and this one currently cannot.
-
-**Cost:** large, and it is a genuine architecture change: a change-log table, a
-write path on every date edit, an export bump, and a view. It also brushes up
-against "no activity feeds" in the non-goals, though a date-change log is
-narrower than a feed.
-
-**Verdict: deferred, and named here so it is deferred deliberately.** This is
-the item that would move the tool from *recording a plan* to *telling you
-something you did not already know*. It used to say "revisit once FR-2 makes late
-work visible at all" — **FR-2 is won't-build, so that precondition is gone and
-this one is deferred on its own merits.** V6 is still visible per project, which
-is where the requester wants warnings to live; whether "has this slipped before?"
-is worth a change-log table is a question you answer by missing the answer often
-enough to notice.
 
 ---
 
