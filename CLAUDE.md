@@ -377,6 +377,14 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
   `style.css` and the test is whether a colour *means* something about the data.
 - Python is `snake_case`; the JS follows JS convention (camelCase).
 - **Answer questions before changing code — ask for confirmation before editing.**
+- **Show a demo before developing, every time.** *(added 2026-12-08, at the
+  requester's instruction.)* Agreeing a design in words is not agreeing it:
+  each side pictures something different, and the gap surfaces only after the
+  code exists. So once the questions are answered, draw it first — artboards in
+  `.design/<feature>/` (`*.dc.html` + `canvas.json`, the existing genre), plus
+  screenshots sent to the requester — and start code only on their go-ahead on
+  the picture. This holds on **both** sides of the blast-radius rule below: an
+  additive change still gets its demo before it gets built.
 - **Once a design is agreed, how far to go alone depends on the blast radius.**
   *(added 2026-12-02, at the requester's instruction.)* If the change only
   *adds* — a new readout, a new offer, a new function, a new element — and no
