@@ -770,6 +770,77 @@ the text above, **the amendment wins** — the code follows the amendments.
       not the baseline the placement recorded; a re-placement then reads as a
       slip from the undone drop. Reset baseline clears it.
 
+15. **A year in review, for the team and for each person.** *(Added
+    2026-12-08. Overturns non-negotiable 8's "nothing sums points across a
+    window" and amendment 11's "no total crosses files" for this page; narrows
+    amendment 10's "nothing per owner", amendment 6's "no per-person page" and
+    amendment 8's "no other reader of a version row"; narrows non-negotiable 7
+    by one outbound call.)*
+
+    The request: *"a page where I can see all users on their responsibility
+    through the year ... how many projects they had picked up (ownership),
+    including big and small projects by story points, with a threshold of 15
+    that I can adjust, how many were completed, the projects they were involved
+    in ... platform or interrupt work as well. Then ... what the team achieved."*
+    Asked what it is for, the requester answered **performance reviews and 1:1s,
+    backed by numbers, not impressions alone**. The answers that shaped it:
+
+    - **Two sources of SP.** The project's planned SP (its phases' points) is
+      the *plan* and decides big or small. A sprint row's SP is *what happened*.
+    - **Big** = planned SP at or above a threshold, default 15, edited on the
+      page (`settings.review_big_points`).
+    - **Owned** = named in `project.owner` (by handle or display name).
+    - **A row counts only once its Status reads done.** `Finished` joins the
+      done words. The Status column picks from what the files already say.
+    - **SP goes to the PIC only.** Two PICs split it by the share written after
+      each name -- `@QingHao 60% @Bernard 40%` -- or equally with no shares.
+      **Shares must add up to 100%**; a cell that does not is flagged where it
+      is typed, and the row counts for nobody, the team included, until fixed.
+    - **A reviewer gets review credit, never SP**: one review per done row,
+      worth `settings.review_credit` (default 1), shown on its own.
+    - **Platform and interrupt work are shown apart**, as ops contribution.
+      Interrupts count when written down (the table has no Status), in hours;
+      a time in days is counted as an item and left out of the hours rather than
+      converted by a constant nobody chose.
+    - **Calendar year**, by the day a sprint ends. Undated sprint files are left
+      out and counted.
+    - **Delivered** = every checkpoint reached, on the last one's `achieved_on`,
+      compared with the promise (amendment 14) or, where none was recorded, with
+      the plan -- and said so. **The requester will tune this definition against
+      real data after go-live.**
+    - **One hidden page**, `#/review/<team or handle>/<year>`, in no menu, with a
+      Team / person picker. The team view and a person's view are different
+      analyses on the same page. **No key, no permission**: everyone who opens it
+      sees the same thing.
+    - **AI review suggestions** on both views, from the page's own figures,
+      through an OpenAI-compatible endpoint (`app/ai.py`, over `httpx`). Off
+      without `OPENAI_API_KEY`, which is environment-only. It describes patterns
+      and suggests questions; it is told not to rate anybody.
+    - **Save as PDF** is the browser's print, with the shell hidden.
+
+    **What it overturns, knowingly.** Points are summed across sprint files and
+    per person -- the thing non-negotiable 8 forbade as a points-per-day
+    constant in disguise. It is allowed here because it is a *look back* that
+    nothing plans from: no capacity, no forecast, no velocity warning reads it.
+    Counting by owner (amendment 10) and a page per person (amendment 6) are what
+    was asked for. The slips list reads version rows (amendment 8) to show each
+    moved date beside its reason -- the use amendment 14 deferred to this page.
+
+    **What still holds, and each is where it would become the tracker:**
+
+    - **Nothing is stored.** No review table, no snapshot of a year, no cached
+      figure; every open derives it again. The AI reply is reused in memory
+      while the figures are unchanged, and forgotten on restart.
+    - **Nothing derives from it.** No rule, stage, date, warning or chart outside
+      this page reads a review figure, a share or a review credit.
+    - **Nothing remembers who looks.** No per-person view settings, no "seen",
+      no notification. A hidden page is not a permission.
+    - **No assignee column, no person-keyed row.** Shares are text in a PIC cell;
+      `person` gains nothing.
+    - **The AI sends the page's figures off the machine** -- handles, project
+      names, reasons. That is the one outbound call this adds, and the key is
+      what switches it on.
+
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
 

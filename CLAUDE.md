@@ -51,7 +51,8 @@ framework and no session store, and `MASTERMIND_SSO=off` removes it entirely.
   `TestClient` only happens to share it.
 - `requirements/ai.txt` — `pydantic-ai`, for `scripts/sprint_review.py` only.
   Lazily imported; the app installs, serves and passes its tests without it. The
-  model key is read from the environment and **never** the database.
+  model key is read from the environment and **never** the database. The year
+  review's AI box does not need it: `app/ai.py` makes its one call over `httpx`.
 - `app/static/vendor/mermaid.min.js` — the one vendored frontend file, pinned
   11.16.1, 3.4MB, lazy-loaded. Vendored rather than fetched because the app works
   offline; a test enforces that no frontend file names an external origin.
@@ -118,17 +119,19 @@ Type checking is pyright, `basic` mode, config in `pyrightconfig.json`.
 | `app/markdown.py` | Splits a markdown file into blocks, renders one to HTML, serialises a table back. **Pure functions, no I/O** — the `validation.py` genre. **Knows nothing about sprints, and must not.** |
 | `app/auth.py` | The OIDC sign-in flow and its pure predicates — `is_allowed`, the claim checks, the signed cookie. The `validation.py` genre, different subject: scheduling rules do not live here and OIDC does not live there. **A gate, not an account model.** |
 | `app/issues.py` | The issue reader: three host adapters, the URL/header/state shapes, normalising three payloads into one, and the configuration change log's diff. The `auth.py` genre — pure functions plus one `http_client` seam. **Reads only; nothing here writes to a host, and it knows nothing about roadmaps or sprints.** |
+| `app/ai.py` | The year review's AI suggestions: the digest of the page's figures, the prompt, one OpenAI-compatible call over `httpx` behind an `http_client` seam, an in-memory reuse. The `issues.py` genre. Off without `OPENAI_API_KEY`. |
 | `app/config.py` | Reads `.env` into `os.environ` at import of `app.main`, via `python-dotenv` with `override=False`. Environment beats file; does nothing under pytest, because the real `.env` holds the client secret and often `MASTERMIND_SSO=off`. |
 | `app/main.py` | FastAPI routes. Thin — assembly and HTTP only, no business logic. |
 | `app/static/index.html` | The shell. Deleting an element here is a migration — see Working style. |
 | `app/static/signin.html`, `sso.html` | The gate's own two documents: the sign-in page and the Sign-in configuration page. Separate from the shell **so they work when the shell cannot** — no project, gate never armed, or gate armed and broken. |
-| `app/static/app.js` | Frontend: shell, four views (Project / Portfolio / Map / Sprint), all charts. ~2,800 lines. |
+| `app/static/app.js` | Frontend: shell, the views (Project / Portfolio / Map / Sprint / Issues, and the hidden Year review), all charts. ~15,700 lines. |
 | `app/static/editor.js` | The Sprint tab's block editor. Its own file because `app.js` is already large; it reads `state`, `api`, `$` and `element` from there. **Knows nothing about sprints as a concept** — see the gate below. |
 | `app/static/style.css` | One theme. Designed above the first chart rule, data-driven below it — see Working style. |
 | `app/static/vendor/` | Third-party JS. Currently one file. Nothing else in the repo is vendored. |
 | `tests/test_validation.py` | Rules, pure. |
 | `tests/test_markdown.py` | The block model, mirroring `app/markdown.py`. The round trip is the gate. |
 | `tests/test_api.py` | Acceptance criteria, via `TestClient` + `tmp_path` db. |
+| `tests/test_ai.py` | The AI suggestions, mirroring `app/ai.py`. Offline — the provider is `httpx.MockTransport` behind the one seam. |
 | `tests/test_issues.py` | The issue reader, mirroring `app/issues.py`. Offline — the hosts are `httpx.MockTransport` behind the one seam. |
 | `tests/test_sprint_review.py` | Sprint script — pure helpers + one `TestModel` run. Offline. |
 | `templates/sprint.md` | The sprint template. **Tracked by git**, unlike `sprints/`. Copied to `sprints/NN.md` on create, and editable in the Sprint tab like a sprint file. |
@@ -329,6 +332,16 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    reset, and an **actual** date set by the tick. Nothing derives from any of
    it, and there is **no role** — anybody can do each thing with a reason.
 
+   **Narrowed again 2026-12-08 — a year in review, per team and per person.**
+   One hidden page (`#/review/<team|handle>/<year>`, in no menu, no key) counts
+   what each person owned and did and what the team delivered, derived on read
+   from the plan, the sprint files and the reasons in `item_version`. PROMPT.md
+   amendment 15 carries the rules and the argument. The lines: **nothing is
+   stored**, **nothing outside the page reads a review figure**, **nothing
+   remembers who looks**, and a PIC share is **text in the cell**, never a
+   column. Its AI box is the one outbound call the app makes besides Issues —
+   off unless `OPENAI_API_KEY` is set, and it sends the page's figures.
+
    **A readout is not a notification, and the difference is memory.** The overdue
    bell (`GET /api/late`) counts what is past its date, derived on read from the
    rows and today. Everyone sees the same list and nothing about it is stored, so
@@ -356,7 +369,8 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    the recovery hatch, unreachable from inside a gate that is broken;
    `MASTERMIND_PUBLIC` decides whether the Sign-in page is itself gated, and as a
    column it could lock away the page that edits it. The AI provider key stays
-   environment-only too — it belongs to a CLI script with no page.
+   environment-only too — `OPENAI_API_KEY`, read by the CLI script and by the
+   review page's AI box, never a column.
 8. **Still not to be built without asking** (PROMPT.md Phase 2): sprint generation
    from a project's date range, `sprint_goal` as a column, allocating deliverables
    into sprints against velocity, the delivery forecast. And **nothing sums points
@@ -368,6 +382,11 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    knows nothing about points. The lines: **nothing reads a Total cell** (no rule,
    warning, chart or readout; a velocity warning is not built and needs its own
    decision), and **no total crosses files**.
+
+   **The year review is the one exception to both** *(2026-12-08, PROMPT.md
+   amendment 15)*: it sums done sprint rows across a calendar year, per person.
+   A look back that nothing plans from — no capacity, forecast or velocity
+   warning may read it, and that is the line to hold.
 
 ## Working style here
 
