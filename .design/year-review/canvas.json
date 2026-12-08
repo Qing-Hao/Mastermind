@@ -1,0 +1,22 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-12-08T09:00:00Z" },
+  "title": "Year in review: the team page and the hidden person page",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Team.dc.html": { "x": 0, "y": 0, "w": 1240, "h": 980, "title": "Team · what was achieved in the year" },
+    "Person.dc.html": { "x": 0, "y": 1080, "w": 1240, "h": 1100, "title": "Person · hidden link, for 1:1s and reviews" },
+    "SprintFile.dc.html": { "x": 0, "y": 2280, "w": 1240, "h": 520, "title": "What the pages read from a sprint file" }
+  },
+  "order": ["Team.dc.html", "Person.dc.html", "SprintFile.dc.html"],
+  "notes": {
+    "brief": {
+      "x": 0,
+      "y": -300,
+      "w": 820,
+      "text": "WHY: at a glance, what each person owned and did in the year, and what the team achieved, with numbers behind the review rather than impressions alone.\n\nDECIDED: calendar year; big = project's planned SP >= 15 (a setting); owned = project Owner; SP = sprint rows marked done, PIC only, split by % in the cell; reviewer = 1 review credit per done row, shown apart; platform and interrupts shown apart as ops; person page is a hidden link, no key; AI suggestions on both pages via OpenAI, from the page's own figures; finished work with no recorded day is listed apart.\n\nRULES THIS OVERTURNS, deliberately: non-negotiable 8 and amendment 11 (points summed across sprint files); amendment 10 (counting by owner); amendment 6 (a per-person page); amendment 8 (the slips list reads the version log); non-negotiable 7 (an external AI call from the app)."
+    }
+  },
+  "designSystems": []
+}
