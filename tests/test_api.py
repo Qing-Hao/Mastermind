@@ -1292,18 +1292,35 @@ def test_every_named_kind_is_accepted(client):
         == set(db.KINDS)
 
 
-def test_an_unknown_kind_is_rejected_rather_than_stored(client):
-    response = client.post("/api/projects", json={"name": "Odd", "kind": "chore"})
-    assert response.status_code == 422
-    assert "chore" in response.json()["detail"]
+def test_a_new_kind_is_tidied_and_kept_rather_than_refused(client):
+    """Amendment 13: the team names its own kinds, the way it names tracks.
+
+    Replaces the test that refused 'chore'. The guard that is left is spelling:
+    the grouping key is the raw string, so "Platform  Work" and "platform work"
+    must land as one kind, and a slash -- the track's nesting mark -- is dropped.
+    """
+    created = client.post("/api/projects", json={
+        "name": "Odd", "start_date": "2026-01-05", "kind": "  Platform   Work "})
+    assert created.status_code == 201
+    assert created.json()["kind"] == "platform work"
 
     project = client.post("/api/projects", json={
         "name": "Payments", "start_date": "2026-01-05", "kind": "feature",
     }).json()
     assert client.put(f"/api/projects/{project['id']}",
-                      json={"kind": "refactor"}).status_code == 422
+                      json={"kind": "Ops/Support"}).status_code == 200
     assert client.get(f"/api/projects/{project['id']}").json()["project"]["kind"] \
-        == "feature"
+        == "ops support"
+
+    # A paragraph is still not a kind.
+    assert client.put(f"/api/projects/{project['id']}",
+                      json={"kind": "x" * 40}).status_code == 422
+
+    # And a kind nobody planned for survives the round trip.
+    exported = client.get("/api/export").json()
+    assert client.post("/api/import", json=exported).status_code == 200
+    assert {one["kind"] for one in client.get("/api/projects").json()} \
+        == {"platform work", "ops support"}
 
 
 def test_kind_changes_nothing_a_rule_reads(client):
