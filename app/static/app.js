@@ -3659,6 +3659,48 @@ function carryGoalTyping(boxes, carry, previous) {
   return boxes;
 }
 
+// Rows for a box: one per wrapped line of what it holds, between two and eight.
+function goalBoxRows(text) {
+  const lines = String(text || "").split("\n")
+    .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 70)), 0);
+  return Math.min(8, Math.max(2, lines));
+}
+
+// Move an extra box's text into a template box: appended below whatever the
+// target already says, never over it, and the extra box empties and goes. **A
+// write somebody presses for, never one made on their behalf** -- the same
+// footing as promotion (non-negotiable 5). Nothing is split: the whole text
+// moves, and anything that belongs elsewhere is the writer's to cut and paste.
+function moveGoalText(fromKey, toKey) {
+  const boxes = state.goalBoxes;
+  const from = boxes.find((box) => box.key === fromKey);
+  const to = boxes.find((box) => box.key === toKey);
+  if (!from || !to) return;
+  const drawn = document.querySelector(`.goal-part-box[data-goal-key="${CSS.escape(fromKey)}"]`);
+  const text = String(drawn ? drawn.value : from.body).trim();
+  if (!text) return;
+  const kept = String(to.body || "").trim();
+  to.body = kept ? `${kept}\n\n${text}` : text;
+  from.body = "";
+  $("project-goal").value = composeGoal(boxes);
+  $("project-goal").dispatchEvent(new Event("change"));
+}
+
+// The row of buttons under an extra box. Keys, not box objects, so a redraw
+// that keeps the same boxes does not leave the buttons pointing at old ones.
+function goalMoveRow(fromKey, boxes) {
+  const row = element("div", "goal-part-move");
+  row.appendChild(element("span", null, "Move this text into"));
+  for (const target of boxes) {
+    if (target.extra || target.kept || target.plain) continue;
+    const button = element("button", "btn-ghost", target.label);
+    button.type = "button";
+    button.onclick = () => moveGoalText(fromKey, target.key);
+    row.appendChild(button);
+  }
+  return row;
+}
+
 // Draw the boxes into `#project-goal-parts` from the hidden `#project-goal`.
 // `templateText` is passed only by the template editor's live preview.
 function renderGoalParts(templateText) {
@@ -3714,7 +3756,9 @@ function renderGoalParts(templateText) {
     }
     if (box.hint) part.appendChild(element("p", "goal-part-hint", box.hint));
     const input = element("textarea", "goal-part-box");
-    input.rows = box.plain ? 4 : (box.body.includes("\n") ? 3 : 2);
+    // Tall enough to show what is already written: an old goal is usually a
+    // paragraph, and two rows cut it off mid-sentence.
+    input.rows = box.plain ? 4 : goalBoxRows(box.body);
     input.value = box.body;
     // The hint is already the line above the box, so the box itself stays
     // empty rather than saying it twice.
@@ -3732,6 +3776,7 @@ function renderGoalParts(templateText) {
     input.dataset.goalPlain = String(Boolean(box.plain));
     input.onchange = input.onblur = goalPartChanged(box, input);
     part.appendChild(input);
+    if (box.extra) part.appendChild(goalMoveRow(box.key, boxes));
     host.appendChild(part);
     // Carried typing whose caret did not come back with it -- `restoreHeldField`
     // runs after this, at the end of the render -- has no blur left to save it,
@@ -14250,8 +14295,12 @@ function bindEvents() {
     $("goal-template-open").hidden = false;
     renderGoalParts();
   };
+  // The template as it was when the editor opened: Save states it, and a save
+  // that finds something else stored is refused rather than written over it.
+  let templateOpened = "";
   $("goal-template-open").onclick = () => {
-    $("goal-template-text").value = (state.settings && state.settings.project_template) || "";
+    templateOpened = (state.settings && state.settings.project_template) || "";
+    $("goal-template-text").value = templateOpened;
     $("goal-template-panel").hidden = false;
     $("goal-template-open").hidden = true;
     $("goal-template-text").focus();
@@ -14259,10 +14308,28 @@ function bindEvents() {
   $("goal-template-text").oninput = () => renderGoalParts($("goal-template-text").value);
   $("goal-template-cancel").onclick = closeGoalTemplate;
   $("goal-template-save").onclick = async () => {
-    const saved = await api("/api/settings", {
-      method: "PUT",
-      body: JSON.stringify({ project_template: $("goal-template-text").value }),
-    });
+    let saved;
+    try {
+      saved = await api("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ project_template: $("goal-template-text").value,
+          expect: { project_template: templateOpened } }),
+      });
+    } catch (failure) {
+      if (failure.status !== 409) throw failure;
+      // Somebody saved the template while this draft was open. Nothing was
+      // written. The draft stays in the box, and what is stored now becomes the
+      // expectation -- so a second Save is a knowing replacement, never a silent
+      // one, and Cancel shows theirs.
+      const current = failure.detail && failure.detail.current;
+      if (current && typeof current.project_template === "string") {
+        templateOpened = current.project_template;
+        if (state.settings) state.settings.project_template = current.project_template;
+      }
+      showToast(`${failure.message} Save again to replace it with yours, `
+        + "or Cancel to see theirs.");
+      return;
+    }
     state.settings = saved;
     if (state.plan) state.plan.settings = saved;
     closeGoalTemplate();

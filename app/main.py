@@ -877,6 +877,10 @@ class SettingsIn(BaseModel):
     department_name: str | None = None
     # The Goal's headings, as markdown. Shapes the page only -- amendment 13.
     project_template: str | None = None
+    # What the page believed was stored, as on a project. The template is the
+    # one settings field two people are likely to edit at once, so its editor
+    # sends one; the other fields do not, and are unguarded as before.
+    expect: Expectation = None
 
 
 class IssueRepoIn(BaseModel):
@@ -1272,6 +1276,7 @@ FIELD_LABELS = {
     "goal": "Goal",
     "name": "Name",
     "notes": "Notes",
+    "project_template": "Project template",
     "sort_order": "Order",
     "stage": "Stage",
     "start_date": "Start date",
@@ -1473,7 +1478,17 @@ def with_project_span(projects, phases_by_project, deliverables_by_project):
 
 @app.put("/api/settings")
 def write_settings(body: SettingsIn):
-    settings = db.update_settings(body.model_dump(exclude_unset=True, exclude_none=True))
+    fields = body.model_dump(exclude_unset=True, exclude_none=True)
+    expected = fields.pop("expect", None)
+    if expected:
+        # Only this page's own fields can be expected, and only they go back in
+        # the 409: the settings row also holds the sign-in secrets, and a refusal
+        # carrying the whole row would hand them to anyone who asked.
+        own = set(SettingsIn.model_fields) - {"expect"}
+        current = {key: value for key, value in db.get_settings().items() if key in own}
+        require_unchanged(current, {key: value for key, value in expected.items()
+                                    if key in own}, "page")
+    settings = db.update_settings(fields)
     # Velocity and the V1 tolerance are read by every warning on every tab.
     announce_roadmap()
     return settings

@@ -692,14 +692,29 @@ the text above, **the amendment wins** — the code follows the amendments.
     body, so export, `item_version`, the 409 and presence keep working on one
     field. A goal written before the template, or under a heading the template
     has since renamed, is drawn as an extra box with its text and **never moved,
-    split or renamed on anybody's behalf**; an empty box writes nothing.
+    split or renamed on anybody's behalf**; an empty box writes nothing. An extra
+    box carries one button per template box, **Move this text into**: the whole
+    text is appended below what that box already says, and the extra box goes.
+    A write somebody presses for, on promotion's footing (non-negotiable 5) --
+    nothing is split or sorted for them.
+
+    **The template is guarded like a field.** Its editor states the template it
+    opened with, and a save that finds another one stored is a 409 naming
+    "Project template": nothing is written, the draft stays in the box, and a
+    second Save replaces it knowingly. The refusal carries back only the page's
+    own settings fields -- never the `sso_` row it shares a table with. The other
+    settings fields send no expectation and are unguarded, as before.
 
     The lines: **nothing derives from either** (no rule, stage, date or
     warning); **nothing is required** — non-negotiable 2 allows two write-time
     refusals and an empty box is neither, so it is not even highlighted; and
     **one template, not one per project or per kind**, at the requester's
-    choice. Both travel in `/api/export`; an older file without a template
-    leaves the deployment's own in place.
+    choice. Both travel in `/api/export`, which is **version 14** for them; an
+    older file without a template leaves the deployment's own in place.
+
+    Seen and agreed by the requester before merge, including what every existing
+    project looks like on the first morning: its goal in an "Earlier goal" box
+    above empty template boxes, with the move buttons to sort it.
 
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.

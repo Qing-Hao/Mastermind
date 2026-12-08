@@ -1375,7 +1375,7 @@ def test_kind_survives_a_round_trip(client):
     })
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
     assert client.post("/api/import", json=exported).status_code == 200
@@ -1478,7 +1478,7 @@ def test_owner_and_challenge_survive_a_round_trip(client):
     client.put(f"/api/phases/{phase['id']}", json={"challenge": "Keys late"})
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
     assert exported["projects"][0]["owner"] == "Aisha Rahman"
     assert exported["phases"][0]["challenge"] == "Keys late"
 
@@ -1653,6 +1653,35 @@ def test_an_export_without_a_template_keeps_this_deployments_own(client):
     assert db.get_settings()["project_template"] == "## Ours\n"
     project = client.get("/api/projects/1").json()["project"]
     assert (project["notes"], project["goal"]) == ("", "Plain goal")
+
+
+def test_a_stale_template_save_is_refused_and_writes_nothing(client):
+    """Two people editing the template: the second save names the field."""
+    opened = db.get_settings()["project_template"]
+    first = client.put("/api/settings", json={
+        "project_template": "## Goal\n\n## Risks\n",
+        "expect": {"project_template": opened}})
+    assert first.status_code == 200
+    second = client.put("/api/settings", json={
+        "project_template": "## Goal\n\n## Evidence\n",
+        "expect": {"project_template": opened}})
+    assert second.status_code == 409
+    assert "Project template" in second.json()["detail"]["error"]
+    assert db.get_settings()["project_template"] == "## Goal\n\n## Risks\n"
+
+
+def test_a_settings_refusal_never_carries_a_secret(client):
+    """The 409 hands back the current row: only the page's own fields."""
+    db.update_settings({"sso_client_secret": "s3cret"})
+    refused = client.put("/api/settings", json={
+        "project_template": "## X\n",
+        "expect": {"project_template": "not what is stored",
+                   "sso_client_secret": "guess"}})
+    assert refused.status_code == 409
+    body = refused.json()["detail"]
+    assert body["fields"] == ["project_template"]
+    assert "s3cret" not in refused.text
+    assert all(not key.startswith("sso_") for key in body["current"])
 
 
 def test_migrate_adds_notes_and_the_default_template_to_an_older_file(tmp_path):
@@ -2005,7 +2034,7 @@ def test_quarter_goals_survive_the_export_round_trip(client):
         "goal": "One platform.", "target": "Released.", "achieved": True,
     })
     export = client.get("/api/export").json()
-    assert export["version"] == 13
+    assert export["version"] == 14
     assert export["quarter_goals"][0]["period"] == "2026-Q3"
 
     assert client.post("/api/import", json=export).status_code == 200
@@ -2075,7 +2104,7 @@ def test_stage_track_and_department_survive_a_round_trip(client):
     make_direction(client, "Build caching", track="Developer experience")
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
 
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
@@ -2125,7 +2154,7 @@ def test_a_version_9_export_imports_and_drops_its_drafting_flag(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
     assert "draft_complete" not in exported["projects"][0]
     assert exported["milestones"] == []
     # A plan that was flagged drafted arrives with nothing to aim at, so the
@@ -2208,7 +2237,7 @@ def test_a_version_4_export_imports_with_every_deliverable_ongoing(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
     # Even under a phase marked done -- the tick is the user's to set, and a
     # phase status is not evidence about any particular deliverable.
     assert exported["deliverables"][0]["done"] == 0

@@ -1856,7 +1856,10 @@ def export_all():
         # Unlike `person` and `item_version` both travel: an owner is planning
         # text the team typed, like a goal, and the export is the plan -- so an
         # export now names who answers for each project. PROMPT.md amendment 10.
-        "version": 13,
+        # 14 added project.notes and settings.project_template; a pre-14 file
+        # arrives with no notes and leaves this deployment's template as it is.
+        # PROMPT.md amendment 13.
+        "version": 14,
         "exported_at": now_iso(),
         # Sign-in configuration is stripped rather than exported. It describes
         # this deployment's gate, not the dataset -- an issuer and an allowlist

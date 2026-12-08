@@ -2473,6 +2473,12 @@ tr.is-sliding { position: relative; }
    in a box of its own until somebody moves it, so nothing written is lost. */
 .goal-part-extra { border: 1px dashed var(--field); border-radius: 8px; padding: 10px 12px; }
 .goal-part-extra .goal-part-label { color: #b45309; }
+/* Under an extra box: one button per template box to move its text into.
+   Built per render, never toggled with `hidden`. */
+.goal-part-move {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+  margin-top: 8px; font-size: 12px; color: var(--muted);
+}
 /* Toggled with `hidden`, so its own rule never sets `display`. */
 .goal-template-panel {
   margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-soft);
