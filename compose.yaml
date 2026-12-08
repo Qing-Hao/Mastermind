@@ -55,6 +55,16 @@ services:
       # row travels in /api/export, so a column would carry the one feature that
       # reaches off this machine into a deployment that never meant to.
       MASTERMIND_ISSUES: ${MASTERMIND_ISSUES:-}
+      # The year review's AI suggestions (PROMPT.md amendment 15). Unset means the
+      # AI box says it is off and the rest of the page works. Environment-only and
+      # never a column, for the reason the sign-in secrets are not exported: it is
+      # a key. The figures of the page -- names, projects, reasons -- are what is
+      # sent, so set it only where sending them to the provider is acceptable.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Optional: the model (default gpt-5.2), and an OpenAI-compatible endpoint
+      # other than api.openai.com.
+      MASTERMIND_AI_MODEL: ${MASTERMIND_AI_MODEL:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
 
     volumes:
       # The dataset, and the startup backups beside it. Irreplaceable.

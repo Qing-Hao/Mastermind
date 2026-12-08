@@ -1928,3 +1928,236 @@ def test_variance_reads_slip_and_lateness_against_the_promise():
     assert date_variance("2026-01-16", "2026-01-16", "2026-01-14") == {"slip": 0, "late": -2}
     assert date_variance("", "2026-01-16", "2026-01-14") == {"slip": None, "late": None}
     assert date_variance("2026-01-16", "2026-01-16", "") == {"slip": 0, "late": None}
+
+
+# --- the year review (PROMPT.md amendment 15) ----------------------------------
+
+from app.validation import (  # noqa: E402 -- grouped with the tests that use them
+    REVIEW_INTERRUPT,
+    REVIEW_PLATFORM,
+    REVIEW_PRODUCT,
+    delivery_tally,
+    days_moved,
+    owned_by,
+    parse_hours,
+    parse_points,
+    pic_split,
+    project_delivery,
+    project_in_year,
+    promise_check,
+    quarter_goal_tally,
+    review_section,
+    review_work,
+    sprint_year,
+)
+
+
+def test_finished_counts_as_done():
+    assert task_state("Finished") == "done"
+    assert task_state(" finished ") == "done"
+
+
+def test_no_percentages_is_an_equal_split():
+    split = pic_split("@QingHao @Bernard", ["QingHao", "Bernard"])
+    assert split == {"shares": {"QingHao": 0.5, "Bernard": 0.5}, "problem": ""}
+
+
+def test_a_written_split_is_read_after_each_name():
+    split = pic_split("@QingHao 60% @Bernard 40%", ["QingHao", "Bernard"])
+    assert split["problem"] == ""
+    assert split["shares"] == {"QingHao": 0.6, "Bernard": 0.4}
+
+
+def test_a_split_that_does_not_add_up_to_100_is_a_problem_not_a_guess():
+    split = pic_split("@QingHao 70% @Bernard 70%", ["QingHao", "Bernard"])
+    assert split["shares"] == {}
+    assert "140%" in split["problem"]
+    assert "100%" in split["problem"]
+
+
+def test_one_name_with_less_than_everything_is_a_problem():
+    assert pic_split("@QingHao 50%", ["QingHao"])["problem"]
+    assert pic_split("@QingHao 100%", ["QingHao"])["shares"] == {"QingHao": 1.0}
+
+
+def test_a_share_on_only_some_names_is_a_problem():
+    split = pic_split("@QingHao 60% @Bernard", ["QingHao", "Bernard"])
+    assert "@Bernard" in split["problem"]
+
+
+def test_a_share_written_before_any_name_is_a_problem():
+    assert pic_split("60% @QingHao 40% @Bernard", ["QingHao", "Bernard"])["problem"]
+
+
+def test_rounding_to_a_third_still_adds_up():
+    split = pic_split("@A 33.33% @B 33.33% @C 33.34%", ["A", "B", "C"])
+    assert split["problem"] == ""
+
+
+def test_a_shorter_handle_is_not_found_inside_a_longer_one():
+    split = pic_split("@Bernard 30% @Bern 70%", ["Bern", "Bernard"])
+    assert split["shares"] == {"Bernard": 0.3, "Bern": 0.7}
+
+
+def test_section_kind_is_read_off_the_heading():
+    assert review_section("3. Product Work") == REVIEW_PRODUCT
+    assert review_section("4. Enablement / Platform Work") == REVIEW_PLATFORM
+    assert review_section("5. Unplanned / Interrupt Work") == REVIEW_INTERRUPT
+    assert review_section("") == REVIEW_PRODUCT
+
+
+@pytest.mark.parametrize("text, hours", [
+    ("2h", 2.0), ("1.5 hours", 1.5), ("90 min", 1.5), ("1h 30m", 1.5), ("3", 3.0),
+    ("", None), ("1d", None), ("a while", None),
+])
+def test_actual_time_reads_hours_and_minutes_but_never_invents_a_day(text, hours):
+    assert parse_hours(text) == hours
+
+
+def test_points_read_the_first_number():
+    assert parse_points("5") == 5.0
+    assert parse_points("3.5 SP") == 3.5
+    assert parse_points("") is None
+
+
+def test_a_sprint_belongs_to_the_year_it_ends_in():
+    assert sprint_year({"start": "2025-12-22", "end": "2026-01-05"}) == 2026
+    assert sprint_year(None) is None
+
+
+def review_row(**fields):
+    row = {"kind": REVIEW_PRODUCT, "task": "Task", "pic": "@A", "pic_handles": ["A"],
+           "reviewers": [], "points": "4", "status": "Done", "time": "",
+           "project_id": None, "block": 1, "row": 0}
+    row.update(fields)
+    return row
+
+
+def sprint(number, end, *rows):
+    return {"number": number, "name": f"{number:02d}.md",
+            "window": {"start": "2026-01-01", "end": end}, "rows": list(rows)}
+
+
+def test_sp_counts_only_on_done_rows_and_goes_to_the_pic_at_its_share():
+    figures = review_work([sprint(1, "2026-01-15",
+                                  review_row(pic="@A 75% @B 25%", pic_handles=["A", "B"]),
+                                  review_row(status="Development"))], 2026)
+    assert figures["people"]["A"]["product"] == {"sp": 3.0, "items": 1}
+    assert figures["people"]["B"]["product"] == {"sp": 1.0, "items": 1}
+    assert figures["team"]["product"] == {"sp": 4.0, "items": 1}
+
+
+def test_a_reviewer_gets_review_credit_never_sp():
+    figures = review_work([sprint(1, "2026-01-15", review_row(reviewers=["R"]))], 2026,
+                          review_credit=2)
+    assert figures["people"]["R"]["reviews"] == {"count": 1, "credit": 2.0}
+    assert figures["people"]["R"]["product"]["sp"] == 0
+
+
+def test_a_row_with_a_bad_split_counts_for_nobody_and_is_listed():
+    figures = review_work([sprint(1, "2026-01-15",
+                                  review_row(pic="@A 70% @B 70%", pic_handles=["A", "B"]))],
+                          2026)
+    assert figures["team"]["product"]["sp"] == 0
+    assert figures["people"] == {}
+    assert figures["problems"][0]["handles"] == ["A", "B"]
+
+
+def test_a_done_row_naming_nobody_known_is_listed_too():
+    figures = review_work([sprint(1, "2026-01-15",
+                                  review_row(pic="Bob", pic_handles=[]))], 2026)
+    assert "Bob" in figures["problems"][0]["problem"]
+
+
+def test_interrupts_count_without_a_status_and_keep_unreadable_time_as_an_item():
+    figures = review_work([sprint(1, "2026-01-15",
+                                  review_row(kind=REVIEW_INTERRUPT, status="", time="2h"),
+                                  review_row(kind=REVIEW_INTERRUPT, status="", time="1d"))],
+                          2026)
+    box = figures["people"]["A"]["interrupts"]
+    assert (box["items"], box["hours"], box["no_time"]) == (2, 2.0, 1)
+
+
+def test_platform_work_is_kept_apart_from_product():
+    figures = review_work([sprint(1, "2026-01-15", review_row(kind=REVIEW_PLATFORM))], 2026)
+    assert figures["people"]["A"]["platform"]["sp"] == 4.0
+    assert figures["people"]["A"]["product"]["sp"] == 0
+    assert figures["people"]["A"]["per_sprint"] == [
+        {"number": 1, "product": 0, "platform": 4.0}]
+
+
+def test_other_years_and_undated_sprints_are_left_out():
+    undated = {"number": 3, "name": "03.md", "window": None, "rows": [review_row()]}
+    figures = review_work([sprint(1, "2025-12-20", review_row()), undated], 2026)
+    assert figures["team"]["product"]["sp"] == 0
+    assert figures["undated"] == [{"number": 3, "name": "03.md"}]
+
+
+def test_linked_rows_are_grouped_by_project():
+    figures = review_work([sprint(1, "2026-01-15", review_row(project_id=7),
+                                  review_row(project_id=7), review_row())], 2026)
+    assert figures["people"]["A"]["projects"] == [{"project_id": 7, "items": 2, "sp": 8.0}]
+    assert figures["people"]["A"]["unlinked"] == {"items": 1, "sp": 4.0}
+
+
+def test_owner_matches_handle_or_display_name_however_written():
+    assert owned_by("@QingHao", "QingHao")
+    assert owned_by("qinghao / Bernard", "Bernard")
+    assert owned_by("Qing  Hao", "QingHao", "Qing Hao")
+    assert not owned_by("QingHaoX", "QingHao")
+
+
+def test_delivery_is_the_last_checkpoint_reached_against_the_promise():
+    found = project_delivery([
+        {"achieved": 1, "achieved_on": "2026-03-10", "target_date": "2026-03-01",
+         "baseline_target": "2026-03-05"},
+        {"achieved": 1, "achieved_on": "2026-03-14", "target_date": "2026-03-10",
+         "baseline_target": "2026-03-05"},
+    ])
+    assert found == {"delivered": True, "on": "2026-03-14", "late": 9, "against": "promise"}
+
+
+def test_without_a_promise_delivery_is_compared_with_the_plan_and_says_so():
+    found = project_delivery([{"achieved": 1, "achieved_on": "2026-03-10",
+                               "target_date": "2026-03-12", "baseline_target": ""}])
+    assert (found["late"], found["against"]) == (-2, "plan")
+
+
+def test_a_project_reached_before_days_were_recorded_has_no_day_rather_than_a_guess():
+    found = project_delivery([{"achieved": 1, "achieved_on": "", "target_date": "2026-03-12"}])
+    assert found["delivered"] is True and found["on"] == ""
+
+
+def test_a_project_with_no_checkpoints_is_never_delivered():
+    assert project_delivery([])["delivered"] is False
+
+
+def test_which_projects_belong_to_a_year():
+    base = {"stage": "active", "delivered_on": "", "start": "", "end": ""}
+    assert project_in_year({**base, "delivered_on": "2026-02-01"}, 2026, "2027-01-01")
+    assert not project_in_year({**base, "delivered_on": "2025-12-01",
+                                "start": "2025-06-01", "end": "2026-02-01"}, 2026, "2026-06-01")
+    assert project_in_year({**base, "start": "2025-11-01", "end": "2026-02-01"}, 2026, "2026-06-01")
+    assert project_in_year(base, 2026, "2026-06-01")
+    assert not project_in_year(base, 2025, "2026-06-01")
+    assert not project_in_year({**base, "stage": "idea"}, 2026, "2026-06-01")
+
+
+def test_promise_check_and_tally():
+    assert promise_check("", "", "2026-01-01") == {"late": None, "against": ""}
+    tally = delivery_tally([{"late": 3}, {"late": 0}, {"late": -2}, {"late": None}])
+    assert tally == {"count": 4, "on_time": 2, "late": 1, "unknown": 1, "avg_late_days": 3}
+
+
+def test_quarter_goals_of_the_year_only():
+    goals = [{"period": "2026-Q1", "goal": "Ship", "achieved": 1},
+             {"period": "2026-Q2", "goal": "Grow", "achieved": 0},
+             {"period": "2026-Q3", "goal": "", "achieved": 0},
+             {"period": "2025-Q4", "goal": "Old", "achieved": 1}]
+    assert quarter_goal_tally(goals, 2026) == {"set": 2, "achieved": 1, "missed": ["2026-Q2"]}
+
+
+def test_days_moved_by_a_logged_change():
+    assert days_moved("target_date", "2026-01-01", "2026-01-08") == 7
+    assert days_moved("duration_weeks", "4", "6") == 14
+    assert days_moved("baseline", "", "reset") is None

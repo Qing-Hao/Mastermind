@@ -21,9 +21,9 @@ from urllib.parse import quote
 from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
-from app import auth, config, db, issues
+from app import ai, auth, config, db, issues
 from app.markdown import (
     SpliceRefused,
     diff_lines,
@@ -31,6 +31,7 @@ from app.markdown import (
     document_blocks,
     find_table,
     serialise_table,
+    total_row,
     splice_blocks,
     split_blocks,
     write_cells,
@@ -78,6 +79,19 @@ from app.validation import (
     stale_expectations,
     task_state,
     task_tally,
+    REVIEW_INTERRUPT,
+    checkpoint_deliveries,
+    days_moved,
+    delivery_tally,
+    owned_by,
+    phase_deliveries,
+    pic_split,
+    project_in_year,
+    quarter_goal_tally,
+    review_project,
+    review_section,
+    review_work,
+    sprint_year,
     track_path,
     track_value,
     validate_plan,
@@ -887,6 +901,10 @@ class SettingsIn(BaseModel):
     sprint_length_days: int | None = None
     v1_tolerance_pct: float | None = None
     department_name: str | None = None
+    # The year review's two yardsticks (amendment 15). Bounded so a typo cannot
+    # make every project big or a review worth a sprint.
+    review_big_points: int | None = Field(default=None, ge=1, le=10000)
+    review_credit: float | None = Field(default=None, ge=0, le=100)
 
 
 class IssueRepoIn(BaseModel):
@@ -3132,6 +3150,317 @@ def read_workload():
     groups.sort(key=lambda group: (-group["tally"]["ringing"],
                                    group["handle"].lower()))
     return {"groups": groups, "tally": task_tally(rows)}
+
+
+# --- the year review -------------------------------------------------------------
+#
+# PROMPT.md amendment 15. One hidden page (`#review`, in no menu) with a Team /
+# person picker. Everything is derived on read from the plan and the sprint files;
+# nothing is stored, and the page answers identically for anybody who opens it --
+# the same footing as `/api/workload`. The arithmetic is `validation.review_*`;
+# this is the reading and the assembly.
+
+# A column naming who did the row. `Reviewer` is read apart: a reviewer is
+# credited a review, never the row's SP.
+PIC_COLUMNS = ("pic", "owner", "assignee")
+REVIEWER_COLUMN = "reviewer"
+TASK_COLUMNS = ("task", "work")
+TIME_COLUMNS = ("actual time", "time", "hours")
+REVIEW_SUBJECT_TEAM = "team"
+# Shown on the page; the full lists are in the payload for the AI and the print.
+REVIEW_LIST_LIMIT = 200
+
+
+def review_rows(text, handles):
+    """Every row of every work table in one sprint file, as the review reads it.
+
+    A work table is one with a PIC column, the condition `sprint_task_people`
+    uses, so the capacity and carry-over tables stay out. The Total row and
+    wholly empty rows are skipped. Which kind of work a table holds comes from
+    the heading above it (`review_section`).
+
+    The task is the cell under `Task` or `Work` when the table has one -- the
+    interrupt table starts with a Date -- and otherwise the first non-empty cell.
+    The row's first deliverable or checkpoint reference is kept as `ref`, for the
+    caller to resolve to a project.
+    """
+    found = []
+    section = ""
+    for at, block in enumerate(split_blocks(text)):
+        if block["type"] == "heading":
+            section = heading_text(block["raw"])
+            continue
+        table = block.get("table")
+        if not table:
+            continue
+        head = [" ".join(cell.split()).lower() for cell in table["head"]]
+        pic_at = next((index for index, name in enumerate(head) if name in PIC_COLUMNS), -1)
+        if pic_at < 0:
+            continue
+        reviewer_ats = [index for index, name in enumerate(head) if name == REVIEWER_COLUMN]
+        task_at = next((index for index, name in enumerate(head) if name in TASK_COLUMNS), -1)
+        status_at = head.index(STATUS_COLUMN) if STATUS_COLUMN in head else -1
+        kind = review_section(section)
+        skip = total_row(table)
+        for number, row in enumerate(table["rows"]):
+            if number == skip or not any(cell.strip() for cell in row):
+                continue
+
+            def cell(index):
+                return row[index].strip() if 0 <= index < len(row) else ""
+
+            task = cell(task_at) or next((one.strip() for one in row if one.strip()), "")
+            pic = cell(pic_at)
+            if kind == REVIEW_INTERRUPT and not (cell(task_at) if task_at >= 0 else "") and not pic:
+                continue
+            refs = row_references(row)
+            found.append({
+                "kind": kind, "section": section, "task": task,
+                "pic": pic, "pic_handles": named_handles(pic, handles),
+                "reviewers": [handle for index in reviewer_ats
+                              for handle in named_handles(cell(index), handles)],
+                "points": row_cell(row, head, POINTS_COLUMNS),
+                "status": cell(status_at),
+                "time": row_cell(row, head, TIME_COLUMNS),
+                "ref": refs[0][0] if refs else None,
+                "block": at, "row": number,
+            })
+    return found
+
+
+def review_sprints(handles, project_of):
+    """Every sprint file, read for the review. `project_of` maps a ref to a project id."""
+    sprints = []
+    for number, name in sprint_files(SPRINTS_DIR):
+        path = os.path.join(SPRINTS_DIR, name)
+        try:
+            text = read_sprint_file(path)
+        except (OSError, UnicodeDecodeError):
+            continue
+        rows = review_rows(text, handles)
+        for row in rows:
+            row["project_id"] = project_of(row.pop("ref"))
+        sprints.append({"number": number, "name": name,
+                        "window": sprint_window_from_heading(text.split("\n", 1)[0]),
+                        "rows": rows})
+    return sprints
+
+
+def review_slips(year, projects, phases, milestones):
+    """Dates moved on committed work in `year`, with the reason given at the time.
+
+    One entry per act: a phase whose start and weeks moved in one save is one
+    line, and so is a re-baseline. The baseline columns a reset rewrites are
+    folded into the reset's own line rather than listed again.
+    """
+    names = {"project": {one["id"]: one for one in projects},
+             "phase": {one["id"]: one for one in phases},
+             "milestone": {one["id"]: one for one in milestones}}
+    entries = {}
+    for version in db.reasoned_versions(year):
+        field = version["field"]
+        if field.startswith("baseline_") or field in ("delivered_on", "achieved_on"):
+            continue
+        row = names.get(version["entity"], {}).get(version["entity_id"])
+        if row is None:
+            continue
+        project_id = row["id"] if version["entity"] == "project" else row.get("project_id")
+        key = (version["entity"], version["entity_id"], version["at"], version["reason"])
+        entry = entries.setdefault(key, {
+            "at": version["at"], "author": version["author"], "reason": version["reason"],
+            "entity": version["entity"], "entity_id": version["entity_id"],
+            "project_id": project_id,
+            "project": names["project"].get(project_id, {}).get("name", ""),
+            "item": row.get("name", "") if version["entity"] != "project" else "",
+            "fields": [], "days": None,
+        })
+        entry["fields"].append(field)
+        moved = days_moved(field, version["old_value"], version["new_value"])
+        if moved is not None:
+            entry["days"] = (entry["days"] or 0) + moved
+    return list(entries.values())
+
+
+def review_projects(year, today, big_points):
+    """Every project as the review draws it, plus the rows it was built from."""
+    projects = db.list_projects()
+    phases = db.phases_by_project()
+    deliverables = db.deliverables_by_project()
+    milestones = db.milestones_by_project()
+    reviewed = []
+    for project in projects:
+        own_phases = phases.get(project["id"], [])
+        own_milestones = milestones.get(project["id"], [])
+        stage = project_stage(project, own_phases, deliverables.get(project["id"], []),
+                              own_milestones, today)
+        one = review_project(project, own_phases, own_milestones, stage, big_points)
+        one["in_year"] = project_in_year(one, year, today)
+        reviewed.append(one)
+    return projects, phases, deliverables, milestones, reviewed
+
+
+def review_years(sprints, reviewed, today):
+    """The years the stepper offers: any with a sprint or a delivery, and this one."""
+    years = {as_date(today).year}
+    years.update(found for found in (sprint_year(one["window"]) for one in sprints) if found)
+    years.update(int(one["delivered_on"][:4]) for one in reviewed if one["delivered_on"])
+    return sorted(years)
+
+
+def build_review(year, subject, today=None):
+    """The whole review payload for one year and one subject: `team` or a handle."""
+    today = as_date(today or date.today())
+    settings = db.get_settings()
+    big_points = int(settings.get("review_big_points") or 15)
+    raw_credit = settings.get("review_credit")
+    credit = 1.0 if raw_credit is None else float(raw_credit)
+
+    people = directory_handles()
+    handles = [person["handle"] for person in people]
+    projects, phases, deliverables, milestones, reviewed = review_projects(year, today, big_points)
+    flat_phases = [one for group in phases.values() for one in group]
+    flat_milestones = [one for group in milestones.values() for one in group]
+    project_of_deliverable = {one["id"]: one["project_id"]
+                              for group in deliverables.values() for one in group}
+    project_of_milestone = {one["id"]: one["project_id"] for one in flat_milestones}
+
+    def project_of(ref):
+        if not ref:
+            return None
+        kind, number = ref
+        return (project_of_deliverable if kind == "D" else project_of_milestone).get(number)
+
+    sprints = review_sprints(handles, project_of)
+    work = review_work(sprints, year, credit)
+    names = {one["id"]: one["name"] for one in projects}
+
+    def with_names(figures):
+        for one in figures["projects"]:
+            one["name"] = names.get(one["project_id"], "")
+        return figures
+
+    in_year = [one for one in reviewed if one["in_year"]]
+    phase_rows = phase_deliveries(flat_phases, year)
+    checkpoint_rows = checkpoint_deliveries(flat_milestones, year)
+    slips = review_slips(year, projects, flat_phases, flat_milestones)
+    for row in phase_rows + checkpoint_rows:
+        row["project"] = names.get(row["project_id"], "")
+
+    payload = {
+        "year": int(year),
+        "years": review_years(sprints, reviewed, today),
+        "today": today.isoformat(),
+        "settings": {"big_points": big_points, "review_credit": credit},
+        "people": [{"handle": one["handle"], "display_name": one["display_name"]}
+                   for one in people],
+        "sprints": {"counted": len(work["sprints"]),
+                    "numbers": [one["number"] for one in work["sprints"]],
+                    "undated": work["undated"]},
+    }
+
+    if (subject or REVIEW_SUBJECT_TEAM).lower() == REVIEW_SUBJECT_TEAM:
+        delivered = [one for one in in_year if one["delivered"]]
+        kinds = {}
+        for one in delivered:
+            kinds[one["kind"]] = kinds.get(one["kind"], 0) + 1
+        glance = []
+        for person in people:
+            owned = [one for one in in_year
+                     if owned_by(one["owner"], person["handle"], person["display_name"])]
+            figures = work["people"].get(person["handle"])
+            glance.append(review_glance(person["handle"], person["display_name"], owned, figures))
+        matched = {one["id"] for one in in_year
+                   if any(owned_by(one["owner"], person["handle"], person["display_name"])
+                          for person in people)}
+        strays = {}
+        for one in in_year:
+            if one["owner"].strip() and one["id"] not in matched:
+                strays.setdefault(one["owner"].strip(), []).append(one)
+        for owner, owned in sorted(strays.items()):
+            glance.append({**review_glance("", owner, owned, None), "in_directory": False})
+        payload.update({
+            "subject": REVIEW_SUBJECT_TEAM,
+            "work": with_names(work["team"]),
+            "projects": in_year,
+            "delivered": {"count": len(delivered),
+                          "big": sum(1 for one in delivered if one["big"]),
+                          "small": sum(1 for one in delivered if not one["big"]),
+                          "no_day": sum(1 for one in delivered if not one["delivered_on"]),
+                          **delivery_tally([{"late": one["delivered_late"]}
+                                            for one in delivered])},
+            "phases": {**delivery_tally(phase_rows), "list": phase_rows},
+            "checkpoints": {**delivery_tally(checkpoint_rows), "list": checkpoint_rows},
+            "quarter_goals": quarter_goal_tally(list(db.quarter_goals_by_period().values()), year),
+            "kinds": sorted(({"kind": kind, "count": count} for kind, count in kinds.items()),
+                            key=lambda one: (-one["count"], one["kind"])),
+            "slips": slips,
+            "glance": glance,
+            "problems": work["problems"],
+        })
+        return payload
+
+    wanted = (subject or "").strip().lstrip("@").lower()
+    person = next((one for one in people if one["handle"].lower() == wanted), None)
+    if person is None:
+        raise HTTPException(status_code=404, detail=f"No one called @{subject} in the directory.")
+    owned = [one for one in in_year
+             if owned_by(one["owner"], person["handle"], person["display_name"])]
+    owned_ids = {one["id"] for one in owned}
+    own_phases = [row for row in phase_rows if row["project_id"] in owned_ids]
+    payload.update({
+        "subject": person["handle"],
+        "person": {"handle": person["handle"], "display_name": person["display_name"]},
+        "work": with_names(work["people"].get(person["handle"]) or review_work([], year)["team"]),
+        "projects": owned,
+        "owned": {"count": len(owned), "big": sum(1 for one in owned if one["big"]),
+                  "small": sum(1 for one in owned if not one["big"]),
+                  "delivered": sum(1 for one in owned if one["delivered"])},
+        "phases": {**delivery_tally(own_phases), "list": own_phases},
+        "slips": [one for one in slips if one["project_id"] in owned_ids],
+        "problems": [one for one in work["problems"] if person["handle"] in one["handles"]],
+    })
+    return payload
+
+
+def review_glance(handle, display_name, owned, figures):
+    """One line of the team view's people table."""
+    figures = figures or {}
+    return {
+        "handle": handle, "display_name": display_name, "in_directory": True,
+        "owned": len(owned),
+        "big": sum(1 for one in owned if one["big"]),
+        "small": sum(1 for one in owned if not one["big"]),
+        "delivered": sum(1 for one in owned if one["delivered"]),
+        "product_sp": figures.get("product", {}).get("sp", 0),
+        "platform_sp": figures.get("platform", {}).get("sp", 0),
+        "reviews": figures.get("reviews", {}).get("count", 0),
+        "interrupt_hours": figures.get("interrupts", {}).get("hours", 0),
+        "interrupts": figures.get("interrupts", {}).get("items", 0),
+    }
+
+
+@app.get("/api/review")
+def read_review(year: int = 0, subject: str = REVIEW_SUBJECT_TEAM):
+    """The year review: the team's year, or one person's. Derived on every read.
+
+    **Ungated beyond the sign-in gate, and the same for everybody**, like
+    `/api/workload`: the page is hidden (in no menu) rather than protected, as the
+    requester chose, and there is no viewer for whom it answers differently.
+    """
+    return build_review(year or date.today().year, subject)
+
+
+@app.get("/api/review/ai")
+def read_review_ai(year: int = 0, subject: str = REVIEW_SUBJECT_TEAM, refresh: bool = False):
+    """AI review suggestions over the same figures `/api/review` returns.
+
+    A separate request so the page draws its figures at once and the slower call
+    fills its own box afterwards. Off without `OPENAI_API_KEY`, and it says so;
+    an error from the provider is a state of this box, never of the page.
+    Nothing is stored -- the reply is reused in memory while the figures match.
+    """
+    review = build_review(year or date.today().year, subject)
+    return ai.suggest(ai.review_digest(review), refresh=refresh)
 
 
 @app.post("/api/sprints/marks")
