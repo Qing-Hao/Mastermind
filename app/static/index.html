@@ -24,6 +24,14 @@
         <path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path>
       </svg>
       <strong>Mastermind</strong>
+      <!-- The version, from the newest entry in `releases.json`. A click opens
+           that file's notes, which stay open until the caret or a click goes
+           somewhere else. The dot is "this browser has not opened the notes for
+           this version" -- kept in the browser, never on the server. -->
+      <button id="app-version" type="button" class="app-version" aria-expanded="false"
+              aria-controls="release-notes" hidden>
+        <span id="app-version-dot" class="app-version-dot" hidden></span><span id="app-version-text"></span>
+      </button>
     </div>
 
     <!-- Same four ids the tab strip carried, so `refreshView` still toggles
@@ -1092,6 +1100,15 @@
   <!-- editor.js first: it only defines things, and app.js ends by booting the
        page, so loading it after would mean booting before the Sprint tab
        existed. -->
+  <!-- The release notes the version in the sidebar opens. Out here rather than
+       beside the version: the sidebar is sticky, which makes it a stacking
+       context of its own, and the top bar would draw over anything inside it. -->
+  <div id="release-notes" class="release-notes" role="dialog"
+       aria-label="Release notes" tabindex="-1" hidden>
+    <div id="release-notes-body"></div>
+    <p class="release-notes-foot">Closes when you click elsewhere or press Esc.</p>
+  </div>
+
   <script src="/static/editor.js"></script>
   <script src="/static/app.js"></script>
 </body>

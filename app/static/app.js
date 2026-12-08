@@ -251,6 +251,8 @@ let state = {
   // The Goal's boxes as last drawn, so a box's change can rewrite the whole
   // goal from all of them. See `renderGoalParts`.
   goalBoxes: [],
+  // `releases.json`, newest first. See `loadReleases`.
+  releases: [],
   portfolio: null,
   graph: null,
   settings: null,
@@ -1799,6 +1801,166 @@ async function loadProjectList() {
   refreshTrackPickers();
 }
 
+// --- what's new ----------------------------------------------------------------
+//
+// Three pieces, and each answers a different question (decided 2026-12-08):
+//
+//   - **The version beside the logo** -- "is this the new build?". It is the
+//     newest entry in `releases.json`, so the notes and the number cannot
+//     disagree. Date-shaped, `YYYY.MM.N`.
+//   - **The release notes it opens** -- "what changed?". A popup that stays open
+//     until a click or the caret goes elsewhere, or Esc.
+//   - **A "New" callout beside a feature** -- "what is this?", the first time
+//     this browser meets it. One per page at a time, and it goes by itself once
+//     two newer releases have shipped, whether or not anybody pressed Got it.
+//
+// **What has been seen lives in this browser and nowhere else.** The server never
+// learns who read what -- that would be "new since you last looked", a row keyed
+// by a person, which non-negotiable 7 refuses. The cost is that a new browser
+// shows the dot and the callouts again, and that is the right cost.
+//
+// Which a change gets (CLAUDE.md, Working style): every visible change a line in
+// `releases.json`; a non-obvious one a `?`; a new and non-obvious one a hint here.
+
+const RELEASE_SEEN_KEY = "roadmap.release-seen";
+const HINTS_SEEN_KEY = "roadmap.hints-seen";
+// A hint shows while its release is among this many newest.
+const HINT_RELEASES = 3;
+
+// `version` is the release that introduced it. `anchor` is the element the
+// callout goes in front of; the hint draws only while that element is on screen.
+const NEW_HINTS = [
+  {
+    id: "goal-template",
+    version: "2026.12.1",
+    anchor: "#project-goal-parts",
+    text: "The goal now has a box for each part. The headings come from the "
+      + "project template, and Edit template below the boxes changes them for "
+      + "every project.",
+  },
+];
+
+function readStored(key, fallback) {
+  // Guarded both ways, like the sidebar: storage that is switched off throws,
+  // and the cost of that is a dot that does not remember, never a page that fails.
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : JSON.parse(raw);
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function writeStored(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (_) { /* see readStored */ }
+}
+
+async function loadReleases() {
+  try {
+    const response = await fetch("/static/releases.json", { cache: "no-cache" });
+    state.releases = (await response.json()).releases || [];
+  } catch (_) {
+    state.releases = [];
+  }
+  const newest = state.releases[0];
+  if (!newest) return;
+  $("app-version-text").textContent = newest.version;
+  $("app-version").title = `Mastermind ${newest.version} · what's new`;
+  $("app-version-dot").hidden = readStored(RELEASE_SEEN_KEY, "") === newest.version;
+  $("app-version").hidden = false;
+  drawNewHint();
+}
+
+function renderReleaseNotes() {
+  const body = $("release-notes-body");
+  body.replaceChildren();
+  for (const release of state.releases) {
+    const head = element("h3", null, release.version);
+    if (release.date) head.appendChild(element("small", null, longDate(release.date)));
+    body.appendChild(head);
+    const list = element("ul");
+    for (const change of release.changes || []) {
+      const item = element("li");
+      item.appendChild(element("strong", null, change.title));
+      item.appendChild(document.createTextNode(`: ${change.text}`));
+      if (change.how) item.appendChild(element("span", "release-notes-how", "how-to on the page"));
+      list.appendChild(item);
+    }
+    body.appendChild(list);
+  }
+}
+
+function openReleaseNotes() {
+  const notes = $("release-notes");
+  renderReleaseNotes();
+  const at = $("app-version").getBoundingClientRect();
+  notes.style.top = `${Math.round(at.bottom + 6)}px`;
+  notes.style.left = `${Math.round(Math.max(12, at.left - 8))}px`;
+  notes.hidden = false;
+  $("app-version").setAttribute("aria-expanded", "true");
+  const newest = state.releases[0];
+  if (newest) writeStored(RELEASE_SEEN_KEY, newest.version);
+  $("app-version-dot").hidden = true;
+}
+
+function closeReleaseNotes(returnFocus = false) {
+  if ($("release-notes").hidden) return;
+  $("release-notes").hidden = true;
+  $("app-version").setAttribute("aria-expanded", "false");
+  if (returnFocus) $("app-version").focus();
+}
+
+function bindReleaseNotes() {
+  $("app-version").onclick = () => {
+    if ($("release-notes").hidden) openReleaseNotes();
+    else closeReleaseNotes();
+  };
+  // Not a hover tip: it stays while you read it, and goes when you go elsewhere.
+  const inside = (node) => node
+    && ($("release-notes").contains(node) || $("app-version").contains(node));
+  document.addEventListener("mousedown", (event) => {
+    if (!inside(event.target)) closeReleaseNotes();
+  });
+  document.addEventListener("focusin", (event) => {
+    if (!inside(event.target)) closeReleaseNotes();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("release-notes").hidden) closeReleaseNotes(true);
+  });
+}
+
+// At most one callout on the page: the first hint still current, not yet
+// dismissed in this browser, whose anchor is drawn and visible. Called after a
+// render, because a render is what puts the anchor there.
+function drawNewHint() {
+  for (const old of document.querySelectorAll(".new-hint")) old.remove();
+  const releases = state.releases || [];
+  const current = new Set(releases.slice(0, HINT_RELEASES).map((one) => one.version));
+  const seen = new Set(readStored(HINTS_SEEN_KEY, []));
+  for (const hint of NEW_HINTS) {
+    if (!current.has(hint.version) || seen.has(hint.id)) continue;
+    const anchor = document.querySelector(hint.anchor);
+    if (!anchor || !anchor.isConnected || anchor.offsetParent === null) continue;
+    const box = element("div", "new-hint");
+    box.appendChild(element("span", "new-hint-tag", "New"));
+    box.appendChild(element("span", "new-hint-text", hint.text));
+    const done = element("button", "btn-ghost", "Got it");
+    done.type = "button";
+    // Out of the Tab order, so Tab still walks from one box to the next.
+    done.tabIndex = -1;
+    done.onclick = () => {
+      writeStored(HINTS_SEEN_KEY, [...seen, hint.id]);
+      box.remove();
+      drawNewHint();
+    };
+    box.appendChild(done);
+    anchor.before(box);
+    return;
+  }
+}
+
 // Whether the sidebar is folded to its icon rail. **In `localStorage`, not in
 // `state`**, which is the one place this app keeps a way of looking across a
 // reload: the standing `mapTiers` and `timelineMode` have is "gone on reload",
@@ -3287,6 +3449,7 @@ function renderProjectView() {
   // than re-read, so panning the window costs nothing: `loadPlan` is what asks
   // the server again, because a write is what changes the answer.
   drawBlame();
+  drawNewHint();
   restoreHeldField(held);
 }
 
@@ -15296,6 +15459,7 @@ async function loadRuleSummary() {
 }
 
 bindEvents();
+bindReleaseNotes();
 watchPresence();
 // Alt+click on any field with history. Delegated for `watchPresence`'s reason:
 // every render rebuilds the boxes, and a listener per box would go with them.
@@ -15326,6 +15490,9 @@ loadRuleSummary();
 // unhides itself when the answer arrives, and every other tab is usable in the
 // meantime. With the feature off this is the only Issues request ever made.
 loadIssuesConfig();
+// Not awaited: the version and the notes are furniture, and a failed read only
+// leaves the logo without a number.
+loadReleases();
 loadProjects();
 // After the first read, not before: the socket's job is to say what changed
 // *since*, and its own first open deliberately reloads nothing.
