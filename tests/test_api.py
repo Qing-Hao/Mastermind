@@ -1555,6 +1555,124 @@ def test_migrate_adds_owner_and_challenge_to_an_older_file(tmp_path):
         db.set_db_path(db.DEFAULT_DB_PATH)
 
 
+# --- project notes and the Goal template (amendment 13) -------------------
+
+
+def test_notes_are_stored_and_start_empty(client):
+    project = make_project(client)
+    assert project["notes"] == ""
+
+    text = "Vendor contract renews in March.\nPilot is one office only."
+    updated = client.put(f"/api/projects/{project['id']}", json={"notes": text}).json()
+    assert updated["notes"] == text
+    created = client.post("/api/projects", json={
+        "name": "Ledger", "start_date": "", "notes": "Read the audit first."}).json()
+    assert created["notes"] == "Read the audit first."
+
+
+def test_notes_and_the_template_change_nothing_a_rule_reads(client):
+    project = make_project(client)
+    make_phase(client, project["id"], "Design", "2026-01-05", 6, 55)
+    before = client.get(f"/api/projects/{project['id']}").json()
+
+    client.put(f"/api/projects/{project['id']}", json={"notes": "Keys late"})
+    client.put("/api/settings", json={"project_template": "## Why\nOne line."})
+    after = client.get(f"/api/projects/{project['id']}").json()
+
+    assert after["warnings"] == before["warnings"]
+    assert after["project"]["goal"] == before["project"]["goal"]
+    assert after["project"]["derived_stage"] == before["project"]["derived_stage"]
+
+
+def test_notes_are_versioned_and_a_stale_write_names_them(client):
+    project = make_project(client)
+    client.put(f"/api/projects/{project['id']}", json={"notes": "First"})
+
+    notes = client.get("/api/blame/project", params={"ids": project["id"]}) \
+        .json()["blame"][str(project["id"])]["notes"]
+    assert (notes["old_value"], notes["new_value"]) == ("", "First")
+
+    response = client.put(f"/api/projects/{project['id']}", json={
+        "notes": "Second", "expect": {"notes": ""},
+    })
+    assert response.status_code == 409
+    assert response.json()["detail"]["error"].startswith("Notes changed")
+
+
+def test_the_project_template_has_a_default_and_can_be_edited(client):
+    settings = client.get(f"/api/projects/{make_project(client)['id']}") \
+        .json()["settings"]
+    assert settings["project_template"] == db.DEFAULT_PROJECT_TEMPLATE
+    assert "## Objective" in settings["project_template"]
+
+    template = "## Goal\nWhy?\n\n## Outcome\nWhat changes?\n"
+    saved = client.put("/api/settings", json={"project_template": template}).json()
+    assert saved["project_template"] == template
+    # Another setting saved later leaves it alone.
+    client.put("/api/settings", json={"sprint_length_days": 10})
+    assert db.get_settings()["project_template"] == template
+
+
+def test_notes_and_the_template_survive_a_round_trip(client):
+    project = client.post("/api/projects", json={
+        "name": "Payments", "start_date": "2026-01-05", "notes": "Ask Finance",
+        "goal": "## Goal\nFaster payouts.",
+    }).json()
+    client.put("/api/settings", json={"project_template": "## Goal\nWhy?\n"})
+
+    exported = client.get("/api/export").json()
+    assert exported["projects"][0]["notes"] == "Ask Finance"
+    assert exported["settings"]["project_template"] == "## Goal\nWhy?\n"
+
+    client.put("/api/settings", json={"project_template": "## Other\n"})
+    client.delete(f"/api/projects/{project['id']}")
+    assert client.post("/api/import", json=exported).status_code == 200
+    restored = client.get(f"/api/projects/{project['id']}").json()
+    assert restored["project"]["notes"] == "Ask Finance"
+    assert restored["project"]["goal"] == "## Goal\nFaster payouts."
+    assert restored["settings"]["project_template"] == "## Goal\nWhy?\n"
+
+
+def test_an_export_without_a_template_keeps_this_deployments_own(client):
+    """A file from before the template must not blank the one in use here."""
+    client.put("/api/settings", json={"project_template": "## Ours\n"})
+    legacy = {
+        "version": 13,
+        "settings": {"default_velocity_points_per_sprint": 20,
+                     "sprint_length_days": 14, "v1_tolerance_pct": 5.0,
+                     "department_name": ""},
+        "projects": [{"id": 1, "name": "Payments", "description": "",
+                      "goal": "Plain goal", "start_date": "2026-01-05",
+                      "velocity_override": None, "stage": "active", "track": "",
+                      "tier": 0, "kind": "", "owner": "",
+                      "created_at": "2026-01-01T00:00:00+00:00",
+                      "updated_at": "2026-01-01T00:00:00+00:00"}],
+        "phases": [], "deliverables": [], "dependencies": [],
+    }
+    assert client.post("/api/import", json=legacy).status_code == 200
+    assert db.get_settings()["project_template"] == "## Ours\n"
+    project = client.get("/api/projects/1").json()["project"]
+    assert (project["notes"], project["goal"]) == ("", "Plain goal")
+
+
+def test_migrate_adds_notes_and_the_default_template_to_an_older_file(tmp_path):
+    try:
+        db.set_db_path(str(tmp_path / "old.db"))
+        db.init_db()
+        project = db.create_project("Payments", "2026-01-05", goal="Written before")
+        with db.connect() as connection:
+            connection.execute("ALTER TABLE project DROP COLUMN notes")
+            connection.execute("ALTER TABLE settings DROP COLUMN project_template")
+
+        db.init_db()   # migrate runs on every open
+
+        migrated = db.get_project(project["id"])
+        assert (migrated["notes"], migrated["goal"]) == ("", "Written before")
+        assert db.get_settings()["project_template"] == db.DEFAULT_PROJECT_TEMPLATE
+    finally:
+        db.set_db_path(db.DEFAULT_DB_PATH)
+
+
 # --- the planned stage ------------------------------------------------------
 
 

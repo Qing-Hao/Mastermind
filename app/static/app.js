@@ -248,6 +248,9 @@ let state = {
   },
   currentProjectId: null,
   plan: null,
+  // The Goal's boxes as last drawn, so a box's change can rewrite the whole
+  // goal from all of them. See `renderGoalParts`.
+  goalBoxes: [],
   portfolio: null,
   graph: null,
   settings: null,
@@ -3327,6 +3330,183 @@ function renderUnscheduled() {
   }
 }
 
+// --- the Goal, drawn from the project template ------------------------------
+//
+// PROMPT.md amendment 13. The template is markdown: each `## ` heading is a box,
+// and the text under it is that box's hint. The goal is still **one stored
+// string** -- the boxes are written back into it as `## Heading` sections, the
+// way a Forgejo issue form writes markdown -- so export, change history, the
+// 409 and presence all keep working on one field. Nothing here is required and
+// nothing derives from the result.
+//
+// Pure functions first, so `node` can check them without a page.
+
+// `## Heading` and nothing deeper: a `###` inside a box is the writer's own.
+const GOAL_HEADING = /^##(?!#)[ \t]+(.+?)[ \t]*$/;
+
+// The template's boxes, in order: `{ label, hint }`. Text before the first
+// heading is the template's own commentary and draws nothing.
+function templateSections(text) {
+  const sections = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const heading = GOAL_HEADING.exec(line);
+    if (heading) sections.push({ label: heading[1], hint: [] });
+    else if (sections.length) sections[sections.length - 1].hint.push(line);
+  }
+  return sections.map(({ label, hint }) => ({
+    label, hint: hint.join(" ").replace(/\s+/g, " ").trim(),
+  }));
+}
+
+// A stored goal split the same way: whatever sits above the first heading --
+// every goal written before the template -- is `earlier`.
+function goalSections(text) {
+  const earlier = [];
+  const sections = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const heading = GOAL_HEADING.exec(line);
+    if (heading) sections.push({ label: heading[1], lines: [] });
+    else (sections.length ? sections[sections.length - 1].lines : earlier).push(line);
+  }
+  return {
+    earlier: earlier.join("\n").trim(),
+    sections: sections.map(({ label, lines }) => ({ label, body: lines.join("\n").trim() })),
+  };
+}
+
+const goalLabelKey = (label) => label.trim().toLowerCase();
+
+// The boxes to draw for one goal under one template. A template with no headings
+// is the old single box, holding the goal whole. Otherwise: the text above any
+// heading first, as "Earlier goal"; then one box per template heading, matched
+// by name; then any heading the goal has and the template does not, with its
+// text. **Nothing is moved, renamed or split on anybody's behalf** -- a box the
+// template no longer asks for stays until someone empties it.
+function goalBoxes(templateText, goalText) {
+  const template = templateSections(templateText);
+  if (!template.length) {
+    return [{ key: "text", label: "", hint: "", body: String(goalText || ""), plain: true }];
+  }
+  const { earlier, sections } = goalSections(goalText);
+  const unused = sections.slice();
+  const boxes = [];
+  const keys = new Set();
+  const keyFor = (label) => {
+    const base = goalLabelKey(label).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+      .slice(0, 32) || "part";
+    let key = base;
+    for (let n = 2; keys.has(key); n += 1) key = `${base}-${n}`;
+    keys.add(key);
+    return key;
+  };
+  if (earlier) {
+    boxes.push({ key: keyFor("earlier"), label: "Earlier goal", hint: "", body: earlier,
+      extra: true, earlier: true });
+  }
+  for (const { label, hint } of template) {
+    const at = unused.findIndex((one) => goalLabelKey(one.label) === goalLabelKey(label));
+    const body = at >= 0 ? unused.splice(at, 1)[0].body : "";
+    boxes.push({ key: keyFor(label), label, hint, body });
+  }
+  for (const { label, body } of unused) {
+    if (body) boxes.push({ key: keyFor(label), label, hint: "", body, extra: true });
+  }
+  return boxes;
+}
+
+// The boxes written back as one string. An empty box writes nothing, which is
+// what lets a template change without stamping empty headings into every goal.
+function composeGoal(boxes) {
+  if (boxes.length === 1 && boxes[0].plain) return boxes[0].body;
+  const parts = [];
+  for (const box of boxes) {
+    const body = String(box.body || "").trim();
+    if (!body) continue;
+    parts.push(box.earlier ? body : `## ${box.label}\n${body}`);
+  }
+  return parts.join("\n\n");
+}
+
+// The goal for a tooltip: `Label: text` per section rather than raw `##`.
+function goalForTip(text) {
+  const { earlier, sections } = goalSections(text);
+  if (!sections.length) return String(text || "").trim();
+  return [
+    earlier,
+    ...sections.filter((one) => one.body)
+      .map((one) => `${one.label}: ${one.body.replace(/\s*\n\s*/g, " ")}`),
+  ].filter(Boolean).join("\n");
+}
+
+// One box's change, written back through the hidden field, so the save is the
+// same whole-record write with the same expectation as every other field.
+function goalPartChanged(box, input) {
+  return () => {
+    box.body = input.value;
+    $("project-goal").value = composeGoal(state.goalBoxes);
+    $("project-goal").dispatchEvent(new Event("change"));
+  };
+}
+
+// Draw the boxes into `#project-goal-parts` from the hidden `#project-goal`.
+// `templateText` is passed only by the template editor's live preview.
+function renderGoalParts(templateText) {
+  const project = state.plan && state.plan.project;
+  const host = $("project-goal-parts");
+  if (!project || !host) return;
+  // A redraw while the template is being edited keeps previewing the draft,
+  // rather than snapping back to the saved template under the person typing.
+  const editing = $("goal-template-panel") && !$("goal-template-panel").hidden;
+  const template = templateText
+    ?? (editing ? $("goal-template-text").value : null)
+    ?? ((state.settings && state.settings.project_template) || "");
+  const boxes = goalBoxes(template, $("project-goal").value);
+  // **The box being typed in is never redrawn under the caret.** Every save of
+  // any field on this card reloads the plan, and Tab from one box to the next
+  // is exactly when that reload lands. When the boxes are the same boxes, only
+  // the others take the stored text; the focused one keeps what is being typed.
+  const drawn = [...host.querySelectorAll(".goal-part-box")];
+  const same = drawn.length === boxes.length
+    && boxes.every((box, at) => drawn[at].dataset.goalKey === box.key
+      && drawn[at].dataset.goalExtra === String(Boolean(box.extra)));
+  if (same) {
+    boxes.forEach((box, at) => {
+      if (drawn[at] === document.activeElement) box.body = drawn[at].value;
+      else drawn[at].value = box.body;
+      drawn[at].onchange = goalPartChanged(box, drawn[at]);
+    });
+    state.goalBoxes = boxes;
+    return;
+  }
+  state.goalBoxes = boxes;
+  host.replaceChildren();
+  for (const box of boxes) {
+    const part = element("div", box.extra ? "goal-part goal-part-extra" : "goal-part");
+    if (box.label) {
+      part.appendChild(element("span", "goal-part-label",
+        box.extra ? `${box.label} · not in the template` : box.label));
+    }
+    if (box.hint) part.appendChild(element("p", "goal-part-hint", box.hint));
+    const input = element("textarea", "goal-part-box");
+    input.rows = box.plain ? 4 : (box.body.includes("\n") ? 3 : 2);
+    input.value = box.body;
+    // The hint is already the line above the box, so the box itself stays
+    // empty rather than saying it twice.
+    if (box.plain) input.placeholder = "What is this project actually for? What does success look like?";
+    input.setAttribute("aria-label", box.label || "Goal");
+    // One hold per box, so two people can each be in their own part. The single
+    // box keeps the plain `goal` key it has always had. Four parts otherwise --
+    // `blameParts` reads them back to the goal's own history.
+    input.dataset.presence = presenceKey("project", project.id,
+      box.plain ? "goal" : `goal:${box.key}`);
+    input.dataset.goalKey = box.key;
+    input.dataset.goalExtra = String(Boolean(box.extra));
+    input.onchange = goalPartChanged(box, input);
+    part.appendChild(input);
+    host.appendChild(part);
+  }
+}
+
 // The seven fields of the project itself. Unlike a phase or a deliverable they
 // are not built by `fieldCell`, so presence has to be stamped here -- without it
 // a caret in the Goal box announces the view and no field, and two people rewrote
@@ -3334,6 +3514,7 @@ function renderUnscheduled() {
 const PROJECT_FIELDS = {
   "project-name": "name",
   "project-goal": "goal",
+  "project-notes": "notes",
   "project-start": "start_date",
   "project-stage": "stage",
   "project-tier": "tier",
@@ -3349,6 +3530,8 @@ function renderProjectFields() {
     $(id).dataset.presence = presenceKey("project", project.id, key);
   }
   $("project-goal").value = project.goal || "";
+  $("project-notes").value = project.notes || "";
+  renderGoalParts();
   $("project-name").value = project.name;
   $("project-start").value = project.start_date;
   // 'active' is a legacy spelling of committed and no longer has an option of
@@ -11201,7 +11384,7 @@ function projectNode(project, point, radius, place, branch) {
     project.completion === null || project.completion === undefined ? null
       : `${percentText(project.completion)} complete — each phase an equal `
         + `share, filled by the deliverables under it.`,
-    project.goal || null,
+    goalForTip(project.goal) || null,
     owner ? `Owner: ${owner}` : null,
     raised.length
       ? `${raised.length} challenge${raised.length === 1 ? "" : "s"} raised:\n`
@@ -13793,6 +13976,7 @@ function bindEvents() {
     const fields = {
       name: $("project-name").value,
       goal: $("project-goal").value,
+      notes: $("project-notes").value,
       start_date: $("project-start").value,
       stage: $("project-stage").value,
       tier: Number($("project-tier").value),
@@ -13815,11 +13999,37 @@ function bindEvents() {
     }
     await loadProjects();
   };
-  for (const id of ["project-name", "project-goal", "project-start",
+  for (const id of ["project-name", "project-goal", "project-notes", "project-start",
                     "project-stage", "project-tier", "project-kind",
                     "project-track", "project-velocity", "project-owner"]) {
     $(id).onchange = saveProject;
   }
+
+  // The project template, edited where its result is seen: the Goal boxes above
+  // the panel redraw as it is typed, and nothing is written until Save. It is one
+  // setting for every project, which is what the Save button says.
+  const closeGoalTemplate = () => {
+    $("goal-template-panel").hidden = true;
+    $("goal-template-open").hidden = false;
+    renderGoalParts();
+  };
+  $("goal-template-open").onclick = () => {
+    $("goal-template-text").value = (state.settings && state.settings.project_template) || "";
+    $("goal-template-panel").hidden = false;
+    $("goal-template-open").hidden = true;
+    $("goal-template-text").focus();
+  };
+  $("goal-template-text").oninput = () => renderGoalParts($("goal-template-text").value);
+  $("goal-template-cancel").onclick = closeGoalTemplate;
+  $("goal-template-save").onclick = async () => {
+    const saved = await api("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify({ project_template: $("goal-template-text").value }),
+    });
+    state.settings = saved;
+    if (state.plan) state.plan.settings = saved;
+    closeGoalTemplate();
+  };
 
   // Built once and refilled by `refreshTrackPickers` whenever the project list
   // is re-read, so a track invented in one field shows up in the other.
@@ -14532,6 +14742,11 @@ function blameKey(entity, id) {
 // sprint cell, which carries a row and a column too.
 function blameParts(node) {
   const parts = (node.dataset.presence || "").split(":");
+  // One box of a templated goal, `project:id:goal:part`: its history is the
+  // goal's, which is one stored field however many boxes draw it.
+  if (parts.length === 4 && parts[0] === "project" && parts[2] === "goal") {
+    return { entity: "project", id: parts[1], field: "goal" };
+  }
   if (parts.length !== 3 || !BLAME_ENTITIES.includes(parts[0])) return null;
   return { entity: parts[0], id: parts[1], field: parts[2] };
 }
@@ -14591,8 +14806,11 @@ function blameHead(row) {
 // the row was called instead of drawing an arrow from nothing.
 function blameChange(row) {
   if (!row.field) return row.new_value ? `Created as “${row.new_value}”` : "Created";
-  const was = row.old_value === "" ? "(empty)" : row.old_value;
-  const now = row.new_value === "" ? "(empty)" : row.new_value;
+  // A templated goal reads as `Label: text` lines here as on the map, rather
+  // than as its stored `##` markdown.
+  const shown = (value) => (row.field === "goal" ? goalForTip(value) : value);
+  const was = row.old_value === "" ? "(empty)" : shown(row.old_value);
+  const now = row.new_value === "" ? "(empty)" : shown(row.new_value);
   return `${was} → ${now}`;
 }
 

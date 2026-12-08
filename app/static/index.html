@@ -281,12 +281,46 @@
       <!-- Side by side: both are short, and stacked they pushed the timeline off
            the first screen. -->
       <div class="project-top">
-        <section>
-          <h2>Goal</h2>
-          <p class="hint">Your north star. Re-read it whenever the plan starts drifting.</p>
-          <textarea id="project-goal" rows="4"
-            placeholder="What is this project actually for? What does success look like?"></textarea>
-        </section>
+        <!-- Notes above Goal: what to keep in mind is what you want first when a
+             project opens (PROMPT.md amendment 13). One column, so the Details
+             card beside it keeps its place. -->
+        <div class="project-left">
+          <section>
+            <h2>Notes</h2>
+            <p class="hint">What to keep in mind about this project.</p>
+            <textarea id="project-notes" rows="3"
+              placeholder="Anything someone opening this project should know first."></textarea>
+          </section>
+
+          <section>
+            <h2 class="goal-head">Goal
+              <span class="goal-help" aria-label="How the goal works"
+                data-tip="One box per heading in the project template"
+                data-tip-body="The headings are the same on every project, and Edit template changes them for all of them. Fill in what you know; an empty box is fine and nothing warns about it. Tab moves to the next box, Enter starts a new line. A heading the template no longer has stays as an extra box, so nothing written is lost.">?</span>
+            </h2>
+            <p class="hint">Your north star. Re-read it whenever the plan starts drifting.</p>
+            <!-- The stored goal, whole. Hidden: the boxes below are drawn from the
+                 template and write back into it, so the save path, the presence
+                 key and the 409 all keep working on one field. -->
+            <textarea id="project-goal" hidden></textarea>
+            <div id="project-goal-parts" class="goal-parts"></div>
+            <!-- After the boxes, not in the heading: Tab goes Notes, then every
+                 box, then here -- the boxes are what a keyboard is there for. -->
+            <div class="goal-template-row">
+              <button id="goal-template-open" type="button" class="btn-ghost goal-template-open">Edit template</button>
+            </div>
+            <div id="goal-template-panel" class="goal-template-panel" hidden>
+              <label class="goal-template-label">Project template
+                <span class="hint">Every project's Goal. Each <code>## heading</code> is a box; the line under it is its hint. The boxes above preview it as you type.</span>
+                <textarea id="goal-template-text" rows="8" spellcheck="false"></textarea>
+              </label>
+              <div class="goal-template-actions">
+                <button id="goal-template-save" type="button" class="btn-primary">Save for every project</button>
+                <button id="goal-template-cancel" type="button" class="btn-ghost">Cancel</button>
+              </div>
+            </div>
+          </section>
+        </div>
 
         <section>
           <h2>Details</h2>

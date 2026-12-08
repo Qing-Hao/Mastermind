@@ -875,6 +875,8 @@ class SettingsIn(BaseModel):
     sprint_length_days: int | None = None
     v1_tolerance_pct: float | None = None
     department_name: str | None = None
+    # The Goal's headings, as markdown. Shapes the page only -- amendment 13.
+    project_template: str | None = None
 
 
 class IssueRepoIn(BaseModel):
@@ -912,6 +914,8 @@ class ProjectIn(BaseModel):
     kind: str = ""
     # '' is nobody named yet. A name to call, never an assignee -- amendment 10.
     owner: str = ""
+    # What to keep in mind about the project. Free text -- amendment 13.
+    notes: str = ""
 
 
 class ProjectPatch(BaseModel):
@@ -925,6 +929,7 @@ class ProjectPatch(BaseModel):
     tier: int | None = None
     kind: str | None = None
     owner: str | None = None
+    notes: str | None = None
     expect: Expectation = None
 
 
@@ -1266,6 +1271,7 @@ FIELD_LABELS = {
     "effort_points": "Effort points",
     "goal": "Goal",
     "name": "Name",
+    "notes": "Notes",
     "sort_order": "Order",
     "stage": "Stage",
     "start_date": "Start date",
@@ -1571,6 +1577,7 @@ def add_project(request: Request, body: ProjectIn):
         tier=clean_tier(body.tier),
         kind=clean_kind(body.kind),
         owner=clean_owner(body.owner),
+        notes=body.notes,
     )
     announce_roadmap()
     return project

@@ -2380,8 +2380,47 @@ tr.is-sliding { position: relative; }
 .adder-row { margin: 12px 0 0; }
 .adder-buttons { margin: 12px 0 0; }
 
-/* --- goal --- */
-#project-goal { width: 100%; padding: 10px; line-height: 1.5; resize: vertical; }
+/* --- notes and goal --- */
+/* Notes stacked over Goal in the grid's left column. A column of its own rather
+   than a third grid cell, so Details stays beside both. Never toggled with
+   `hidden`, so the `display` here is safe. */
+.project-left { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.project-left > section { margin-bottom: 0; }
+#project-notes { width: 100%; padding: 10px; line-height: 1.5; resize: vertical; }
+
+/* One box per template heading. `#project-goal` itself is hidden and holds the
+   stored text; it gets no `display`, for the `[hidden]` reason. */
+.goal-head { display: flex; align-items: center; gap: 8px; }
+.goal-help {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border: 1px solid var(--faint); border-radius: 999px;
+  color: var(--muted); font-size: 10.5px; font-weight: 700; cursor: help;
+}
+.goal-help:hover { border-color: var(--accent); color: var(--accent); }
+.goal-template-row { margin-top: 8px; text-align: right; }
+.goal-template-open { font-size: 12.5px; }
+.goal-parts { margin-top: 12px; }
+.goal-part + .goal-part { margin-top: 12px; }
+.goal-part-label { display: block; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.goal-part-hint { font-size: 12px; color: var(--muted); margin: 0 0 5px; }
+.goal-part-box { width: 100%; padding: 8px 10px; line-height: 1.5; resize: vertical; }
+/* Text the template no longer asks for: an old goal, or a renamed heading. Kept
+   in a box of its own until somebody moves it, so nothing written is lost. */
+.goal-part-extra { border: 1px dashed var(--field); border-radius: 8px; padding: 10px 12px; }
+.goal-part-extra .goal-part-label { color: #b45309; }
+/* Toggled with `hidden`, so its own rule never sets `display`. */
+.goal-template-panel {
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-soft);
+}
+.goal-template-label { font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.goal-template-label .hint { display: block; font-weight: 400; margin: 2px 0 6px; }
+#goal-template-text {
+  width: 100%; padding: 8px 10px; line-height: 1.5; resize: vertical;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12.5px;
+  font-weight: 400; color: var(--ink);
+}
+.goal-template-actions { margin-top: 8px; }
+.goal-template-actions button + button { margin-left: 6px; }
 .hint { color: var(--muted); font-size: 12.5px; margin: 6px 0 0; }
 /* A hint sitting directly under its heading is the heading's subtitle, so it
    takes the space between it and the content rather than trailing the content
