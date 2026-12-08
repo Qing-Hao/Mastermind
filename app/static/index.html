@@ -1029,6 +1029,44 @@
         </div>
       </section>
     </div>
+
+    <!-- The year review (PROMPT.md amendment 15). **Hidden, not protected**: no
+         tab, no menu entry -- `#/review` is how it is reached, and everyone who
+         opens it sees the same thing. One page for the team and for each person;
+         the picker decides which, and the two analyses differ below the bar. -->
+    <div id="review-view" class="review-view" hidden>
+      <div class="review-note">
+        Hidden page: in no menu. Anyone with the link can open it, and everyone
+        sees the same thing. Nothing on it is stored &mdash; it is worked out from
+        the plan and the sprint files each time it opens.
+      </div>
+      <div class="review-bar">
+        <h2 id="review-title">Year in review</h2>
+        <label class="review-field">Showing
+          <select id="review-subject"
+            data-tip="The team, or one person"
+            data-tip-body="The team view is what was achieved and who carried what. A person's view is what they owned and did, for a 1:1 or a review. Same page, same link shape: #/review/QingHao/2026."></select>
+        </label>
+        <span class="review-year">
+          <button id="review-year-prev" type="button" class="btn-ghost" title="The year before">&lsaquo;</button>
+          <b id="review-year"></b>
+          <button id="review-year-next" type="button" class="btn-ghost" title="The year after">&rsaquo;</button>
+        </span>
+        <span class="spacer"></span>
+        <label class="review-field"
+          data-tip="What makes a project big"
+          data-tip-body="A project is big when its planned SP -- the phases' points on the Project tab -- is at least this. Shared by everyone who opens the page.">Big from
+          <input id="review-big" type="number" min="1" step="1"> SP
+        </label>
+        <label class="review-field"
+          data-tip="Review effort per done row"
+          data-tip-body="Each reviewer of a sprint row marked done is credited this much review effort. Shown on its own and never added to SP.">Review credit
+          <input id="review-credit" type="number" min="0" step="0.5">
+        </label>
+        <button id="review-print" type="button">Save as PDF</button>
+      </div>
+      <div id="review-body" class="review-body"></div>
+    </div>
   </main>
   </div>
  </div>

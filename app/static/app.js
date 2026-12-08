@@ -238,6 +238,10 @@ let state = {
   // no cache here to invalidate -- `refreshView` asks the hosts again on every
   // visit to the tab. `enabled` comes from `/api/issues/config` at boot and is
   // what unhides the tab; with the feature off nothing below ever runs.
+  // The year review (PROMPT.md amendment 15): which year and whose, and the last
+  // answer. Held only to draw; every visit asks again, because the figures are
+  // derived from files edited outside the app.
+  review: { subject: "team", year: new Date().getFullYear(), data: null, ai: null, asked: 0 },
   issues: {
     enabled: false, repos: [], rows: [], counts: [], errors: [],
     state: "open", filter: "", loading: false, changes: [],
@@ -1979,6 +1983,9 @@ let rememberedSprint = null;
 let routedSprint = null;
 
 function saveSession() {
+  // The review is a hidden page: a bare URL must not reopen it for whoever used
+  // this browser last, so it is never what the session remembers.
+  if (state.view === "review") return;
   try {
     localStorage.setItem(SESSION_KEY, JSON.stringify({
       view: state.view,
@@ -2009,6 +2016,9 @@ function routeHash() {
     const key = state.sprint.number;
     return key === null || key === undefined ? "#/sprint" : `#/sprint/${key}`;
   }
+  if (state.view === "review") {
+    return `#/review/${encodeURIComponent(state.review.subject)}/${state.review.year}`;
+  }
   return `#/${state.view}`;
 }
 
@@ -2027,9 +2037,20 @@ function parseHash() {
 
   const parts = raw.replace(/^#\/?/, "").split("/");
   const view = parts[0];
-  if (!VIEW_TITLE[view] || parts.length > 2) return null;
+  // The review alone carries two parts: whose, and which year.
+  if (!VIEW_TITLE[view] || parts.length > (view === "review" ? 3 : 2)) return null;
 
   const route = { view, projectId: null, sprint: null };
+  if (view === "review") {
+    let subject = "team";
+    try {
+      subject = decodeURIComponent(parts[1] || "") || "team";
+    } catch (_) { return null; }
+    const year = parts[2] || "";
+    if (year && !/^\d{4}$/.test(year)) return null;
+    route.review = { subject, year: year ? Number(year) : null };
+    return route;
+  }
   const key = parts[1];
   if (key === undefined || key === "") return route;
 
@@ -2096,8 +2117,9 @@ async function applyHash() {
   const wanted = state.projects.some((p) => p.id === route.projectId)
     ? route.projectId
     : null;
-  const changed = route.view !== state.view
+  let changed = route.view !== state.view
     || (wanted !== null && wanted !== state.currentProjectId);
+  if (route.review) changed = applyReviewRoute(route.review) || changed;
   state.view = route.view;
   if (wanted !== null) state.currentProjectId = wanted;
 
@@ -2150,6 +2172,7 @@ function restoreSession() {
   state.view = route.view;
   if (route.projectId !== null) state.currentProjectId = route.projectId;
   if (route.sprint !== null) routedSprint = route.sprint;
+  if (route.review) applyReviewRoute(route.review);
 }
 
 // The sidebar's project list, and the app's picker. It replaced a native
@@ -2298,6 +2321,8 @@ const VIEW_TITLE = {
   // empty view and the tab beside it stays hidden, which is the honest answer:
   // the page exists in this build and this deployment does not serve it.
   issues: "Issues",
+  // Hidden: no tab names it. Reached by `#/review` only (amendment 15).
+  review: "Year review",
 };
 
 function renderTopbar() {
@@ -3245,6 +3270,7 @@ async function refreshView() {
   // somebody else's repositories. The tab is unreachable unless the deployment
   // switched the feature on, so this is false on most of them.
   const isIssues = state.view === "issues";
+  const isReview = state.view === "review";
   // The map is still worth showing with nothing planned -- it is where the
   // first future direction gets captured. So is the sprint tab: its files are
   // on disk and have nothing to do with whether a project exists.
@@ -3256,6 +3282,7 @@ async function refreshView() {
   $("map-view").hidden = !isMap;
   $("sprint-view").hidden = !isSprint;
   $("issues-view").hidden = !isIssues;
+  $("review-view").hidden = !isReview;
   $("tab-project").classList.toggle("active", isProject);
   $("tab-portfolio").classList.toggle("active", isPortfolio);
   $("tab-map").classList.toggle("active", isMap);
@@ -3264,6 +3291,8 @@ async function refreshView() {
 
   if (isProject) {
     if (!noProjects) await loadPlan();
+  } else if (isReview) {
+    await loadReview();
   } else if (isIssues) {
     // Read on every visit, because there is nothing stored to go stale: what is
     // on screen is what the hosts said when this tab was last opened.
@@ -13721,6 +13750,505 @@ function drawSprintIssueList() {
 
 // --- events -----------------------------------------------------------------
 
+// --- the year review -----------------------------------------------------------
+//
+// PROMPT.md amendment 15. One hidden page for the team and for each person,
+// reached by `#/review/<who>/<year>` and named in no menu. Everything drawn here
+// is `/api/review`'s, which derives it on every read; the page computes nothing
+// it could disagree with the server about. The AI box is its own request, so the
+// figures draw at once and the slower call fills in after.
+
+// Apply a route's subject and year. True when either changed what is on screen.
+function applyReviewRoute(route) {
+  const subject = route.subject || "team";
+  const year = route.year || state.review.year || new Date().getFullYear();
+  const changed = subject !== state.review.subject || year !== state.review.year;
+  state.review.subject = subject;
+  state.review.year = year;
+  return changed;
+}
+
+const reviewQuery = () =>
+  `year=${state.review.year}&subject=${encodeURIComponent(state.review.subject)}`;
+
+async function loadReview() {
+  // Every visit and every change asks again, and an answer that arrives after a
+  // newer question was asked is dropped rather than drawn over it.
+  const asked = ++state.review.asked;
+  $("review-body").replaceChildren(element("p", "hint", "Working it out…"));
+  let data;
+  try {
+    data = await api(`/api/review?${reviewQuery()}`);
+  } catch (error) {
+    if (asked !== state.review.asked) return;
+    $("review-body").replaceChildren(element("p", "review-error", error.message));
+    return;
+  }
+  if (asked !== state.review.asked) return;
+  state.review.data = data;
+  state.review.subject = data.subject;
+  state.review.ai = { status: "asking" };
+  renderReview();
+  syncHash();
+  loadReviewAi(false, asked);
+}
+
+async function loadReviewAi(refresh, asked = state.review.asked) {
+  state.review.ai = { status: "asking" };
+  renderReviewAi();
+  let found;
+  try {
+    found = await api(`/api/review/ai?${reviewQuery()}${refresh ? "&refresh=true" : ""}`);
+  } catch (error) {
+    found = { status: "error", detail: error.message };
+  }
+  if (asked !== state.review.asked) return;
+  state.review.ai = found;
+  renderReviewAi();
+}
+
+const reviewNumber = (value) => {
+  const rounded = Math.round(Number(value || 0) * 10) / 10;
+  return String(rounded);
+};
+
+function reviewTile(caption, value, unit, ...split) {
+  const tile = element("div", "review-tile");
+  tile.append(element("span", "review-cap", caption));
+  const number = element("span", "review-num", String(value));
+  if (unit) number.append(element("small", "", unit));
+  tile.append(number);
+  const line = element("span", "review-split");
+  for (const part of split.filter(Boolean)) {
+    if (line.childNodes.length) line.append(" · ");
+    line.append(typeof part === "string" ? part : part);
+  }
+  tile.append(line);
+  return tile;
+}
+
+const reviewOk = (text) => element("span", "review-ok", text);
+const reviewLate = (text) => element("span", "review-late", text);
+
+function reviewCard(title, hint) {
+  const card = element("section", "review-card");
+  card.append(element("h3", "", title));
+  if (hint) card.append(element("p", "review-hint", hint));
+  return card;
+}
+
+// `columns` is `[label, numeric?]`; a cell is a string, a number or a node.
+function reviewTable(columns, rows, empty) {
+  if (!rows.length) return element("p", "review-empty", empty || "Nothing this year.");
+  const table = element("table", "review-table");
+  const head = element("tr");
+  for (const [label, numeric] of columns) head.append(element("th", numeric ? "n" : "", label));
+  table.append(head);
+  for (const row of rows) {
+    const line = element("tr");
+    row.forEach((cell, index) => {
+      const td = element("td", columns[index] && columns[index][1] ? "n" : "");
+      if (cell instanceof Node) td.append(cell);
+      else td.textContent = cell === null || cell === undefined ? "" : String(cell);
+      line.append(td);
+    });
+    table.append(line);
+  }
+  return table;
+}
+
+// The promise column: on the day, early or late -- and said plainly when the
+// comparison is with the plan because no promise was recorded.
+function reviewPromise(late, against) {
+  if (late === null || late === undefined) {
+    return element("span", "review-muted", against ? "not delivered" : "no date to compare");
+  }
+  const text = signedDays(late) + (against === "plan" ? " (vs plan)" : "");
+  const node = late > 0 ? reviewLate(text) : reviewOk(text);
+  if (against === "plan") {
+    node.title = "No promise was recorded for this, so it is compared with the plan's current date -- which may itself have moved.";
+  }
+  return node;
+}
+
+function reviewSize(project, bigPoints) {
+  const node = element("span", "review-size");
+  if (project.big) node.append(element("b", "", "big"));
+  else node.append("small");
+  node.append(` · ${reviewNumber(project.planned_sp)} SP`);
+  node.title = `Big from ${bigPoints} SP planned`;
+  return node;
+}
+
+function reviewKind(kind) {
+  return kind ? element("span", "review-tag", kindLabel(kind)) : element("span", "review-muted", "—");
+}
+
+function reviewProjectLink(id, name) {
+  const link = element("a", "review-link", name || "(unnamed)");
+  link.href = `#/project/${id}`;
+  return link;
+}
+
+function reviewStanding(project) {
+  if (project.delivered) {
+    return project.delivered_on ? `delivered ${shortDate(project.delivered_on)}`
+      : "delivered, day not recorded";
+  }
+  return (project.stage || "").replace(/_/g, " ");
+}
+
+// SP done, sprint by sprint: product below, platform stacked on top. The two
+// colours are data (see the chart rules in style.css), so they are classes.
+function reviewBars(perSprint, numbers) {
+  const byNumber = new Map(perSprint.map((one) => [one.number, one]));
+  const bars = numbers.map((number) => byNumber.get(number) || { number, product: 0, platform: 0 });
+  if (!bars.length) return element("p", "review-empty", "No sprint file ends in this year.");
+  const width = 560;
+  const height = 160;
+  const left = 28;
+  const gap = Math.max(2, Math.min(8, 160 / bars.length));
+  const barWidth = Math.max(4, (width - left - gap * (bars.length - 1)) / bars.length);
+  const top = Math.max(1, ...bars.map((one) => one.product + one.platform));
+  const scale = (height - 34) / top;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("class", "review-chart");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "SP done per sprint");
+  const add = (tag, attributes, text) => {
+    const node = document.createElementNS(ns, tag);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    if (text !== undefined) node.textContent = text;
+    svg.append(node);
+    return node;
+  };
+  const base = height - 20;
+  for (const tick of [0, Math.round(top / 2), Math.round(top)]) {
+    const y = base - tick * scale;
+    add("line", { x1: left, x2: width, y1: y, y2: y, class: "review-grid" });
+    add("text", { x: left - 6, y: y + 3, class: "review-axis", "text-anchor": "end" }, String(tick));
+  }
+  bars.forEach((one, index) => {
+    const x = left + index * (barWidth + gap);
+    const product = one.product * scale;
+    const platform = one.platform * scale;
+    const label = `Sprint ${one.number}: product ${reviewNumber(one.product)} SP, platform ${reviewNumber(one.platform)} SP`;
+    if (product > 0) {
+      add("rect", { x, y: base - product, width: barWidth, height: product, class: "review-bar-product" })
+        .append(Object.assign(document.createElementNS(ns, "title"), { textContent: label }));
+    }
+    if (platform > 0) {
+      add("rect", { x, y: base - product - platform - (product > 0 ? 2 : 0), width: barWidth,
+        height: platform, class: "review-bar-platform" })
+        .append(Object.assign(document.createElementNS(ns, "title"), { textContent: label }));
+    }
+    if (bars.length <= 30 || index % 2 === 0) {
+      add("text", { x: x + barWidth / 2, y: height - 6, class: "review-axis", "text-anchor": "middle" },
+        String(one.number));
+    }
+  });
+  return svg;
+}
+
+function reviewLegend(extra) {
+  const legend = element("div", "review-legend");
+  const swatch = (cls, text) => {
+    const item = element("span");
+    item.append(element("span", `review-swatch ${cls}`), text);
+    return item;
+  };
+  legend.append(swatch("review-bar-product", "Product"), swatch("review-bar-platform", "Platform"));
+  if (extra) legend.append(element("span", "review-muted", extra));
+  return legend;
+}
+
+function reviewSlips(slips, limit = 12) {
+  const rows = slips.slice().reverse().slice(0, limit).map((one) => {
+    const what = element("div");
+    what.append(reviewProjectLink(one.project_id, one.project));
+    if (one.item) what.append(` · ${one.item}`);
+    if (one.fields.includes("baseline")) what.append(" · ", element("b", "", "baseline reset"));
+    else if (one.fields.includes("stage")) what.append(" · ", element("b", "", "taken back to an idea"));
+    if (one.days) {
+      what.append(" ", one.days > 0 ? reviewLate(`+${one.days}d`) : reviewOk(`${one.days}d`));
+    }
+    what.append(element("div", "review-why", `“${one.reason}”`));
+    return [shortDate(one.at.slice(0, 10)), what, one.author ? `@${one.author}` : ""];
+  });
+  const table = reviewTable([["When"], ["What moved"], ["By"]], rows,
+    "No committed date moved this year.");
+  if (slips.length > limit && table.tagName === "TABLE") {
+    const more = element("tr");
+    const cell = element("td", "review-muted", `+ ${slips.length - limit} more`);
+    cell.colSpan = 3;
+    more.append(cell);
+    table.append(more);
+  }
+  return table;
+}
+
+function reviewProblems(problems) {
+  if (!problems.length) return null;
+  const card = reviewCard(`Rows to fix (${problems.length})`,
+    "Done sprint rows that count for nobody until the PIC cell is fixed. A split must name every PIC's share after the name and add up to 100%, or name no shares at all for an equal split.");
+  card.classList.add("review-problems");
+  card.append(reviewTable([["Sprint"], ["Task"], ["PIC cell"], ["Why"]],
+    problems.map((one) => {
+      const link = element("a", "review-link", `Sprint ${one.sprint}`);
+      link.href = `#/sprint/${one.sprint}`;
+      return [link, one.task, element("code", "review-cell", one.cell || "(empty)"), one.problem];
+    })));
+  return card;
+}
+
+function reviewOps(work, limit = 8) {
+  const card = reviewCard("Ops contribution",
+    "Platform work done, and unplanned work as it was written down. Kept apart from product SP.");
+  const platform = work.platform.list.slice().sort((a, b) => b.sp - a.sp);
+  const interrupts = work.interrupts.list.slice()
+    .sort((a, b) => (b.hours ?? -1) - (a.hours ?? -1));
+  card.append(reviewTable([["Platform work"], ["Sprint", true], ["SP", true]],
+    platform.slice(0, limit).map((one) => [one.task, one.sprint, reviewNumber(one.sp)]),
+    "No platform work marked done."));
+  card.append(reviewTable([["Interrupts"], ["Sprint", true], ["Time", true]],
+    interrupts.slice(0, limit).map((one) => [one.task, one.sprint,
+      one.hours === null ? element("span", "review-muted", one.time || "—") : `${reviewNumber(one.hours)} h`]),
+    "No unplanned work written down."));
+  const hidden = Math.max(0, platform.length - limit) + Math.max(0, interrupts.length - limit);
+  if (hidden) card.append(element("p", "review-muted", `+ ${hidden} more`));
+  if (work.interrupts.no_time) {
+    card.append(element("p", "review-hint",
+      `${work.interrupts.no_time} interrupt${work.interrupts.no_time === 1 ? "" : "s"} with a time that is not in hours or minutes (a day, say) — counted as an item, not in the hours.`));
+  }
+  return card;
+}
+
+function renderReviewBar() {
+  const data = state.review.data;
+  const select = $("review-subject");
+  select.replaceChildren();
+  select.append(new Option("The whole team", "team"));
+  for (const person of (data ? data.people : [])) {
+    select.append(new Option(
+      person.display_name ? `${person.display_name} (@${person.handle})` : `@${person.handle}`,
+      person.handle));
+  }
+  select.value = state.review.subject;
+  $("review-year").textContent = String(state.review.year);
+  if (data) {
+    $("review-big").value = data.settings.big_points;
+    $("review-credit").value = data.settings.review_credit;
+  }
+  const person = data && data.person;
+  $("review-title").textContent = person
+    ? (person.display_name || `@${person.handle}`) : "Year in review";
+}
+
+function renderReview() {
+  renderReviewBar();
+  const data = state.review.data;
+  const body = $("review-body");
+  body.replaceChildren();
+  if (!data) return;
+  const work = data.work;
+  const team = data.subject === "team";
+  const sprintsLine = `${data.sprints.counted} sprint file${data.sprints.counted === 1 ? "" : "s"} end in ${data.year}`
+    + (data.sprints.undated.length ? `; ${data.sprints.undated.length} with no readable dates left out` : "");
+  body.append(element("p", "review-sub", team
+    ? `The whole team's ${data.year}. ${sprintsLine}. Big = ${data.settings.big_points} SP planned or more.`
+    : `What @${data.person.handle} owned and did in ${data.year}. ${sprintsLine}.`));
+
+  const tiles = element("div", "review-tiles");
+  if (team) {
+    const delivered = data.delivered;
+    tiles.append(
+      reviewTile("Projects delivered", delivered.count, "", `${delivered.big} big · ${delivered.small} small`,
+        delivered.no_day ? `${delivered.no_day} with no day recorded` : ""),
+      reviewTile("Phases delivered", data.phases.count, "",
+        reviewOk(`${data.phases.on_time} on time`), reviewLate(`${data.phases.late} late`),
+        data.phases.late ? `avg ${data.phases.avg_late_days}d` : ""),
+      reviewTile("Checkpoints reached", data.checkpoints.count, "",
+        reviewOk(`${data.checkpoints.on_time} on time`), reviewLate(`${data.checkpoints.late} late`)),
+      reviewTile("Quarter goals", data.quarter_goals.achieved, data.quarter_goals.set ? `of ${data.quarter_goals.set}` : "",
+        !data.quarter_goals.set ? "none set"
+          : data.quarter_goals.missed.length
+            ? `not achieved: ${data.quarter_goals.missed.map((p) => p.slice(5)).join(", ")}`
+            : "all achieved"),
+      reviewTile("Product SP done", reviewNumber(work.product.sp), "",
+        `${work.product.items} rows marked done, PIC only`),
+      reviewTile("Ops contribution", reviewNumber(work.platform.sp), "SP platform",
+        `+ ${reviewNumber(work.interrupts.hours)} h interrupts (${work.interrupts.items} items)`),
+    );
+  } else {
+    const owned = data.owned;
+    tiles.append(
+      reviewTile("Projects owned", owned.count, "", `${owned.big} big · ${owned.small} small · ${owned.delivered} delivered`),
+      reviewTile("Product SP done (as PIC)", reviewNumber(work.product.sp), "",
+        `${work.product.items} rows, split rows at their share`),
+      reviewTile("Review effort", work.reviews.count, work.reviews.count === 1 ? "review" : "reviews",
+        `${reviewNumber(work.reviews.credit)} review credit · not SP`),
+      reviewTile("Platform SP done", reviewNumber(work.platform.sp), "",
+        `${work.platform.items} item${work.platform.items === 1 ? "" : "s"}`),
+      reviewTile("Interrupts", reviewNumber(work.interrupts.hours), "h",
+        `${work.interrupts.items} item${work.interrupts.items === 1 ? "" : "s"}`),
+      reviewTile("Owned phases vs promise", data.phases.count, "",
+        reviewOk(`${data.phases.on_time} on time`), reviewLate(`${data.phases.late} late`)),
+    );
+  }
+  body.append(tiles);
+
+  const problems = reviewProblems(data.problems);
+  if (problems) body.append(problems);
+
+  if (team) {
+    const glance = reviewCard("People at a glance",
+      "Owned = named in a project's Owner field. SP is sprint rows marked done, as PIC, at their share. Pick a person above for their page.");
+    glance.append(reviewTable(
+      [["Person"], ["Owned", true], ["Big / small", true], ["Delivered", true], ["Product SP", true],
+        ["Platform SP", true], ["Reviews", true], ["Interrupts", true]],
+      data.glance.map((one) => {
+        let who;
+        if (one.in_directory) {
+          who = element("a", "review-link", one.display_name || `@${one.handle}`);
+          who.href = `#/review/${encodeURIComponent(one.handle)}/${data.year}`;
+        } else {
+          who = element("span", "", one.display_name);
+          who.append(element("span", "review-muted", " · owner not in the directory"));
+        }
+        return [who, one.owned, `${one.big} / ${one.small}`, one.delivered,
+          reviewNumber(one.product_sp), reviewNumber(one.platform_sp), one.reviews,
+          one.interrupts ? `${reviewNumber(one.interrupt_hours)} h · ${one.interrupts}` : "0"];
+      }), "No one in the directory yet."));
+    body.append(glance);
+  }
+
+  const grid = element("div", "review-grid2");
+  const projects = reviewCard(team ? `Projects in ${data.year}` : "Projects owned",
+    team ? "Every project on the calendar this year or delivered in it. Delivered = every checkpoint reached, on the last one's day, against the promise made when it was committed."
+      : "From each project's Owner field, for the projects on the calendar this year or delivered in it.");
+  const projectColumns = [["Project"], ["Kind"], ...(team ? [["Owner"]] : []), ["Size"], ["Where it stands"], ["vs promise"]];
+  projects.append(reviewTable(projectColumns,
+    data.projects.slice().sort((a, b) => Number(b.delivered) - Number(a.delivered)
+      || (a.delivered_on || "9").localeCompare(b.delivered_on || "9") || a.name.localeCompare(b.name))
+      .map((one) => [reviewProjectLink(one.id, one.name), reviewKind(one.kind),
+        ...(team ? [one.owner || element("span", "review-muted", "—")] : []),
+        reviewSize(one, data.settings.big_points), reviewStanding(one),
+        reviewPromise(one.delivered_late, one.delivered ? one.delivered_against : "open")]),
+    team ? "No project on the calendar this year." : "Owns no project this year."));
+  grid.append(projects);
+
+  if (team) {
+    const slips = reviewCard("Slips, and why",
+      "Every committed date moved this year, with the reason given at the time.");
+    slips.append(reviewSlips(data.slips));
+    grid.append(slips);
+  } else {
+    const worked = reviewCard("Worked on",
+      `Sprint rows marked done with @${data.person.handle} as PIC, by the project their D- or M- reference belongs to.`);
+    worked.append(reviewTable([["Project"], ["Rows done", true], ["SP", true]],
+      [...work.projects.map((one) => [reviewProjectLink(one.project_id, one.name), one.items, reviewNumber(one.sp)]),
+        ...(work.unlinked.items ? [[element("span", "review-muted", "Rows with no link"), work.unlinked.items, reviewNumber(work.unlinked.sp)]] : [])],
+      "No sprint row marked done this year."));
+    grid.append(worked);
+  }
+  body.append(grid);
+
+  const lower = element("div", "review-grid2");
+  const chart = reviewCard("SP done, sprint by sprint");
+  chart.append(reviewLegend(team ? "" : "Review credit and interrupts are not in these bars"),
+    reviewBars(work.per_sprint, data.sprints.numbers));
+  lower.append(chart, reviewOps(work));
+  body.append(lower);
+
+  if (team) {
+    const mix = reviewCard("What sort of work was delivered");
+    const row = element("div", "review-mix");
+    for (const one of data.kinds) {
+      const item = element("div");
+      item.append(element("b", "", String(one.count)), one.kind ? kindLabel(one.kind) : "unclassified");
+      row.append(item);
+    }
+    mix.append(data.kinds.length ? row : element("p", "review-empty", "Nothing delivered this year."));
+    body.append(mix);
+  } else if (data.slips.length) {
+    const slips = reviewCard("Dates moved on owned projects",
+      "Committed dates moved this year, with the reason given at the time.");
+    slips.append(reviewSlips(data.slips));
+    body.append(slips);
+  }
+
+  const ai = element("section", "review-ai");
+  ai.id = "review-ai";
+  body.append(ai);
+  renderReviewAi();
+}
+
+function renderReviewAi() {
+  const box = document.getElementById("review-ai");
+  if (!box) return;
+  const found = state.review.ai || { status: "asking" };
+  const team = state.review.subject === "team";
+  box.replaceChildren();
+  const head = element("h3");
+  head.append("AI review suggestions ",
+    element("span", "review-pill", found.model ? `${found.model} · from the figures on this page` : "from the figures on this page"));
+  if (found.status === "ok" || found.status === "error") {
+    const again = element("button", "btn-ghost review-again", "Ask again");
+    again.type = "button";
+    again.onclick = () => loadReviewAi(true);
+    head.append(again);
+  }
+  box.append(head);
+  if (found.status === "asking") {
+    box.append(element("p", "review-muted", "Asking…"));
+  } else if (found.status === "off" || found.status === "error") {
+    box.append(element("p", found.status === "error" ? "review-error" : "review-muted", found.detail || "Unavailable."));
+  } else {
+    const list = (title, items) => {
+      box.append(element("h4", "", title));
+      const ul = element("ul");
+      for (const item of items) ul.append(element("li", "", item));
+      if (!items.length) ul.append(element("li", "review-muted", "Nothing to add."));
+      box.append(ul);
+    };
+    list("Patterns", found.patterns || []);
+    list(team ? "Questions worth discussing" : "Questions for the 1:1", found.questions || []);
+  }
+  box.append(element("p", "review-foot",
+    "Suggestions, not a judgement: it describes patterns in the figures and suggests questions, and does not rate anyone. Worked out again when the figures change."));
+}
+
+function bindReview() {
+  $("review-subject").onchange = async () => {
+    state.review.subject = $("review-subject").value;
+    await loadReview();
+  };
+  const step = (by) => async () => {
+    state.review.year += by;
+    await loadReview();
+  };
+  $("review-year-prev").onclick = step(-1);
+  $("review-year-next").onclick = step(1);
+  const saveYardsticks = async () => {
+    const big = Number($("review-big").value);
+    const credit = Number($("review-credit").value);
+    if (!(big >= 1) || !(credit >= 0)) {
+      renderReviewBar();
+      return;
+    }
+    await api("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify({ review_big_points: Math.round(big), review_credit: credit }),
+    });
+    await loadReview();
+  };
+  $("review-big").onchange = saveYardsticks;
+  $("review-credit").onchange = saveYardsticks;
+  $("review-print").onclick = () => window.print();
+}
+
 function bindEvents() {
   // First, and delegated on `document`: everything wired below this line draws
   // elements carrying hints, and none of them has to know about it.
@@ -13749,6 +14277,8 @@ function bindEvents() {
     state.view = "issues";
     await refreshView();
   };
+
+  bindReview();
 
   $("issues-refresh").onclick = () => loadIssues();
   $("issues-state").onchange = () => {
