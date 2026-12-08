@@ -1824,8 +1824,9 @@ async function loadProjectList() {
 
 const RELEASE_SEEN_KEY = "roadmap.release-seen";
 const HINTS_SEEN_KEY = "roadmap.hints-seen";
-// A hint shows while its release is among this many newest.
-const HINT_RELEASES = 3;
+// A hint shows while its release is among this many newest: its own and the one
+// after it. The second newer release pushes it out -- "two releases later".
+const HINT_RELEASES = 2;
 
 // `version` is the release that introduced it. `anchor` is the element the
 // callout goes in front of; the hint draws only while that element is on screen.
@@ -3522,7 +3523,8 @@ function templateSections(text) {
 }
 
 // A stored goal split the same way: whatever sits above the first heading --
-// every goal written before the template -- is `earlier`.
+// every goal written before the template -- is `earlier`. A heading with
+// nothing under it is still a section, so writing the goal back keeps it.
 function goalSections(text) {
   const earlier = [];
   const sections = [];
@@ -3544,7 +3546,11 @@ const goalLabelKey = (label) => label.trim().toLowerCase();
 // heading first, as "Earlier goal"; then one box per template heading, matched
 // by name; then any heading the goal has and the template does not, with its
 // text. **Nothing is moved, renamed or split on anybody's behalf** -- a box the
-// template no longer asks for stays until someone empties it.
+// template no longer asks for stays until someone empties it. A box matched to a
+// template heading keeps the stored spelling (`heading`) for writing back, so
+// `## goal` is not quietly rewritten as `## Goal`; a foreign heading with nothing
+// under it is `kept` -- not drawn, since there is nothing to read, but written
+// back as it was.
 function goalBoxes(templateText, goalText) {
   const template = templateSections(templateText);
   if (!template.length) {
@@ -3568,24 +3574,32 @@ function goalBoxes(templateText, goalText) {
   }
   for (const { label, hint } of template) {
     const at = unused.findIndex((one) => goalLabelKey(one.label) === goalLabelKey(label));
-    const body = at >= 0 ? unused.splice(at, 1)[0].body : "";
-    boxes.push({ key: keyFor(label), label, hint, body });
+    const stored = at >= 0 ? unused.splice(at, 1)[0] : null;
+    boxes.push({ key: keyFor(label), label, hint, body: stored ? stored.body : "",
+      heading: stored ? stored.label : label });
   }
   for (const { label, body } of unused) {
-    if (body) boxes.push({ key: keyFor(label), label, hint: "", body, extra: true });
+    boxes.push(body
+      ? { key: keyFor(label), label, hint: "", body, extra: true }
+      : { key: keyFor(label), label, hint: "", body: "", kept: true });
   }
   return boxes;
 }
 
 // The boxes written back as one string. An empty box writes nothing, which is
-// what lets a template change without stamping empty headings into every goal.
+// what lets a template change without stamping empty headings into every goal --
+// except a `kept` heading, which was empty before anybody here touched it.
 function composeGoal(boxes) {
   if (boxes.length === 1 && boxes[0].plain) return boxes[0].body;
   const parts = [];
   for (const box of boxes) {
+    if (box.kept) {
+      parts.push(`## ${box.label}`);
+      continue;
+    }
     const body = String(box.body || "").trim();
     if (!body) continue;
-    parts.push(box.earlier ? body : `## ${box.label}\n${body}`);
+    parts.push(box.earlier ? body : `## ${box.heading || box.label}\n${body}`);
   }
   return parts.join("\n\n");
 }
@@ -3603,12 +3617,46 @@ function goalForTip(text) {
 
 // One box's change, written back through the hidden field, so the save is the
 // same whole-record write with the same expectation as every other field.
+// Bound to blur as well as change, and a no-op when the goal would not change:
+// a box redrawn with carried-over typing (see `renderGoalParts`) has a value the
+// browser never saw typed, so leaving it fires no `change` of its own.
 function goalPartChanged(box, input) {
   return () => {
     box.body = input.value;
-    $("project-goal").value = composeGoal(state.goalBoxes);
+    const goal = composeGoal(state.goalBoxes);
+    if (goal === $("project-goal").value) return;
+    $("project-goal").value = goal;
     $("project-goal").dispatchEvent(new Event("change"));
   };
+}
+
+// What the person was typing into the box about to be redrawn, put into the box
+// that replaces it. Its twin by key, if the new boxes still have one; otherwise
+// a box of its own, the way any heading the template no longer has is kept.
+// Without this, a template saved elsewhere -- or an extra box emptied elsewhere --
+// redraws every box and drops unsaved typing on the floor.
+function carryGoalTyping(boxes, carry, previous) {
+  if (!carry) return boxes;
+  const twin = boxes.find((box) => !box.kept && box.key === carry.key);
+  if (twin) {
+    if (twin.body !== carry.value) Object.assign(twin, { body: carry.value, carried: true });
+    return boxes;
+  }
+  if (!carry.value.trim()) return boxes;
+  if (boxes.length === 1 && boxes[0].plain) {
+    // The template lost its headings under the caret: the single box shows the
+    // goal whole, so the goal it shows is the one being typed.
+    const before = previous.map((box) => (box.key === carry.key
+      ? { ...box, body: carry.value } : box));
+    Object.assign(boxes[0], { body: composeGoal(before), carried: true });
+    return boxes;
+  }
+  const earlier = carry.earlier || carry.plain;
+  const box = { key: carry.key, label: earlier ? "Earlier goal" : carry.label, hint: "",
+    body: carry.value, extra: true, earlier, carried: true };
+  if (earlier) boxes.unshift(box);
+  else boxes.push(box);
+  return boxes;
 }
 
 // Draw the boxes into `#project-goal-parts` from the hidden `#project-goal`.
@@ -3624,26 +3672,41 @@ function renderGoalParts(templateText) {
     ?? (editing ? $("goal-template-text").value : null)
     ?? ((state.settings && state.settings.project_template) || "");
   const boxes = goalBoxes(template, $("project-goal").value);
-  // **The box being typed in is never redrawn under the caret.** Every save of
+  // **The box being typed in never loses what is typed in it.** Every save of
   // any field on this card reloads the plan, and Tab from one box to the next
   // is exactly when that reload lands. When the boxes are the same boxes, only
   // the others take the stored text; the focused one keeps what is being typed.
+  // When they are not -- the template was saved, or an extra box emptied, by
+  // anyone -- the typing is carried into the redrawn box, and `restoreHeldField`
+  // puts the caret back in it.
   const drawn = [...host.querySelectorAll(".goal-part-box")];
-  const same = drawn.length === boxes.length
-    && boxes.every((box, at) => drawn[at].dataset.goalKey === box.key
+  const shown = boxes.filter((box) => !box.kept);
+  const same = drawn.length === shown.length
+    && shown.every((box, at) => drawn[at].dataset.goalKey === box.key
       && drawn[at].dataset.goalExtra === String(Boolean(box.extra)));
   if (same) {
-    boxes.forEach((box, at) => {
+    shown.forEach((box, at) => {
       if (drawn[at] === document.activeElement) box.body = drawn[at].value;
       else drawn[at].value = box.body;
-      drawn[at].onchange = goalPartChanged(box, drawn[at]);
+      drawn[at].onchange = drawn[at].onblur = goalPartChanged(box, drawn[at]);
     });
     state.goalBoxes = boxes;
     return;
   }
+  const focused = drawn.find((node) => node === document.activeElement);
+  const carry = focused && {
+    key: focused.dataset.goalKey,
+    label: focused.dataset.goalLabel || "",
+    earlier: focused.dataset.goalEarlier === "true",
+    plain: focused.dataset.goalPlain === "true",
+    value: focused.value,
+  };
+  carryGoalTyping(boxes, carry, state.goalBoxes);
+  // Before the old boxes go: a blur fired by removing the focused one then
+  // composes from these boxes, finds the goal unchanged, and writes nothing.
   state.goalBoxes = boxes;
   host.replaceChildren();
-  for (const box of boxes) {
+  for (const box of boxes.filter((one) => !one.kept)) {
     const part = element("div", box.extra ? "goal-part goal-part-extra" : "goal-part");
     if (box.label) {
       part.appendChild(element("span", "goal-part-label",
@@ -3664,9 +3727,20 @@ function renderGoalParts(templateText) {
       box.plain ? "goal" : `goal:${box.key}`);
     input.dataset.goalKey = box.key;
     input.dataset.goalExtra = String(Boolean(box.extra));
-    input.onchange = goalPartChanged(box, input);
+    input.dataset.goalLabel = box.label;
+    input.dataset.goalEarlier = String(Boolean(box.earlier));
+    input.dataset.goalPlain = String(Boolean(box.plain));
+    input.onchange = input.onblur = goalPartChanged(box, input);
     part.appendChild(input);
     host.appendChild(part);
+    // Carried typing whose caret did not come back with it -- `restoreHeldField`
+    // runs after this, at the end of the render -- has no blur left to save it,
+    // so it saves now, as leaving the box would have.
+    if (box.carried) {
+      queueMicrotask(() => {
+        if (input.isConnected && document.activeElement !== input) input.onblur();
+      });
+    }
   }
 }
 

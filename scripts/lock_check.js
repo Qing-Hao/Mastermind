@@ -138,6 +138,7 @@ function load() {
     undoRun, undoSprintEdit, redoSprintEdit, insertGridRow, adoptSprintBlocks,
     totalRow, columnTotal, totalMenuItems, addTotalRow, moveGridRow, editSprintCell,
     isShortCell, sprintOutline,
+    goalBoxes, composeGoal, carryGoalTyping,
   };`;
 
   vm.runInContext(
@@ -625,6 +626,52 @@ function run() {
   check("a file with one heading per level has no outline",
     probe.sprintOutline([{ type: "heading", raw: "# A" }, { type: "heading", raw: "## B" }])
       .length === 0);
+  // --- a templated goal: one stored string, drawn as boxes --------------------
+  //
+  // Two people in one goal, each in their own box, both writing the whole string
+  // back. What has to hold is that writing it back changes nothing nobody typed.
+
+  const TEMPLATE = "## Goal\nwhy\n\n## Objective\nwhat\n\n## Success criteria\nhow\n";
+  const roundTrip = (goal) => probe.composeGoal(probe.goalBoxes(TEMPLATE, goal));
+  for (const goal of [
+    "## Goal\nship it\n\n## Objective\nfaster",
+    "Before the template.\n\n## Goal\nship it",
+    "## goal\nlower-case heading",
+    "## Background\n\n## Goal\nship it",
+    "## Risks\nvendor\n\n## Goal\nship it",
+  ]) {
+    const once = roundTrip(goal);
+    check("a goal written back unedited loses no heading and no text",
+      ["Before the template.", "ship it", "faster", "## goal", "## Background",
+        "## Risks", "vendor"].every((piece) => !goal.includes(piece) || once.includes(piece)),
+      `${JSON.stringify(goal)} -> ${JSON.stringify(once)}`);
+    check("writing a goal back twice is writing it back once",
+      roundTrip(once) === once, `${JSON.stringify(once)} -> ${JSON.stringify(roundTrip(once))}`);
+  }
+  check("an empty box writes nothing",
+    roundTrip("") === "", JSON.stringify(roundTrip("")));
+  check("a template with no headings is the goal whole",
+    probe.composeGoal(probe.goalBoxes("no headings", "## Goal\nx")) === "## Goal\nx");
+
+  // Typing carried across a redraw that changed the boxes.
+  const typing = (key, value, extra = {}) => ({ key, label: "", earlier: false, plain: false,
+    value, ...extra });
+  const unfilled = probe.goalBoxes(TEMPLATE, "");
+  const twin = probe.carryGoalTyping(probe.goalBoxes(TEMPLATE, "Old text"),
+    typing("objective", "half-typed"), unfilled);
+  check("typing carries into the redrawn box of the same name",
+    twin.find((box) => box.key === "objective").body === "half-typed");
+  const renamed = probe.carryGoalTyping(
+    probe.goalBoxes("## Goal\n\n## Outcome\n", ""),
+    typing("objective", "half-typed", { label: "Objective" }), unfilled);
+  check("typing in a box the new template dropped is kept as a box of its own",
+    probe.composeGoal(renamed) === "## Objective\nhalf-typed", probe.composeGoal(renamed));
+  const flattened = probe.carryGoalTyping(probe.goalBoxes("", "## Goal\nship it"),
+    typing("objective", "half-typed"),
+    probe.goalBoxes(TEMPLATE, "## Goal\nship it"));
+  check("typing survives the template losing its headings",
+    probe.composeGoal(flattened).includes("half-typed")
+      && probe.composeGoal(flattened).includes("ship it"), probe.composeGoal(flattened));
 }
 
 try {
@@ -637,7 +684,8 @@ try {
 if (failures === 0) {
   console.log("locks clean: holds name the right nodes, locked nodes refuse edits, "
     + "cell writes name the right cells, undo takes back one gesture and refuses "
-    + "a stale one, a Total row is drawn rather than typed");
+    + "a stale one, a Total row is drawn rather than typed, a templated goal "
+    + "writes back what it read and keeps what was being typed");
   process.exit(0);
 }
 
