@@ -3304,6 +3304,7 @@ async function refreshView() {
     // awaited with them: a menu that has not loaded yet simply offers nothing,
     // and the next keystroke opens it.
     loadPeople();
+    loadSprintStatuses();
     await loadSprints();
   } else {
     await loadGraph();
@@ -8399,6 +8400,98 @@ async function loadPeople() {
 }
 
 registerCellMention(personMenuEntries);
+
+// --- the Status column offers what has been typed before ------------------------
+//
+// PROMPT.md amendment 15. The year review counts a row once its Status reads
+// done, so the column picks like a track: every value already written in a
+// Status cell of any sprint file, most used first, with a dot saying whether the
+// word counts as done. Anything typed is still allowed -- the list is a memory of
+// the files, not a vocabulary.
+let sprintStatuses = [];
+
+async function loadSprintStatuses() {
+  try {
+    sprintStatuses = await api("/api/sprints/statuses");
+  } catch (_) { /* the menu offers what it offered last time */ }
+}
+
+const columnName = (header) => String(header || "").replace(/[*_`]/g, " ")
+  .split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+
+function statusMenuEntries(header, typed) {
+  if (columnName(header) !== "status") return [];
+  const wanted = typed.toLowerCase();
+  return sprintStatuses
+    .filter((one) => !wanted || one.value.toLowerCase().startsWith(wanted))
+    .map((one) => ({
+      key: one.value.toLowerCase(),
+      label: one.value,
+      hint: false,
+      note: one.count,
+      dot: `is-${one.state}`,
+      markdown: one.value,
+    }));
+}
+
+registerCellColumnMenu(statusMenuEntries);
+
+// --- a PIC split is checked where it is typed -------------------------------------
+//
+// `validation.pic_split`, mirrored: no percentages is an equal split; otherwise
+// every name carries its share after it and they add up to 100. A cell that does
+// not is flagged at the spot, and the year review counts that row for nobody
+// until it is fixed. Only names the directory knows are read, as on the server.
+const PIC_HEADERS = ["pic", "owner", "assignee"];
+const SHARE_PATTERN = /(\d+(?:\.\d+)?)\s*%/g;
+
+function handleSpots(cell, handles) {
+  let lowered = cell.toLowerCase();
+  const spots = [];
+  for (const handle of handles.slice().sort((a, b) => b.length - a.length)) {
+    const needle = handle.toLowerCase();
+    let start = 0;
+    for (;;) {
+      const at = lowered.indexOf(needle, start);
+      if (at < 0) break;
+      const after = at + needle.length;
+      if (after < lowered.length && /[\p{L}\p{N}_-]/u.test(lowered[after])) {
+        start = after;
+        continue;
+      }
+      spots.push([at, handle]);
+      lowered = lowered.slice(0, at) + " ".repeat(needle.length) + lowered.slice(after);
+      break;
+    }
+  }
+  return spots.sort((a, b) => a[0] - b[0]);
+}
+
+function picSplitProblem(cell, handles) {
+  const percents = [...String(cell || "").matchAll(SHARE_PATTERN)];
+  if (!percents.length) return "";
+  const spots = handleSpots(cell, handles);
+  if (!spots.length) return "";
+  const given = new Map();
+  for (const found of percents) {
+    const before = spots.filter(([at]) => at < found.index);
+    if (!before.length) return "Write each share after the name it belongs to.";
+    const owner = before[before.length - 1][1];
+    if (given.has(owner)) return `Two shares after @${owner}.`;
+    given.set(owner, Number(found[1]));
+  }
+  const missing = spots.find(([, handle]) => !given.has(handle));
+  if (missing) return `@${missing[1]} has no share. Give every name a share, or none.`;
+  const total = [...given.values()].reduce((sum, value) => sum + value, 0);
+  if (Math.abs(total - 100) > 0.01) {
+    return `Shares add up to ${Math.round(total * 100) / 100}%, not 100%.`;
+  }
+  return "";
+}
+
+registerCellCheck((header, value) => PIC_HEADERS.includes(columnName(header))
+  ? picSplitProblem(value, (state.people || []).map((person) => person.handle))
+  : "");
 
 // --- a task line's own link --------------------------------------------------
 

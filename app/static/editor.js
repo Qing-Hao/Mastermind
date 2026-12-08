@@ -2322,7 +2322,50 @@ function paintCellHost(host, grid, r, column) {
   host.classList.remove(...CELL_TINT_CLASSES);
   const tint = cellTint(cellText(cellValue(grid, r, column)));
   if (tint) host.classList.add(`cell-tint-${tint.key}`);
+  // A registered check's verdict rides on the host for the tint's reason, and is
+  // repainted on input so the flag clears the moment the cell is put right.
+  // The sentence replaces "Click to edit" as the cell's hint, which is what a
+  // hover over the cell shows.
+  const flag = cellCheck(grid, r, column);
+  host.classList.toggle("cell-flagged", Boolean(flag));
+  if (!isTotalCell(grid, r)) host.title = flag || "Click to edit";
 }
+
+// --- a column's own checks and suggestions ---------------------------------------
+//
+// Two more seams in the `registerCellMenu` genre, and **this file still learns
+// nothing from either**: what a column's header means is the caller's business.
+// A check is handed the column's header and the cell's text and answers with a
+// sentence or nothing; a column menu is handed the header and what is typed and
+// answers with entries that replace the whole cell. `app.js` registers a check on
+// the PIC column and a menu on the Status column (PROMPT.md amendment 15).
+const CELL_CHECKS = [];
+
+function registerCellCheck(check) {
+  CELL_CHECKS.push(check);
+}
+
+// The header row and the Total row are never checked: one names the column and
+// the other is drawn rather than typed.
+function cellCheck(grid, r, column) {
+  if (!CELL_CHECKS.length || r < 0 || isTotalCell(grid, r)) return "";
+  const header = cellText(cellValue(grid, -1, column));
+  const value = cellText(cellValue(grid, r, column));
+  for (const check of CELL_CHECKS) {
+    const found = check(header, value);
+    if (found) return found;
+  }
+  return "";
+}
+
+const CELL_COLUMN_MENUS = [];
+
+function registerCellColumnMenu(provider) {
+  CELL_COLUMN_MENUS.push(provider);
+}
+
+const cellColumnEntries = (header, typed) => [].concat(
+  ...CELL_COLUMN_MENUS.map((provide) => provide(header, typed) || []));
 
 // --- inline markdown inside a cell ------------------------------------------
 
@@ -2759,7 +2802,46 @@ function maybeOpenCellMenu(cell, block, index, r, column) {
     openSprintMenu(cell, index, filter, entries,
       (item) => insertIntoCell(item, cell, block, index, r, column, from),
       found ? "/" : "@");
-  } else closeSprintMenu();
+  } else if (!found && !mention) maybeOpenColumnMenu(cell, block, index, r, column);
+  else closeSprintMenu();
+}
+
+// The column's own menu: what is typed is the whole cell, and a pick replaces it.
+// Only on a one-line cell, and only while something registered answers for the
+// column -- an unknown word typed into it closes the menu rather than leaving a
+// "Nothing matches" box over the cell.
+function maybeOpenColumnMenu(cell, block, index, r, column) {
+  if (!CELL_COLUMN_MENUS.length || r < 0 || isTotalCell(block.table, r)) {
+    closeSprintMenu();
+    return;
+  }
+  // An emptied editable surface can read back as a lone line break, which is
+  // still a one-line cell.
+  const text = inlineSurface(cell).text.replace(/\n+$/, "");
+  if (text.includes("\n")) {
+    closeSprintMenu();
+    return;
+  }
+  const typed = text.trim();
+  const header = cellText(cellValue(block.table, -1, column));
+  const entries = cellColumnEntries(header, typed);
+  if (!entries.length) {
+    closeSprintMenu();
+    return;
+  }
+  openSprintMenu(cell, index, typed, entries,
+    (item) => replaceCellWith(item, cell, block, r, column), "");
+}
+
+function replaceCellWith(item, cell, block, r, column) {
+  pushSprintUndo();
+  const value = item.markdown;
+  writeCell(block.table, r, column, value);
+  writeInlineSurface(cell, value, value.length);
+  cell.focus();
+  paintCellHost(cellHost(cell), block.table, r, column);
+  tableEdited(block);
+  closeSprintMenu();
 }
 
 function openSprintMenu(area, index, filter, entries, pick, prefix = "/") {
@@ -2805,6 +2887,10 @@ function renderSprintMenu() {
       row.append(element("span", "sprint-menu-key",
         `${sprintMenu.prefix}${item.key}`));
     }
+    // A column menu's entry may carry a leading dot (a class the caller styles)
+    // and a note on the right -- how often a value has been used, say.
+    if (item.dot) row.prepend(element("span", `sprint-menu-dot ${item.dot}`));
+    if (item.note !== undefined) row.append(element("span", "sprint-menu-key", String(item.note)));
     // `mousedown` with the default prevented, so the textarea never loses focus
     // and its blur handler never commits the `/table` you were typing.
     row.onmousedown = (event) => {
@@ -3518,7 +3604,8 @@ function markTotalHost(host, grid, r, column) {
   host.classList.toggle("sprint-total-row", total);
   host.classList.toggle("sprint-total-summed",
     total && column > 0 && isTotalNumber(cellValue(grid, r, column)));
-  host.title = total ? "Calculated · click for options" : "Click to edit";
+  host.title = total ? "Calculated · click for options"
+    : (cellCheck(grid, r, column) || "Click to edit");
 }
 
 // The press a cell-line action is drawn as, at the end of the line it belongs to.
@@ -3664,6 +3751,12 @@ function editSprintCell(host, block, index, r, column, select) {
   paintCellHost(host, block.table, r, column);
   area.focus();
   if (select) selectInline(area);
+  // An empty cell in a column with a menu of its own offers it on arrival: the
+  // dropdown is the point. A filled one waits for typing, so walking the grid
+  // with Tab does not open a menu over every cell it passes.
+  if (!cellText(cellValue(block.table, r, column)).trim()) {
+    maybeOpenColumnMenu(area, block, index, r, column);
+  }
   return area;
 }
 

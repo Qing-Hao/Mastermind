@@ -2951,6 +2951,44 @@ def list_sprint_links():
     ]
 
 
+@app.get("/api/sprints/statuses")
+def list_sprint_statuses():
+    """Every value written in a Status cell of any sprint file, most used first.
+
+    The Status column's picker (PROMPT.md amendment 15): a memory of what the
+    team has typed, never a vocabulary -- anything else typed is still a status.
+    Spellings that differ only in case or spacing are one value, shown the way it
+    was written most often. `state` is `task_state`'s reading, so the picker can
+    say which words count as done. Declared above `/api/sprints/{number}`.
+    """
+    counts = {}
+    for _, name in sprint_files(SPRINTS_DIR):
+        try:
+            text = read_sprint_file(os.path.join(SPRINTS_DIR, name))
+        except (OSError, UnicodeDecodeError):
+            continue
+        for block in split_blocks(text):
+            table = block.get("table")
+            if not table:
+                continue
+            head = [" ".join(cell.split()).lower() for cell in table["head"]]
+            if STATUS_COLUMN not in head:
+                continue
+            at = head.index(STATUS_COLUMN)
+            skip = total_row(table)
+            for number, row in enumerate(table["rows"]):
+                value = " ".join(row[at].split()) if at < len(row) and number != skip else ""
+                if not value:
+                    continue
+                spellings = counts.setdefault(value.lower(), {})
+                spellings[value] = spellings.get(value, 0) + 1
+    found = [{"value": max(spellings, key=lambda one: spellings[one]),
+              "count": sum(spellings.values())} for spellings in counts.values()]
+    for one in found:
+        one["state"] = task_state(one["value"])
+    return sorted(found, key=lambda one: (-one["count"], one["value"].lower()))
+
+
 @app.get("/api/people")
 def list_people():
     """Everyone who can be named, for the `@` picker. A directory, nothing more.

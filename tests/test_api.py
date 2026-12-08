@@ -7120,3 +7120,16 @@ def test_the_ai_box_is_off_without_a_key_and_the_review_still_answers(client, sp
     found = client.get("/api/review/ai?year=2026").json()
     assert found["status"] == "off"
     assert client.get("/api/review?year=2026").status_code == 200
+
+
+def test_the_status_picker_offers_what_the_files_already_say(client, sprints):
+    write_sprint(sprints, "01.md", REVIEW_SPRINT.replace("{deliverable}", "1"))
+    write_sprint(sprints, "02.md", REVIEW_SPRINT.replace("{deliverable}", "1")
+                 .replace("# Sprint 1 · 2026-03-02 → 2026-03-16", "# Sprint 2 · 2026-03-16 → 2026-03-30")
+                 .replace("| Development |", "| development |"))
+    statuses = client.get("/api/sprints/statuses").json()
+    assert statuses[0] == {"value": "Done", "count": 6, "state": "done"}
+    by_value = {one["value"].lower(): one for one in statuses}
+    assert by_value["finished"]["state"] == "done"
+    assert by_value["development"]["count"] == 2
+    assert all(one["value"] != "" for one in statuses)

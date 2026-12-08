@@ -2040,6 +2040,16 @@ td input { width: 100%; min-width: 80px; }
   .review-field input, .review-field select { border: none; background: none; }
 }
 
+/* A sprint cell a registered check flags -- a PIC split that does not add up to
+   100%. Chrome: it says "fix this cell", not anything about the plan. */
+.sprint-cell-host.cell-flagged { box-shadow: inset 0 0 0 2px #f59e0b; background: #fffbeb; }
+.sprint-menu-dot {
+  display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  margin-right: 6px; vertical-align: 1px; background: var(--faint);
+}
+.sprint-menu-dot.is-done { background: var(--stage-active-line); }
+.sprint-menu-dot.is-blocked { background: var(--stage-overdue-line); }
+
 /* --- the portfolio headline ------------------------------------------------
    Four readings above the chart. This is the last designed block in the file:
    everything from `.bar` down is chart, where a colour is a value rather than a
