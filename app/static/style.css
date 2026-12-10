@@ -216,6 +216,7 @@
 .sidebar-foot { position: relative; }
 .foot-menu { flex: 1 1 0; min-width: 0; display: flex; }
 .foot-menu > button { width: 100%; }
+.foot-menu[hidden] { display: none; }
 /* Doubled class: `.menu-panel` is declared further down and would win a tie. */
 .menu-panel.foot-menu-panel { top: auto; bottom: calc(100% - 2px); left: 4px; right: 4px; width: auto; padding: 6px; }
 .sidebar-foot .foot-menu-item {

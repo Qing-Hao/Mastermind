@@ -9,6 +9,8 @@ import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
+from app import msop_schema
+
 DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "roadmap.db")
 
 SETTINGS_TABLE = """
@@ -647,6 +649,7 @@ def migrate(connection):
             connection.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
 
     migrate_dependencies_to_projects(connection)
+    msop_schema.migrate_msop(connection)
 
 
 def migrate_stage_check(connection):
@@ -1172,7 +1175,9 @@ def list_people():
     """Everyone who can be named, best display name first, then handle."""
     with connect() as connection:
         rows = connection.execute(
-            "SELECT * FROM person "
+            # Named columns, not `*`: `person` now carries `password_hash`
+            # (msop_schema), and this feeds GET /api/people.
+            "SELECT id, sub, handle, display_name FROM person "
             "ORDER BY display_name = '', display_name COLLATE NOCASE, "
             "handle COLLATE NOCASE"
         ).fetchall()
@@ -1220,7 +1225,8 @@ def upsert_person(sub, handle, display_name=""):
                  display_name or existing["display_name"], existing["id"]),
             )
         row = connection.execute(
-            "SELECT * FROM person WHERE handle = ?", (handle,)
+            "SELECT id, sub, handle, display_name FROM person WHERE handle = ?",
+            (handle,)
         ).fetchone()
     return dict(row) if row else None
 

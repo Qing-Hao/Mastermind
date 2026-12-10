@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sign in</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 15px system-ui, sans-serif; background: #f6f6f7; margin: 0;
+         display: grid; place-items: center; min-height: 100vh; }
+  form { background: #fff; padding: 28px; border-radius: 8px; width: 280px;
+         box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+  h1 { font-size: 18px; margin: 0 0 16px; }
+  label { display: block; margin-bottom: 12px; }
+  input { width: 100%; box-sizing: border-box; padding: 8px; margin-top: 4px; }
+  button { padding: 8px 16px; }
+  #error { color: #b00020; min-height: 1.2em; margin-top: 10px; }
+</style>
+</head>
+<body>
+<form id="form">
+  <h1>Sign in</h1>
+  <label>Username <input name="handle" autocomplete="username" required autofocus></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <button type="submit">Sign in</button>
+  <div id="error" role="alert"></div>
+</form>
+<script>
+document.getElementById("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const data = new FormData(event.target);
+  const response = await fetch("/api/msop/session", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({handle: data.get("handle"), password: data.get("password")}),
+  });
+  if (response.ok) { location.href = "/"; return; }
+  let shown = "Wrong username or password.";
+  if (response.status === 401 || response.status === 429) {
+    try { shown = (await response.json()).detail || "Too many tries. Wait a minute."; } catch (_) { /* keep it */ }
+  }
+  document.getElementById("error").textContent = shown;
+});
+</script>
+</body>
+</html>

@@ -7,23 +7,25 @@ The only rule enforced at write time is V3 (dependency cycles), which returns
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
 import sqlite3
+import sys
 import tempfile
 import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, model_validator
 
-from app import auth, config, db, issues
+from app import auth, config, db, issues, msop_auth, msop_routes, msop_store
 from app.markdown import (
     SpliceRefused,
     diff_lines,
@@ -111,6 +113,12 @@ SPRINTS_DIR = os.path.join(REPO_ROOT, "sprints")
 @asynccontextmanager
 async def lifespan(_app):
     global live_loop
+    if msop_store.apply_env_db_path() is None and db._db_path == db.DEFAULT_DB_PATH:
+        # Decision 021: never fall back to the file inside the repo folder (OneDrive).
+        # Tests name their own file with `db.set_db_path` before the app starts.
+        raise msop_store.DbPathError(
+            "MSOP_DB_PATH is not set. Set it (in .env or the environment) to the full "
+            "path of the database file, outside OneDrive. See MSOP.md.")
     db.init_db()
     # Captured here because the routes that announce a write are sync `def`, so
     # they run in a threadpool with no running loop of their own. `announce`
@@ -409,6 +417,16 @@ async def live_updates(socket: WebSocket):
     off a holder who has stopped typing for `HOLD_IDLE_SECONDS`.
     """
     global next_connection_id
+    # Our sign-in comes first (decision 012): no valid msop_session cookie, no
+    # socket.
+    # Accepted and then closed 1008, as QH does below: a refusal before the accept
+    # reaches the browser as 1006, which app.js would retry forever. Nothing is
+    # sent before the close.
+    if not origin_is_ours(socket) or (not msop_auth.auth_switched_off()
+            and msop_routes.person_from_request(socket) is None):
+        await socket.accept()
+        await socket.close(code=WS_SIGN_IN_REQUIRED)
+        return
     name = live_name(socket)
     await socket.accept()
     if name is None:
@@ -607,6 +625,170 @@ async def require_sign_in(request, call_next):
     response = await call_next(request)
     return set_session_cookie(response, request, auth.slide_session(session),
                               auth.session_key(settings))
+
+
+# --- our own sign-in (decision 012) ------------------------------------------
+# Added after QH's gate, so it runs first. QH's Keycloak gate stays off
+# (MASTERMIND_SSO=off); this takes its place. The rest lives in `msop_routes`.
+app.include_router(msop_routes.router)
+app.add_exception_handler(OverflowError, msop_routes.overflow_refusal)
+
+MSOP_EXEMPT_PREFIXES = ("/static/",)
+MSOP_EXEMPT_PATHS = ("/favicon.svg", "/msop/signin")
+# QH features we hide (decision 008): their routes answer 404, their code stays.
+MSOP_HIDDEN_PREFIXES = (
+    "/api/sprints", "/api/template", "/api/graph", "/api/tracks/", "/api/issues",
+    "/api/quarter-goals", "/api/fortnight", "/api/workload", "/api/mine",
+    "/auth/", "/api/sso",
+    # Decision 014 Q3: import clears only QH's tables, so it stays hidden in Phase 1.
+    "/api/import",
+    # Decision 021 (T-077 N10): QH's change history and reads our screens never use.
+    # Everything our pages need comes from /api/msop/.
+    "/api/versions", "/api/blame", "/api/people", "/api/portfolio", "/api/rules",
+    "/api/late", "/api/search",
+)
+# Hidden by method and exact path (decision 017): QH's create makes a project with no
+# Lead and no expected end. Projects are made through POST /api/msop/projects.
+MSOP_HIDDEN_ROUTES = (("POST", "/api/projects"), ("GET", "/api/projects"),
+                      ("GET", "/api/deliverables"), ("GET", "/api/milestones"))
+# Decision 016 (T-061): our project page replaces QH's project and phase edits, which
+# are hidden by method and path pattern. DELETE /api/phases/{id}, the milestone and
+# task routes stay: the page still uses them.
+MSOP_HIDDEN_PATTERNS = (
+    # Any single path segment, so "1.0", "1 ", "01" or "+1" (which FastAPI reads as 1)
+    # cannot slip past a pattern that only matched plain digits (T-063 N1).
+    ("PUT", re.compile(r"/api/projects/[^/]+")),
+    ("POST", re.compile(r"/api/projects/[^/]+/(?:phases|layout|shift)")),
+    ("PUT", re.compile(r"/api/phases/[^/]+")),
+    # Decision 021: reads of QH's project and its milestones (our page has its own).
+    ("GET", re.compile(r"/api/projects/[^/]+")),
+    ("GET", re.compile(r"/api/projects/[^/]+/(?:shift|milestones)")),
+)
+
+
+def msop_route_is_hidden(method, path):
+    path = path.rstrip("/")
+    return ((method, path) in MSOP_HIDDEN_ROUTES
+            or any(method == m and pattern.fullmatch(path)
+                   for m, pattern in MSOP_HIDDEN_PATTERNS))
+
+
+@app.middleware("http")
+async def require_msop_session(request, call_next):
+    """Every page and /api route needs our session, bar the sign-in page and its POST."""
+    if msop_auth.auth_switched_off():
+        return await call_next(request)
+    path = request.url.path
+    if (path.startswith(MSOP_HIDDEN_PREFIXES)
+            or msop_route_is_hidden(request.method, path)):
+        return JSONResponse({"detail": "Not found."}, status_code=404)
+    if (path in MSOP_EXEMPT_PATHS or path.startswith(MSOP_EXEMPT_PREFIXES)
+            or (path == "/api/msop/session" and request.method == "POST")):
+        return await call_next(request)
+    if msop_routes.person_from_request(request) is None:
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "Sign in required."}, status_code=401)
+        return RedirectResponse("/msop/signin", status_code=303)
+    refusal = await msop_routes.write_refusal(request)
+    if refusal is not None:
+        return refusal
+    project_id = await msop_routes.activity_project_id(request)
+    response = await call_next(request)
+    if project_id is not None and 200 <= response.status_code < 300:
+        msop_store.touch_activity(project_id, date.today())
+    return response
+
+
+@app.middleware("http")
+async def revalidate_static_files(request, call_next):
+    """Browsers revalidate our scripts on every load (ETag keeps it cheap), so an old
+    app.js kept from before our shell can never boot QH's page and read a project
+    that is gone (T-066). The two pages that pick the scripts are covered too (T-069)."""
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/static/") or path in ("/", "/msop/signin"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+
+
+def forwarded_headers_trusted(argv=None, environ=None):
+    """True when the server was started to trust a proxy's forwarded headers
+    (`--forwarded-allow-ips`, or uvicorn's FORWARDED_ALLOW_IPS), and not told otherwise.
+    Only then is `X-Forwarded-Host` believed (decision 022): without that, any client
+    could send it."""
+    argv = sys.argv if argv is None else argv
+    environ = os.environ if environ is None else environ
+    if "--no-proxy-headers" in argv:
+        return False
+    return (any(arg == "--forwarded-allow-ips" or arg.startswith("--forwarded-allow-ips=")
+                for arg in argv)
+            or bool(environ.get("FORWARDED_ALLOW_IPS", "").strip()))
+
+
+def our_host_names(connection):
+    """The host names this app is served under: `Host`, and the proxy's
+    `X-Forwarded-Host` when forwarded headers are trusted."""
+    names = {connection.headers.get("host")}
+    forwarded = connection.headers.get("x-forwarded-host")
+    if forwarded and forwarded_headers_trusted():
+        names.add(forwarded.split(",")[0].strip())
+    names.discard(None)
+    return names
+
+
+def origin_is_ours(connection):
+    """False when the browser names an `Origin` that is not one of our hosts. No
+    `Origin` (curl, tests) passes; the session cookie is still needed."""
+    origin = connection.headers.get("origin")
+    return origin is None or urlparse(origin).netloc in our_host_names(connection)
+
+
+def from_our_own_page(request):
+    """False for a state-changing request that a browser says came from elsewhere
+    (decision 021). A form on another app, even on another port of this host, sends
+    `Origin` or `Sec-Fetch-Site` naming itself; our own pages send the host we are
+    served on. Clients that send neither (curl, tests) are not browsers acting for
+    someone else, so they pass: the session cookie is still needed."""
+    if not origin_is_ours(request):
+        return False
+    return request.headers.get("sec-fetch-site", "same-origin") in ("same-origin", "none")
+
+
+def security_headers(response, path):
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if path.startswith("/api/msop/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.middleware("http")
+async def same_host_protections(request, call_next):
+    """The outermost layer: our pages only for writes, no framing, no stored copies of
+    our data (the Performance JSON and CSV are KX-only). A route that raises gets a
+    plain 500 here, with the same headers (T-079 N3)."""
+    path = request.url.path
+    try:
+        if (request.method not in SAFE_METHODS and path.startswith("/api/")
+                and not msop_auth.auth_switched_off() and not from_our_own_page(request)):
+            response = JSONResponse(
+                {"detail": "This request did not come from this app's own pages."},
+                status_code=403)
+        else:
+            response = await call_next(request)
+    except Exception:
+        logging.getLogger("uvicorn.error").exception("Unhandled error on %s", path)
+        response = PlainTextResponse("Internal Server Error", status_code=500)
+    return security_headers(response, path)
+
+
+@app.get("/msop/signin")
+def msop_signin_page():
+    return FileResponse(os.path.join(STATIC_DIR, "msop_signin.html"))
 
 
 def redirect_uri(request):

@@ -39,3 +39,7 @@ sprints/
 # The AI provider key, and whatever sign-in values a deployment still keeps out
 # here rather than on the Sign-in page.
 .env
+
+# SQLite write-ahead files beside any database (decision 007: never committed)
+*.db-wal
+*.db-shm

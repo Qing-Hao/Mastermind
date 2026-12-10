@@ -521,8 +521,8 @@ let signingOut = false;
 function goToSignIn() {
   if (signingOut) return;
   signingOut = true;
-  const here = location.pathname + location.search + location.hash;
-  location.href = "/auth/signin?next=" + encodeURIComponent(here);
+  // Our own sign-in page (decision 012): QH's /auth/ pages answer 404 here.
+  location.href = "/msop/signin";
 }
 
 async function api(path, options = {}) {
@@ -1534,7 +1534,7 @@ function parseHash() {
 
   const parts = raw.replace(/^#\/?/, "").split("/");
   const view = parts[0];
-  if (!VIEW_TITLE[view] || parts.length > 2) return null;
+  if (!VIEW_TITLE[view] || HIDDEN_VIEWS.has(view) || parts.length > 2) return null;
 
   const route = { view, projectId: null, sprint: null };
   const key = parts[1];
@@ -1594,6 +1594,7 @@ function replaceHash() {
 // would describe a view nobody asked for and push an entry for it. Set first, the
 // hash already matches and both calls write nothing.
 async function applyHash() {
+  if (window.MSOP_OWN_SHELL) return; // our shell routes by itself and makes no QH request
   const route = parseHash();
   if (!route) return;
 
@@ -1629,7 +1630,10 @@ async function applyHash() {
   replaceHash();
 }
 
-window.addEventListener("hashchange", applyHash);
+// MSOP: our shell routes by hash itself; this would rewrite #/project/<id> to #/project.
+if (!window.MSOP_OWN_SHELL) {
+  window.addEventListener("hashchange", applyHash);
+}
 
 // Before the first load, because `refreshView` reads `state.view` to decide what
 // to fetch and `loadProjects` only picks the first project when nothing is
@@ -1639,12 +1643,13 @@ window.addEventListener("hashchange", applyHash);
 // falls back to the first project when the selected one is not in the list. So a
 // project deleted since you last looked is a quiet fallback rather than an error.
 function restoreSession() {
+  if (window.MSOP_OWN_SHELL) return; // QH's stored project would be read as a plan
   let session = {};
   try {
     session = JSON.parse(localStorage.getItem(SESSION_KEY)) || {};
   } catch (_) { /* unreadable or unparseable: start where the app always did */ }
 
-  if (VIEW_TITLE[session.view]) state.view = session.view;
+  if (VIEW_TITLE[session.view] && !HIDDEN_VIEWS.has(session.view)) state.view = session.view;
   if (typeof session.projectId === "number") state.currentProjectId = session.projectId;
   if (session.sprint !== undefined) rememberedSprint = session.sprint;
 
@@ -1773,6 +1778,7 @@ async function openProject(id) {
 }
 
 async function loadProjects() {
+  if (window.MSOP_OWN_SHELL) return;
   await loadProjectList();
 
   if (state.projects.length === 0) {
@@ -1795,6 +1801,10 @@ async function loadProjects() {
 // a second copy of that arithmetic, which is the mistake `laneSummary`'s comment
 // documents not making -- and it is why this reads `span_end` rather than taking
 // a `max` over the phases sitting right there in `state.plan`.
+// Views our copy hides (decision 008). A link, a hash or a remembered view that
+// names one is ignored, so the shell lands on Project Status.
+const HIDDEN_VIEWS = new Set(["map", "sprint", "issues"]);
+
 const VIEW_TITLE = {
   project: "Project",
   portfolio: "Portfolio",
@@ -2600,6 +2610,7 @@ async function refreshView() {
 }
 
 async function loadPlan() {
+  if (window.MSOP_OWN_SHELL) return; // GET /api/projects/<id> is a QH route we hide
   if (!state.currentProjectId) return;
   state.plan = await api(`/api/projects/${state.currentProjectId}`);
   state.plan.phases = state.plan.phases.filter((phase) => !isPendingDelete("phase", phase.id));
@@ -11909,7 +11920,8 @@ async function loadIssuesConfig() {
   }
   state.issues.enabled = Boolean(config.enabled);
   state.issues.repos = config.repos || [];
-  $("tab-issues").hidden = !state.issues.enabled;
+  // MSOP: Issues stays hidden in our copy (decision 008).
+  $("tab-issues").hidden = true;
   $("sprint-side-issues").hidden = !state.issues.enabled;
   // How many are configured, on the button itself: an Issues tab drawing nothing
   // is either "no repositories" or "nothing open", and the two want different
@@ -14246,6 +14258,9 @@ async function loadRuleSummary() {
   }
 }
 
+// MSOP: our own shell (msop_shell.js) owns the page, so QH's boot, which calls the
+// routes our copy hides (/auth/status, /api/mine, /ws ...), does not run.
+if (!window.MSOP_OWN_SHELL) {
 bindEvents();
 watchPresence();
 // Alt+click on any field with history. Delegated for `watchPresence`'s reason:
@@ -14278,3 +14293,4 @@ loadProjects();
 // After the first read, not before: the socket's job is to say what changed
 // *since*, and its own first open deliberately reloads nothing.
 connectLive();
+}
