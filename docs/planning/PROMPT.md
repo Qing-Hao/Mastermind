@@ -677,7 +677,10 @@ the text above, **the amendment wins** — the code follows the amendments.
     project, *"expected when I first view the project"*, kept apart from
     comments so it is not lost in a thread.
 
-    **`project.notes`** is one free-text box, drawn first on the project page.
+    **`project.notes`** is one free-text box on the project page, under Details
+    and beside the Goal. (It was first drawn above the Goal; on 2026-12-10 the
+    requester chose this layout instead, to close the gap the taller Goal left
+    under Details -- read-first gave way to no wasted space.)
     One per project; more than one is a conversation, and comments are a
     separate decision not yet taken.
 

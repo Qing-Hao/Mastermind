@@ -2446,12 +2446,14 @@ tr.is-sliding { position: relative; }
 .adder-buttons { margin: 12px 0 0; }
 
 /* --- notes and goal --- */
-/* Notes stacked over Goal in the grid's left column. A column of its own rather
-   than a third grid cell, so Details stays beside both. Never toggled with
-   `hidden`, so the `display` here is safe. */
-.project-left { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.project-left > section { margin-bottom: 0; }
-#project-notes { width: 100%; padding: 10px; line-height: 1.5; resize: vertical; }
+/* Details with Notes under it, in the grid's right column beside the Goal. The
+   column stretches to the Goal's height and Notes takes what is left, so the
+   right side never ends in a hole. Neither is toggled with `hidden`, so the
+   `display` here is safe. */
+.project-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.project-side > section { margin-bottom: 0; display: flex; flex-direction: column; }
+.project-side > section:last-child { flex: 1; }
+#project-notes { flex: 1; min-height: 90px; width: 100%; padding: 10px; line-height: 1.5; resize: vertical; }
 
 /* One box per template heading. `#project-goal` itself is hidden and holds the
    stored text; it gets no `display`, for the `[hidden]` reason. */
