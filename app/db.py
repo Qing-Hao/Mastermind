@@ -11,7 +11,37 @@ from datetime import datetime, timedelta, timezone
 
 DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "roadmap.db")
 
+# What a project's Goal asks for, until somebody edits it on the page. Each `## `
+# heading is one box on every project's Goal; the text under it is that box's
+# hint. Markdown rather than YAML so it reads the way `templates/sprint.md` does
+# and needs no parser beyond a line split -- the page does the split. **It
+# shapes the page and nothing else**: no rule reads it, nothing is required, and
+# a project's goal is still one text column. PROMPT.md amendment 13.
+DEFAULT_PROJECT_TEMPLATE = (
+    "## Goal\n"
+    "Why does this project exist? One sentence.\n"
+    "\n"
+    "## Objective\n"
+    "What will be measurably different when it is done?\n"
+    "\n"
+    "## Success criteria\n"
+    "How will we know? Name the evidence.\n"
+)
+
+
+def sql_text(value):
+    """`value` as a SQL string literal, for a column DEFAULT."""
+    return "'" + value.replace("'", "''") + "'"
+
+
 SETTINGS_TABLE = """
+-- `project_template` (the last column) holds the headings every project's Goal
+-- is drawn as -- see `DEFAULT_PROJECT_TEMPLATE`. Not secret and not
+-- deployment-only, so it has no private prefix and travels in `/api/export` with
+-- the dataset. Its comment sits up here, not beside it: on SQLite 3.45 and older
+-- (the Docker image ships 3.40), DROP COLUMN on a table's last column breaks if
+-- a comment directly above that column contains a comma. See `phase`, and the
+-- test `test_no_last_column_sits_under_a_comment_with_a_comma`.
 CREATE TABLE IF NOT EXISTS settings (
     id                                INTEGER PRIMARY KEY CHECK (id = 1),
     default_velocity_points_per_sprint INTEGER NOT NULL DEFAULT 20,
@@ -60,9 +90,10 @@ CREATE TABLE IF NOT EXISTS settings (
     -- environment and deliberately not a column: this row travels in
     -- `/api/export`, so a column would carry the feature into a deployment that
     -- was never meant to reach the internet.
-    issues_repos                      TEXT    NOT NULL DEFAULT ''
+    issues_repos                      TEXT    NOT NULL DEFAULT '',
+    project_template                  TEXT    NOT NULL DEFAULT {project_template}
 );
-"""
+""".format(project_template=sql_text(DEFAULT_PROJECT_TEMPLATE))
 
 # Kept apart from the rest of the schema, and parameterised by name, because
 # `migrate_stage_check` has to build an identical table under a temporary name.
@@ -133,6 +164,11 @@ CREATE TABLE IF NOT EXISTS {name} (
     -- from it. '' is nobody named yet. Nothing derives from it, and nothing
     -- filters, groups or totals by it. PROMPT.md amendment 10.
     owner             TEXT NOT NULL DEFAULT '',
+    -- What to keep in mind about this project, read first when it is opened.
+    -- One free-text box, not a list and not a thread: a conversation is a
+    -- comment, and comments are a separate decision. Nothing derives from it.
+    -- PROMPT.md amendment 13.
+    notes             TEXT NOT NULL DEFAULT '',
     created_at        TEXT NOT NULL,
     updated_at        TEXT NOT NULL
 );
@@ -413,7 +449,7 @@ SCHEMA = SETTINGS_TABLE + PROJECT_TABLE.format(name="project") + REST_OF_SCHEMA
 # retired in some earlier release is left behind rather than failing the copy.
 PROJECT_COLUMNS = (
     "id", "name", "description", "goal", "start_date", "velocity_override",
-    "stage", "track", "tier", "kind", "owner", "created_at", "updated_at",
+    "stage", "track", "tier", "kind", "owner", "notes", "created_at", "updated_at",
 )
 
 # Phase-level dependency rows, translated up to the projects they belonged to.
@@ -484,6 +520,12 @@ ADDED_COLUMNS = [
     # anything, and naming somebody on its behalf would be inventing it.
     ("project", "owner", "TEXT NOT NULL DEFAULT ''"),
     ("phase", "challenge", "TEXT NOT NULL DEFAULT ''"),
+    # Existing projects arrive with no notes, and the settings row arrives with
+    # the default template -- so a goal written before it reads as "Earlier goal"
+    # beside three empty boxes, and nothing already written is moved or split.
+    ("project", "notes", "TEXT NOT NULL DEFAULT ''"),
+    ("settings", "project_template",
+     "TEXT NOT NULL DEFAULT " + sql_text(DEFAULT_PROJECT_TEMPLATE)),
 ]
 
 # Columns retired after the first release. Deliverables stopped carrying their
@@ -782,7 +824,12 @@ PRIVATE_PREFIXES = ("sso_", "issues_")
 
 
 def settings_for_export(settings):
-    """The settings row minus sign-in and Issues configuration. See `export_all`."""
+    """The settings row minus sign-in and Issues configuration. See `export_all`.
+
+    Also what every page is sent: anything that leaves the server for the main
+    page goes through this, because those prefixes carry the client secret, the
+    session key and the Issues tokens.
+    """
     return {key: value for key, value in settings.items()
             if not key.startswith(PRIVATE_PREFIXES)}
 
@@ -815,6 +862,8 @@ def update_settings(fields):
         # carries forward a token the page sent back as a mask, and writes the
         # change log in the same breath.
         "issues_repos",
+        # The Goal's headings. Shapes the project page and nothing else.
+        "project_template",
     }
     updates = {key: value for key, value in fields.items() if key in allowed}
     if updates:
@@ -1277,16 +1326,17 @@ def get_project(project_id):
 
 
 def create_project(name, start_date, description="", goal="", velocity_override=None,
-                   stage="active", track="", tier=0, kind="", owner="", author=""):
+                   stage="active", track="", tier=0, kind="", owner="", notes="",
+                   author=""):
     timestamp = now_iso()
     with connect() as connection:
         cursor = connection.execute(
             """INSERT INTO project (name, description, goal, start_date,
                                     velocity_override, stage, track, tier, kind,
-                                    owner, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                    owner, notes, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (name, description, goal, start_date, velocity_override, stage, track,
-             tier, kind, owner, timestamp, timestamp),
+             tier, kind, owner, notes, timestamp, timestamp),
         )
         project_id = cursor.lastrowid
     record_creation("project", project_id, name, author)
@@ -1295,7 +1345,7 @@ def create_project(name, start_date, description="", goal="", velocity_override=
 
 def update_project(project_id, fields, author=""):
     allowed = {"name", "description", "goal", "start_date", "velocity_override",
-               "stage", "track", "tier", "kind", "owner"}
+               "stage", "track", "tier", "kind", "owner", "notes"}
     updates = {key: value for key, value in fields.items() if key in allowed}
     if updates:
         update_versioned("project", "project", project_id, updates, author,
@@ -1814,7 +1864,10 @@ def export_all():
         # Unlike `person` and `item_version` both travel: an owner is planning
         # text the team typed, like a goal, and the export is the plan -- so an
         # export now names who answers for each project. PROMPT.md amendment 10.
-        "version": 13,
+        # 14 added project.notes and settings.project_template; a pre-14 file
+        # arrives with no notes and leaves this deployment's template as it is.
+        # PROMPT.md amendment 13.
+        "version": 14,
         "exported_at": now_iso(),
         # Sign-in configuration is stripped rather than exported. It describes
         # this deployment's gate, not the dataset -- an issuer and an allowlist
@@ -1935,13 +1988,19 @@ def import_all(payload):
                     settings.get("department_name", ""),
                 ),
             )
+            # A file from before the template carries none, and leaves this
+            # deployment's own alone rather than blanking it.
+            if settings.get("project_template") is not None:
+                connection.execute(
+                    "UPDATE settings SET project_template = ? WHERE id = 1",
+                    (settings["project_template"],))
 
         for project in payload.get("projects", []):
             connection.execute(
                 """INSERT INTO project (id, name, description, goal, start_date,
                                         velocity_override, stage, track, tier,
-                                        kind, owner, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                        kind, owner, notes, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     project["id"], project["name"], project.get("description", ""),
                     project.get("goal", ""),
@@ -1959,6 +2018,8 @@ def import_all(payload):
                     project.get("kind") or "",
                     # Anything before 13 named nobody.
                     project.get("owner") or "",
+                    # Anything from before notes existed had none.
+                    project.get("notes") or "",
                     # A version-9 file carries `draft_complete`. It is read and
                     # discarded rather than translated: the milestone list is
                     # what answers that question now, and inventing a checkpoint
