@@ -701,6 +701,15 @@ the text above, **the amendment wins** — the code follows the amendments.
     A write somebody presses for, on promotion's footing (non-negotiable 5) --
     nothing is split or sorted for them.
 
+    **The Goal is one hold, not one per box.** Every project save writes and
+    expects the whole goal, so per-box holds let two people type in two boxes
+    and handed the second a 409 that wiped their box. A caret in any box now
+    holds the Goal whole, and everyone else sees every box read-only. When a
+    Goal save is refused anyway (a race, or a Take), the boxes that person had
+    changed come back with their text and a "Not saved" line: leaving a Goal
+    box writes it over the stored goal knowingly, and **Keep theirs** drops it.
+    Never saved for them, never merged.
+
     **The template is guarded like a field.** Its editor states the template it
     opened with, and a save that finds another one stored is a 409 naming
     "Project template": nothing is written, the draft stays in the box, and a

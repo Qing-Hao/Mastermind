@@ -2477,6 +2477,12 @@ tr.is-sliding { position: relative; }
 .goal-part-extra .goal-part-label { color: #b45309; }
 /* Under an extra box: one button per template box to move its text into.
    Built per render, never toggled with `hidden`. */
+/* Under a box whose save was refused: the text is this person's draft, not
+   what is stored. Built per render, never toggled with `hidden`. */
+.goal-part-unsaved {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  margin-top: 6px; font-size: 12px; color: #b45309;
+}
 .goal-part-move {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
   margin-top: 8px; font-size: 12px; color: var(--muted);

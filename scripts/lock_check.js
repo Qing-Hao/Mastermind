@@ -138,7 +138,7 @@ function load() {
     undoRun, undoSprintEdit, redoSprintEdit, insertGridRow, adoptSprintBlocks,
     totalRow, columnTotal, totalMenuItems, addTotalRow, moveGridRow, editSprintCell,
     isShortCell, sprintOutline,
-    goalBoxes, composeGoal, carryGoalTyping,
+    goalBoxes, composeGoal, carryGoalTyping, keepGoalDraft, applyGoalDraft,
   };`;
 
   vm.runInContext(
@@ -669,6 +669,26 @@ function run() {
   const flattened = probe.carryGoalTyping(probe.goalBoxes("", "## Goal\nship it"),
     typing("objective", "half-typed"),
     probe.goalBoxes(TEMPLATE, "## Goal\nship it"));
+  // A refused Goal save: only the boxes this person changed come back, marked
+  // unsaved, over whatever the reload drew -- and a non-goal refusal keeps none.
+  state.settings = { project_template: TEMPLATE };
+  const loaded = { id: 3, goal: "## Goal\nship it" };
+  state.goalBoxes = probe.goalBoxes(TEMPLATE, loaded.goal);
+  state.goalBoxes.find((box) => box.key === "objective").body = "my objective";
+  probe.keepGoalDraft({ status: 409, detail: { fields: ["goal"] } }, loaded);
+  check("a refused goal save keeps only the box that was changed",
+    state.goalDraft && state.goalDraft.boxes.map((one) => one.key).join() === "objective",
+    JSON.stringify(state.goalDraft));
+  const reloaded = probe.goalBoxes(TEMPLATE, "## Goal\nship it\n\n## Objective\ntheirs");
+  probe.applyGoalDraft(reloaded, 3);
+  const mine = reloaded.find((box) => box.key === "objective");
+  check("the kept draft goes back into its box, marked unsaved, theirs remembered",
+    mine.body === "my objective" && mine.unsaved && mine.theirs === "theirs",
+    JSON.stringify(mine));
+  check("a draft is put back once", state.goalDraft === null);
+  probe.keepGoalDraft({ status: 409, detail: { fields: ["name"] } }, loaded);
+  check("a refusal about another field keeps no goal draft", state.goalDraft === null);
+
   check("typing survives the template losing its headings",
     probe.composeGoal(flattened).includes("half-typed")
       && probe.composeGoal(flattened).includes("ship it"), probe.composeGoal(flattened));

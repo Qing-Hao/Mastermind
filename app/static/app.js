@@ -251,6 +251,9 @@ let state = {
   // The Goal's boxes as last drawn, so a box's change can rewrite the whole
   // goal from all of them. See `renderGoalParts`.
   goalBoxes: [],
+  // A refused Goal save's typed boxes, put back by the next draw. See
+  // `keepGoalDraft`.
+  goalDraft: null,
   // `releases.json`, newest first. See `loadReleases`.
   releases: [],
   portfolio: null,
@@ -3701,6 +3704,69 @@ function goalMoveRow(fromKey, boxes) {
   return row;
 }
 
+// **A refused Goal save keeps what was typed** (review of PR 7, option B). The
+// 409 contract elsewhere is "nothing written, the reload shows theirs"; for the
+// Goal the reload also puts back each box this person had changed, marked as not
+// saved. It is never saved for them and never merged: leaving a Goal box writes
+// it over theirs knowingly, and Keep theirs drops it. The one hold on the whole
+// Goal makes this rare -- it needs a race, or a Take.
+function keepGoalDraft(failure, loaded) {
+  if (!failure || failure.status !== 409 || !loaded) return;
+  const stale = (failure.detail && failure.detail.fields) || [];
+  if (!stale.includes("goal")) return;
+  const template = (state.settings && state.settings.project_template) || "";
+  const before = new Map(goalBoxes(template, loaded.goal || "")
+    .map((box) => [box.key, String(box.body || "").trim()]));
+  const draft = state.goalBoxes
+    .filter((box) => !box.kept && String(box.body || "").trim() !== (before.get(box.key) || ""))
+    .map((box) => ({ key: box.key, label: box.label, earlier: Boolean(box.earlier),
+      plain: Boolean(box.plain), value: String(box.body || "") }));
+  state.goalDraft = draft.length ? { projectId: loaded.id, boxes: draft } : null;
+}
+
+// Put a kept draft into the boxes just drawn from the stored goal: a twin by
+// key, or a box of its own when the stored goal no longer has that heading.
+function applyGoalDraft(boxes, projectId) {
+  const draft = state.goalDraft;
+  if (!draft || draft.projectId !== projectId) return false;
+  state.goalDraft = null;
+  for (const one of draft.boxes) {
+    const twin = boxes.find((box) => !box.kept && box.key === one.key);
+    if (twin) {
+      Object.assign(twin, { theirs: twin.body, body: one.value, unsaved: true });
+    } else if (one.value.trim()) {
+      const earlier = one.earlier || one.plain;
+      const box = { key: one.key, label: earlier ? "Earlier goal" : one.label, hint: "",
+        body: one.value, extra: true, earlier, unsaved: true, theirs: "" };
+      if (earlier) boxes.unshift(box);
+      else boxes.push(box);
+    }
+  }
+  return true;
+}
+
+// The line under a box holding a refused draft, and its way back to theirs. The
+// box is looked up by key on click, not held: a redraw that keeps the same boxes
+// replaces the box objects under a note that stays on screen.
+function goalUnsavedNote(key, input) {
+  const note = element("div", "goal-part-unsaved");
+  note.appendChild(element("span", null,
+    "Not saved: the goal changed before yours landed. Leave the box to save "
+    + "yours over it."));
+  const theirs = element("button", "btn-ghost", "Keep theirs");
+  theirs.type = "button";
+  theirs.onclick = () => {
+    const box = state.goalBoxes.find((one) => one.key === key);
+    const stored = box ? box.theirs || "" : "";
+    if (box) Object.assign(box, { body: stored, unsaved: false });
+    input.value = stored;
+    delete input.dataset.unsaved;
+    note.remove();
+  };
+  note.appendChild(theirs);
+  return note;
+}
+
 // Draw the boxes into `#project-goal-parts` from the hidden `#project-goal`.
 // `templateText` is passed only by the template editor's live preview.
 function renderGoalParts(templateText) {
@@ -3714,6 +3780,9 @@ function renderGoalParts(templateText) {
     ?? (editing ? $("goal-template-text").value : null)
     ?? ((state.settings && state.settings.project_template) || "");
   const boxes = goalBoxes(template, $("project-goal").value);
+  // A refused save's draft forces a full draw, so each box it lands in gets its
+  // "Not saved" line.
+  const drafted = applyGoalDraft(boxes, project.id);
   // **The box being typed in never loses what is typed in it.** Every save of
   // any field on this card reloads the plan, and Tab from one box to the next
   // is exactly when that reload lands. When the boxes are the same boxes, only
@@ -3723,13 +3792,28 @@ function renderGoalParts(templateText) {
   // puts the caret back in it.
   const drawn = [...host.querySelectorAll(".goal-part-box")];
   const shown = boxes.filter((box) => !box.kept);
-  const same = drawn.length === shown.length
+  const same = !drafted && drawn.length === shown.length
     && shown.every((box, at) => drawn[at].dataset.goalKey === box.key
       && drawn[at].dataset.goalExtra === String(Boolean(box.extra)));
   if (same) {
     shown.forEach((box, at) => {
-      if (drawn[at] === document.activeElement) box.body = drawn[at].value;
-      else drawn[at].value = box.body;
+      // A refused draft outlives the redraws after it -- the reload its 409
+      // started is often followed by one that was held back while it was typed
+      // -- until it lands or Keep theirs drops it.
+      const node = drawn[at];
+      if (node.dataset.unsaved === "true") {
+        if (node.value.trim() === String(box.body || "").trim()) {
+          delete node.dataset.unsaved;
+          const note = node.parentElement && node.parentElement.querySelector(".goal-part-unsaved");
+          if (note) note.remove();
+        } else {
+          Object.assign(box, { theirs: box.body, body: node.value, unsaved: true });
+          node.onchange = node.onblur = goalPartChanged(box, node);
+          return;
+        }
+      }
+      if (node === document.activeElement) box.body = node.value;
+      else node.value = box.body;
       drawn[at].onchange = drawn[at].onblur = goalPartChanged(box, drawn[at]);
     });
     state.goalBoxes = boxes;
@@ -3764,11 +3848,9 @@ function renderGoalParts(templateText) {
     // empty rather than saying it twice.
     if (box.plain) input.placeholder = "What is this project actually for? What does success look like?";
     input.setAttribute("aria-label", box.label || "Goal");
-    // One hold per box, so two people can each be in their own part. The single
-    // box keeps the plain `goal` key it has always had. Four parts otherwise --
-    // `blameParts` reads them back to the goal's own history.
-    input.dataset.presence = presenceKey("project", project.id,
-      box.plain ? "goal" : `goal:${box.key}`);
+    // Not a presence key: the hold is the container's, the whole Goal. This only
+    // tells `restoreHeldField` which box to put the caret back in after a redraw.
+    input.dataset.focusKey = presenceKey("project", project.id, `goal:${box.key}`);
     input.dataset.goalKey = box.key;
     input.dataset.goalExtra = String(Boolean(box.extra));
     input.dataset.goalLabel = box.label;
@@ -3776,6 +3858,10 @@ function renderGoalParts(templateText) {
     input.dataset.goalPlain = String(Boolean(box.plain));
     input.onchange = input.onblur = goalPartChanged(box, input);
     part.appendChild(input);
+    if (box.unsaved) {
+      input.dataset.unsaved = "true";
+      part.appendChild(goalUnsavedNote(box.key, input));
+    }
     if (box.extra) part.appendChild(goalMoveRow(box.key, boxes));
     host.appendChild(part);
     // Carried typing whose caret did not come back with it -- `restoreHeldField`
@@ -3793,9 +3879,15 @@ function renderGoalParts(templateText) {
 // are not built by `fieldCell`, so presence has to be stamped here -- without it
 // a caret in the Goal box announces the view and no field, and two people rewrote
 // the same paragraph with nothing on screen to say so.
+//
+// **The Goal is one hold, on the boxes' container**, not one per box. Every
+// project save writes the whole goal and expects all of it, so two people in two
+// boxes was a 409 for whoever saved second (review of PR 7). A caret in any box
+// finds this key as its nearest `[data-presence]`, so the Goal is held whole;
+// the hidden `#project-goal` carries none, or it would be the node a hold drew on.
 const PROJECT_FIELDS = {
   "project-name": "name",
-  "project-goal": "goal",
+  "project-goal-parts": "goal",
   "project-notes": "notes",
   "project-start": "start_date",
   "project-stage": "stage",
@@ -14277,6 +14369,7 @@ function bindEvents() {
         body: JSON.stringify(fields),
       });
     } catch (failure) {
+      keepGoalDraft(failure, loaded);
       reportStaleWrite(failure);
     }
     await loadProjects();
@@ -14871,6 +14964,12 @@ function drawPresence() {
 // go to `editor.js`, which knows what a locked one refuses.
 function lockField(node) {
   node.classList.add("presence-locked");
+  // The Goal is held whole: every box and every Move button inside it.
+  if (node.matches(".goal-parts")) {
+    for (const box of node.querySelectorAll(".goal-part-box")) lockField(box);
+    for (const button of node.querySelectorAll("button")) button.disabled = true;
+    return;
+  }
   if (node.matches(".sprint-row, .sprint-cell-host")) setSprintLocked(node, true);
   else if (node.tagName === "SELECT") node.disabled = true;
   else node.readOnly = true;
@@ -14902,13 +15001,21 @@ function takeButton(input, user, note, cell) {
     // second way in. A field takes the caret directly; a block is left as it is,
     // so the take does not also decide where in the paragraph you meant to be.
     if (input.matches(".sprint-cell-host")) input.click();
-    else input.focus();
+    else if (input.matches(".goal-parts")) {
+      const first = input.querySelector(".goal-part-box");
+      if (first) first.focus();
+    } else input.focus();
   };
   return take;
 }
 
 function releaseField(node) {
   node.classList.remove("presence-locked");
+  if (node.matches(".goal-parts")) {
+    for (const box of node.querySelectorAll(".goal-part-box")) releaseField(box);
+    for (const button of node.querySelectorAll("button")) button.disabled = false;
+    return;
+  }
   if (node.matches(".sprint-row, .sprint-cell-host")) setSprintLocked(node, false);
   else if (node.tagName === "SELECT") node.disabled = false;
   else node.readOnly = false;
@@ -15046,11 +15153,6 @@ function blameKey(entity, id) {
 // sprint cell, which carries a row and a column too.
 function blameParts(node) {
   const parts = (node.dataset.presence || "").split(":");
-  // One box of a templated goal, `project:id:goal:part`: its history is the
-  // goal's, which is one stored field however many boxes draw it.
-  if (parts.length === 4 && parts[0] === "project" && parts[2] === "goal") {
-    return { entity: "project", id: parts[1], field: "goal" };
-  }
   if (parts.length !== 3 || !BLAME_ENTITIES.includes(parts[0])) return null;
   return { entity: parts[0], id: parts[1], field: parts[2] };
 }

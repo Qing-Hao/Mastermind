@@ -10,7 +10,7 @@
         },
         {
           "title": "The goal follows a template",
-          "text": "Goal, Objective and Success criteria, one box each. Edit template, under the boxes, changes them for every project. A goal written before keeps its text in its own box, with buttons to move it into Goal, Objective or Success criteria. If two people save the template at once, the second is told rather than overwriting the first.",
+          "text": "Goal, Objective and Success criteria, one box each. Edit template, under the boxes, changes them for every project. A goal written before keeps its text in its own box, with buttons to move it into Goal, Objective or Success criteria. If two people save the template at once, the second is told rather than overwriting the first. While someone is typing in a goal, its boxes are read-only for everyone else.",
           "how": true
         },
         {
