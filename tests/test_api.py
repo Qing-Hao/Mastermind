@@ -1702,6 +1702,37 @@ def test_migrate_adds_notes_and_the_default_template_to_an_older_file(tmp_path):
         db.set_db_path(db.DEFAULT_DB_PATH)
 
 
+def test_no_last_column_sits_under_a_comment_with_a_comma(tmp_path):
+    """SQLite 3.45 and older cut a last column's DROP COLUMN at a comma inside the
+    comment above it, and the rewrite fails with "incomplete input". The Docker
+    image ships 3.40, so a migration dropping such a column would fail at
+    startup there. Newer SQLite is immune, which is why this reads the text
+    rather than trying the drop."""
+    try:
+        db.set_db_path(str(tmp_path / "fresh.db"))
+        db.init_db()
+        offenders = []
+        with db.connect() as connection:
+            tables = connection.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'table' "
+                "AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").fetchall()
+            for name, sql in tables:
+                last = connection.execute(f"PRAGMA table_info({name})").fetchall()[-1][1]
+                lines = sql.splitlines()
+                where = max(index for index, line in enumerate(lines)
+                            if re.match(rf"\s*{re.escape(last)}\s", line))
+                above = where - 1
+                while above >= 0 and lines[above].strip().startswith("--"):
+                    if "," in lines[above]:
+                        offenders.append(f"{name}.{last}")
+                        break
+                    above -= 1
+        assert offenders == [], (
+            "move the comment above CREATE TABLE, as `phase` does: " + ", ".join(offenders))
+    finally:
+        db.set_db_path(db.DEFAULT_DB_PATH)
+
+
 # --- the planned stage ------------------------------------------------------
 
 

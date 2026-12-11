@@ -35,6 +35,13 @@ def sql_text(value):
 
 
 SETTINGS_TABLE = """
+-- `project_template` (the last column) holds the headings every project's Goal
+-- is drawn as -- see `DEFAULT_PROJECT_TEMPLATE`. Not secret and not
+-- deployment-only, so it has no private prefix and travels in `/api/export` with
+-- the dataset. Its comment sits up here, not beside it: on SQLite 3.45 and older
+-- (the Docker image ships 3.40), DROP COLUMN on a table's last column breaks if
+-- a comment directly above that column contains a comma. See `phase`, and the
+-- test `test_no_last_column_sits_under_a_comment_with_a_comma`.
 CREATE TABLE IF NOT EXISTS settings (
     id                                INTEGER PRIMARY KEY CHECK (id = 1),
     default_velocity_points_per_sprint INTEGER NOT NULL DEFAULT 20,
@@ -84,10 +91,6 @@ CREATE TABLE IF NOT EXISTS settings (
     -- `/api/export`, so a column would carry the feature into a deployment that
     -- was never meant to reach the internet.
     issues_repos                      TEXT    NOT NULL DEFAULT '',
-    -- The headings every project's Goal is drawn as -- see
-    -- `DEFAULT_PROJECT_TEMPLATE`. Not secret and not deployment-only, so it has
-    -- no private prefix and travels in `/api/export` with the dataset. This is
-    -- the last column, so no comment may sit after it: see `phase`.
     project_template                  TEXT    NOT NULL DEFAULT {project_template}
 );
 """.format(project_template=sql_text(DEFAULT_PROJECT_TEMPLATE))
