@@ -1840,7 +1840,7 @@ def test_open_phases_are_listed_once_every_checkpoint_is_reached():
     assert [row["unnamed"] for row in left] == [False, True]
 
 
-# --- commitments: reasons, baselines, actual dates (amendment 14) ------------
+# --- commitments: reasons, baselines, actual dates (amendment 15) ------------
 
 from app.validation import (  # noqa: E402 -- grouped with the tests that use them
     actual_on_close,
@@ -1930,7 +1930,7 @@ def test_variance_reads_slip_and_lateness_against_the_promise():
     assert date_variance("2026-01-16", "2026-01-16", "") == {"slip": 0, "late": None}
 
 
-# --- the year review (PROMPT.md amendment 15) ----------------------------------
+# --- the year review (PROMPT.md amendment 16) ----------------------------------
 
 from app.validation import (  # noqa: E402 -- grouped with the tests that use them
     REVIEW_INTERRUPT,

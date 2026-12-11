@@ -116,7 +116,7 @@ put FR-13 above FR-12, and both are built and gone from this table.
 paragraph, and **FR-19 goes first**: FR-1 writes down that SP and `effort_points`
 are one currency, and that is worth stating about numbers that mean something.
 Everything else is P3 — blocked on evidence (FR-3, FR-4, FR-5). *(FR-6,
-slippage memory, was built on 2026-12-08 as PROMPT.md amendment 14.)*
+slippage memory, was built on 2026-12-08 as PROMPT.md amendment 15.)*
 
 **FR-23's other half is built.** It arrived on 2026-08-24 as one request and was
 split in two, because the two halves are different kinds of question: a gesture
@@ -150,7 +150,7 @@ FR-23 ──> a decision  the brief, not the code — and then a store
 ```
 
 - **FR-23 blocks on the brief, then on a store.** FR-6 was the other half of
-  that store and is built (amendment 14: `item_version.reason`, the baseline
+  that store and is built (amendment 15: `item_version.reason`, the baseline
   columns) -- FR-23 should read what is there before inventing its own.
 
 - **Everything built is on `main`, and nothing left here opens a file.** FR-1 is

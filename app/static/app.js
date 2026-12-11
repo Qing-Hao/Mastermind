@@ -126,7 +126,7 @@ const KIND_LEGEND = [
   ["", "nobody has said yet"],
 ];
 
-// **Kinds are open since amendment 13**: the six above are the baseline every
+// **Kinds are open since amendment 14**: the six above are the baseline every
 // picker offers, and any other word the team types is a kind the way a new
 // track is. These three read a kind nobody wrote a label for -- the word itself
 // is the label, and its first four letters are the tag, which `kindTagWidth`
@@ -238,7 +238,7 @@ let state = {
   // no cache here to invalidate -- `refreshView` asks the hosts again on every
   // visit to the tab. `enabled` comes from `/api/issues/config` at boot and is
   // what unhides the tab; with the feature off nothing below ever runs.
-  // The year review (PROMPT.md amendment 15): which year and whose, and the last
+  // The year review (PROMPT.md amendment 16): which year and whose, and the last
   // answer. Held only to draw; every visit asks again, because the figures are
   // derived from files edited outside the app.
   review: { subject: "team", year: new Date().getFullYear(), data: null, ai: null, asked: 0 },
@@ -329,7 +329,7 @@ let state = {
   // Which kinds the map **hides**, kept across re-renders and tab switches, gone
   // on a reload. A way of looking, not a setting. Held as the hidden ones rather
   // than the shown ones (as `mapTiers` is) since kinds went open in amendment
-  // 13: a kind somebody types after the page loaded must start out drawn, and a
+  // 14: a kind somebody types after the page loaded must start out drawn, and a
   // set of shown kinds would have hidden it by never having heard of it.
   mapKindsHidden: new Set(),
   // Which rungs of the ladder the map draws, holding the ones **shown** exactly
@@ -555,7 +555,7 @@ function goToSignIn() {
   location.href = "/auth/signin?next=" + encodeURIComponent(here);
 }
 
-// --- asking why a promise moved (amendment 14) ---------------------------------
+// --- asking why a promise moved (amendment 15) ---------------------------------
 //
 // One dialog for every write the server refuses for want of a reason. Built on
 // first use rather than in index.html, because it belongs to `api()` and not to
@@ -655,7 +655,7 @@ async function api(path, options = {}) {
     // editor's 409 carries the file's mtime beside its message. So the Error
     // keeps both -- `message` for the callers that only show it, `status` and
     // `detail` for the one that has to act on which failure this was.
-    // Amendment 14: a committed date moves only with a reason. The server says
+    // Amendment 15: a committed date moves only with a reason. The server says
     // so with `needs_reason`; this asks once and sends the same write again
     // with the reason on it, so every control that can move a date -- the
     // table, a bar dragged on the Portfolio, the project form -- asks the same
@@ -2321,7 +2321,7 @@ const VIEW_TITLE = {
   // empty view and the tab beside it stays hidden, which is the honest answer:
   // the page exists in this build and this deployment does not serve it.
   issues: "Issues",
-  // Hidden: no tab names it. Reached by `#/review` only (amendment 15).
+  // Hidden: no tab names it. Reached by `#/review` only (amendment 16).
   review: "Year review",
 };
 
@@ -4674,7 +4674,7 @@ function phaseRow(phase, warned) {
   return { line: row, grip, extra: isOpen ? deliverableRow(phase) : null };
 }
 
-// --- the promise and the delivery (amendment 14) ------------------------------
+// --- the promise and the delivery (amendment 15) ------------------------------
 //
 // Under a phase's end, or beside a checkpoint: the promised day when the plan
 // has moved off it, and the day it was actually finished once it is. Read off
@@ -5378,7 +5378,7 @@ async function applyShift() {
         days: offer.days,
         replace,
         items: chosen.map((item) => ({ kind: item.kind, id: item.id, expect: item.from })),
-        // The edited phase carries the real explanation (amendment 14); the
+        // The edited phase carries the real explanation (amendment 15); the
         // rows that followed it say which edit they followed.
         reason: `Moved with “${offer.phaseName || "the edited phase"}”`,
       }),
@@ -6708,7 +6708,7 @@ async function undoPlacement() {
         body: JSON.stringify({
           start_date: "",
           expect: { start_date: (last.placements || {})[phaseId] },
-          // Amendment 14: clearing a committed date needs a reason, and this
+          // Amendment 15: clearing a committed date needs a reason, and this
           // one is the Undo that was pressed.
           reason: "Undid a placement on the Portfolio",
         }),
@@ -8403,7 +8403,7 @@ registerCellMention(personMenuEntries);
 
 // --- the Status column offers what has been typed before ------------------------
 //
-// PROMPT.md amendment 15. The year review counts a row once its Status reads
+// PROMPT.md amendment 16. The year review counts a row once its Status reads
 // done, so the column picks like a track: every value already written in a
 // Status cell of any sprint file, most used first, with a dot saying whether the
 // word counts as done. Anything typed is still allowed -- the list is a memory of
@@ -12271,7 +12271,7 @@ const findLevel = (tree, path) => {
 const canonicalTrack = (raw) =>
   trackPath(raw).join(` ${SUBTRACK_SEPARATOR} `);
 
-// The same picker, flat, for Kind (amendment 13). A kind does not nest, so a
+// The same picker, flat, for Kind (amendment 14). A kind does not nest, so a
 // slash is dropped rather than read as a level; it is lower-cased because the
 // grouping key is the raw string and "Ops" beside "ops" would be two kinds --
 // `main.clean_kind` does the same on the way in. The six baseline kinds are
@@ -13845,7 +13845,7 @@ function drawSprintIssueList() {
 
 // --- the year review -----------------------------------------------------------
 //
-// PROMPT.md amendment 15. One hidden page for the team and for each person,
+// PROMPT.md amendment 16. One hidden page for the team and for each person,
 // reached by `#/review/<who>/<year>` and named in no menu. Everything drawn here
 // is `/api/review`'s, which derives it on every read; the page computes nothing
 // it could disagree with the server about. The AI box is its own request, so the

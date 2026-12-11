@@ -55,7 +55,7 @@ services:
       # row travels in /api/export, so a column would carry the one feature that
       # reaches off this machine into a deployment that never meant to.
       MASTERMIND_ISSUES: ${MASTERMIND_ISSUES:-}
-      # The year review's AI suggestions (PROMPT.md amendment 15). Unset means the
+      # The year review's AI suggestions (PROMPT.md amendment 16). Unset means the
       # AI box says it is off and the rest of the page works. Environment-only and
       # never a column, for the reason the sign-in secrets are not exported: it is
       # a key. The figures of the page -- names, projects, reasons -- are what is

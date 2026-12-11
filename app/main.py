@@ -901,7 +901,7 @@ class SettingsIn(BaseModel):
     sprint_length_days: int | None = None
     v1_tolerance_pct: float | None = None
     department_name: str | None = None
-    # The year review's two yardsticks (amendment 15). Bounded so a typo cannot
+    # The year review's two yardsticks (amendment 16). Bounded so a typo cannot
     # make every project big or a review worth a sprint.
     review_big_points: int | None = Field(default=None, ge=1, le=10000)
     review_credit: float | None = Field(default=None, ge=0, le=100)
@@ -957,7 +957,7 @@ class ProjectPatch(BaseModel):
     owner: str | None = None
     expect: Expectation = None
     # Why, when this write moves a committed date or takes the project back to
-    # an idea. Required then, ignored by nothing: amendment 14.
+    # an idea. Required then, ignored by nothing: amendment 15.
     reason: str | None = None
 
 
@@ -997,7 +997,7 @@ class PhasePatch(BaseModel):
     sort_order: int | None = None
     challenge: str | None = None
     # The day it was actually finished. Set to today by the status write that
-    # closes the phase; sent explicitly only to correct it. Amendment 14.
+    # closes the phase; sent explicitly only to correct it. Amendment 15.
     delivered_on: str | None = None
     expect: Expectation = None
     reason: str | None = None
@@ -1029,7 +1029,7 @@ class ShiftIn(BaseModel):
     order: list[ShiftOrder] = []
     # On a committed project the shift moves promised dates, so it carries a
     # reason too. The page sends one naming the edit it followed -- the edited
-    # phase holds the real explanation (amendment 14).
+    # phase holds the real explanation (amendment 15).
     reason: str | None = None
 
 
@@ -1201,7 +1201,7 @@ def with_end_date(phase):
         "last_weekday": last.isoformat() if last else UNSCHEDULED,
         "scheduled": end is not None,
         # Against the promise: `slip` how far the due day has moved, `late` how
-        # far the delivery landed from it. Display only -- amendment 14.
+        # far the delivery landed from it. Display only -- amendment 15.
         "variance": phase_variance(phase),
     }
 
@@ -1262,7 +1262,7 @@ def clean_tier(value):
 def clean_kind(value):
     """Tidy what sort of work a project is into the one spelling it is grouped by.
 
-    **Open since 2026-12-08** (PROMPT.md amendment 13). It used to refuse
+    **Open since 2026-12-08** (PROMPT.md amendment 14). It used to refuse
     anything outside `db.KINDS`; the team now names its own kinds the way it
     names tracks, and `db.KINDS` is the baseline the picker always offers rather
     than the whole vocabulary. So this tidies instead of refusing: whitespace
@@ -1310,7 +1310,7 @@ def clean_challenge(value):
     return (value or "").strip()
 
 
-# --- reasons for moving a promise (PROMPT.md amendment 14) -------------------
+# --- reasons for moving a promise (PROMPT.md amendment 15) -------------------
 
 # A sentence or a short paragraph. Long enough to say what happened and who
 # agreed; short enough that it reads on a hover tip.
@@ -1332,7 +1332,7 @@ def clean_reason(value):
 def require_reason(fields, reason):
     """Refuse a write that moves a committed date without saying why.
 
-    **Non-negotiable 2's third refusal**, added deliberately by amendment 14:
+    **Non-negotiable 2's third refusal**, added deliberately by amendment 15:
     the requester chose a required reason over an optional one. It refuses a
     write that is missing a sentence, never one whose dates are inconvenient --
     any date at all is accepted once the reason is there. `needs_reason` is what
@@ -2955,7 +2955,7 @@ def list_sprint_links():
 def list_sprint_statuses():
     """Every value written in a Status cell of any sprint file, most used first.
 
-    The Status column's picker (PROMPT.md amendment 15): a memory of what the
+    The Status column's picker (PROMPT.md amendment 16): a memory of what the
     team has typed, never a vocabulary -- anything else typed is still a status.
     Spellings that differ only in case or spacing are one value, shown the way it
     was written most often. `state` is `task_state`'s reading, so the picker can
@@ -3192,7 +3192,7 @@ def read_workload():
 
 # --- the year review -------------------------------------------------------------
 #
-# PROMPT.md amendment 15. One hidden page (`#review`, in no menu) with a Team /
+# PROMPT.md amendment 16. One hidden page (`#review`, in no menu) with a Team /
 # person picker. Everything is derived on read from the plan and the sprint files;
 # nothing is stored, and the page answers identically for anybody who opens it --
 # the same footing as `/api/workload`. The arithmetic is `validation.review_*`;
@@ -4212,7 +4212,7 @@ def rebaseline_project(request: Request, project_id: int, body: Rebaseline):
     by whoever can change them. Every phase and checkpoint takes its current
     dates as its baseline (an undated one is cleared), each row logged with the
     reason, and the project logs one `baseline` row of its own so its history
-    says that the promise was reset, when, by whom and why. Amendment 14.
+    says that the promise was reset, when, by whom and why. Amendment 15.
     """
     require_project(project_id)
     reason = clean_reason(body.reason)
@@ -4240,7 +4240,7 @@ def edit_project(request: Request, project_id: int, body: ProjectPatch):
     # row keeps its id, goal and anything else already written against it.
     if "stage" in fields:
         fields["stage"] = clean_stage(fields["stage"])
-    # Amendment 14: a committed start date moves only with a reason, and so
+    # Amendment 15: a committed start date moves only with a reason, and so
     # does the project itself going back to an idea -- that is the door the
     # sticky baseline exists to close, so it is not left unexplained either.
     needed = reason_needed_for("project", project["stage"], project, fields)

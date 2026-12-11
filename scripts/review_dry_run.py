@@ -4,7 +4,7 @@
     .\\.venv\\Scripts\\python.exe scripts\\review_dry_run.py --year 2026 --data data\\roadmap.db --sprints sprints
     .\\.venv\\Scripts\\python.exe scripts\\review_dry_run.py --people "QingHao, Bernard"
 
-PROMPT.md amendment 15. The review page reads conventions out of files people
+PROMPT.md amendment 16. The review page reads conventions out of files people
 typed by hand -- a Status that says exactly `Done`, a PIC cell naming somebody the
 directory knows, a split that adds up to 100% -- and a convention that is not
 followed fails *quietly*: the row just does not count. This prints, for one year,

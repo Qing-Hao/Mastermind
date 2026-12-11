@@ -1741,7 +1741,7 @@ TASK_OPEN = "open"
 # Status cell reading "Blocked on Done-ness" is one person's note, not two
 # states. Anything unrecognised -- including empty -- reads as open, which is the
 # honest default: nothing in the file said the work was finished.
-# `finished` joined on 2026-12-08 (PROMPT.md amendment 15): the team writes it,
+# `finished` joined on 2026-12-08 (PROMPT.md amendment 16): the team writes it,
 # and the year review counts a row only once its Status reads done.
 DONE_WORDS = ("done", "complete", "completed", "closed", "shipped", "finished")
 BLOCKED_WORDS = ("blocked", "on hold", "waiting", "paused")
@@ -1785,13 +1785,13 @@ def task_tally(rows):
 
 # --- commitments: reasons, baselines, actual dates ---------------------------
 #
-# PROMPT.md amendment 14. Once a project is committed, its dates are a promise,
+# PROMPT.md amendment 15. Once a project is committed, its dates are a promise,
 # and moving one needs a sentence saying why. The baseline is the promise as it
 # stood when made; the actual date is when the thing was finished. Every function
 # here is pure -- the routes read the rows and today and hand them in.
 #
 # **Nothing here moves a date.** The reason check refuses a write that lacks a
-# sentence (non-negotiable 2's third refusal, amendment 14); the baseline fill
+# sentence (non-negotiable 2's third refusal, amendment 15); the baseline fill
 # copies dates that already exist; the actual date is today only when somebody
 # ticks something done today. Non-negotiable 1 is untouched.
 
@@ -1948,7 +1948,7 @@ def milestone_variance(milestone):
 
 # --- the year review ----------------------------------------------------------
 #
-# PROMPT.md amendment 15. What a person owned and did in a calendar year, and
+# PROMPT.md amendment 16. What a person owned and did in a calendar year, and
 # what the team achieved, worked out on every read from the plan and the sprint
 # files. **Nothing here is stored and nothing here writes.** The functions take
 # rows that `main.py` has already read -- the sprint files parsed into rows, the
@@ -1960,7 +1960,7 @@ def milestone_variance(milestone):
 # or small. A sprint row's SP is *what happened*, and it counts only when the
 # row's Status reads done -- `task_state`, the same reading the task bell uses.
 #
-# What this deliberately overturns, each named in amendment 15: points summed
+# What this deliberately overturns, each named in amendment 16: points summed
 # across sprint files (non-negotiable 8, amendment 11), counting by owner
 # (amendment 10), a page about one person (amendment 6), and a list that reads
 # version rows (amendment 8). What it keeps: nothing below derives a stage, a
@@ -2280,7 +2280,7 @@ def promise_check(baseline, planned, actual):
     """How a delivery compares with what was promised: `{"late", "against"}`.
 
     Against the baseline when there is one (`against = "promise"`). A row made
-    before baselines existed (amendment 14) has none, so it falls back to the
+    before baselines existed (amendment 15) has none, so it falls back to the
     plan's current date and says so (`against = "plan"`) -- that reading is
     weaker, because the plan may have moved to meet the delivery. `late` is days,
     positive late and negative early; None while not delivered or with nothing
@@ -2302,7 +2302,7 @@ def project_delivery(milestones):
 
     Delivered means every checkpoint is reached -- the reading `project_stage`
     already uses for `done` -- and the day is the latest `achieved_on`. A project
-    whose checkpoints were reached before amendment 14 recorded the day is
+    whose checkpoints were reached before amendment 15 recorded the day is
     delivered with `on = ''`, and the page lists it apart rather than placing it
     in a month nobody recorded.
     """

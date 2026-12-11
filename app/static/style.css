@@ -1575,7 +1575,7 @@ td.presence-held:has(.presence-take:not([hidden])) input { padding-right: 78px; 
   overflow-wrap: anywhere;
 }
 
-/* --- why a promise moved (amendment 14) -------------------------------------
+/* --- why a promise moved (amendment 15) -------------------------------------
    A native <dialog>, so the browser owns the backdrop, the focus trap and Esc.
    Nothing toggles it with `hidden` -- `showModal`/`close` do -- so the
    `display` the open state needs is set only under `[open]`. */
@@ -1934,7 +1934,7 @@ td input { width: 100%; min-width: 80px; }
   margin-right: 8px;
 }
 
-/* --- the year review (PROMPT.md amendment 15) ----------------------------------
+/* --- the year review (PROMPT.md amendment 16) ----------------------------------
    A hidden page: no tab. Chrome only here -- tiles, cards, tables, the AI box.
    The two bar colours are data and sit with the chart rules at the end. The
    on-time green and late red are the stage ramp's own, spent the way the
@@ -6783,7 +6783,7 @@ body.resizing-column { cursor: col-resize; user-select: none; }
 @media (prefers-reduced-motion: reduce) {
   .track-picker::after, .owner-picker::after { transition: none; }
 }
-/* The year review's per-sprint bars (amendment 15). Data: product work and
+/* The year review's per-sprint bars (amendment 16). Data: product work and
    platform work, the two kinds of SP the page keeps apart. */
 .review-bar-product { fill: #4f46e5; background: #4f46e5; }
 .review-bar-platform { fill: #0d9488; background: #0d9488; }

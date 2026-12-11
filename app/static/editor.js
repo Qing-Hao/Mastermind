@@ -2338,7 +2338,7 @@ function paintCellHost(host, grid, r, column) {
 // A check is handed the column's header and the cell's text and answers with a
 // sentence or nothing; a column menu is handed the header and what is typed and
 // answers with entries that replace the whole cell. `app.js` registers a check on
-// the PIC column and a menu on the Status column (PROMPT.md amendment 15).
+// the PIC column and a menu on the Status column (PROMPT.md amendment 16).
 const CELL_CHECKS = [];
 
 function registerCellCheck(check) {

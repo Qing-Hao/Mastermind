@@ -1,4 +1,4 @@
-"""AI review suggestions for the year review page. PROMPT.md amendment 15.
+"""AI review suggestions for the year review page. PROMPT.md amendment 16.
 
 **Reads the page's own figures and says what it notices.** The review payload is
 cut down to its numbers and names (`review_digest`), sent to an OpenAI-compatible
