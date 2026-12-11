@@ -106,6 +106,8 @@ from app.validation import (
     phase_variance,
     reason_needed_for,
     same_stored_value,
+    strip_followed_mark,
+    FOLLOWED_MARK,
     uncommit_needs_reason,
     DATED_FIELDS,
 )
@@ -1028,8 +1030,11 @@ class ShiftIn(BaseModel):
     # never sends both.
     order: list[ShiftOrder] = []
     # On a committed project the shift moves promised dates, so it carries a
-    # reason too. The page sends one naming the edit it followed -- the edited
-    # phase holds the real explanation (amendment 15).
+    # reason. The banner sends `follows`, the phase whose edit it follows: when
+    # that edit was itself saved with a reason, the server writes the followers'
+    # reason (`followed_reason`) and nobody is asked twice. Otherwise -- and for
+    # Undo, which sends no `follows` -- `reason` is required (amendment 15).
+    follows: int | None = None
     reason: str | None = None
 
 
@@ -1319,7 +1324,9 @@ REASON_MAX_LENGTH = 500
 
 def clean_reason(value):
     """A reason as stored: trimmed, inner whitespace kept, length-checked."""
-    text = str(value or "").strip()
+    # The follow mark is the server's to write (see `followed_reason`); typed,
+    # it would pass a reason off as a follow, so it is taken off.
+    text = strip_followed_mark(value)
     if len(text) > REASON_MAX_LENGTH:
         raise HTTPException(
             status_code=422,
@@ -1368,6 +1375,28 @@ def fill_empty_baselines(project_id, author="", reason=""):
     baselines = [(kind, row["id"], baseline_of(kind, row)) for kind, row in rows
                  if not has_baseline(kind, row) and any(baseline_of(kind, row).values())]
     return db.set_baselines(project_id, baselines, author=author, reason=reason)
+
+
+def followed_reason(project_id, phase_id):
+    """The reason for items moved after `phase_id`'s edit, or '' if it gave none.
+
+    Only when the phase is this project's and the newest change to its dates
+    was saved with a reason: then that edit explains the move, and the
+    followers say which edit they followed, under `FOLLOWED_MARK`. Anything
+    else -- no phase, a first dating that needed no reason -- returns '' and
+    the caller asks for one.
+    """
+    if not phase_id:
+        return ""
+    phase = db.get_phase(phase_id)
+    if not phase or phase["project_id"] != project_id:
+        return ""
+    newest = max((row for field, row in db.blame("phase", [phase_id]).get(phase_id, {}).items()
+                  if field in ("start_date", "duration_weeks")),
+                 key=lambda row: row["at"], default=None)
+    if not newest or not str(newest.get("reason") or "").strip():
+        return ""
+    return f"{FOLLOWED_MARK}Moved with \u201c{phase['name']}\u201d"
 
 
 def require_project(project_id):
@@ -4168,8 +4197,11 @@ def apply_shift(request: Request, project_id: int, body: ShiftIn):
     reason = clean_reason(body.reason)
     # Every item here is dated (an undated one is refused below), so on a
     # committed project every one of them is a promise moving.
-    if body.days and body.items:
-        require_reason(["shift"] if is_committed(project["stage"]) else [], reason)
+    if body.days and body.items and is_committed(project["stage"]):
+        followed = followed_reason(project_id, body.follows)
+        if followed:
+            reason = followed
+        require_reason(["shift"], reason)
     moves = []
     for item in body.items if body.days else []:
         expected = clean_date(item.expect)
@@ -4288,6 +4320,11 @@ def add_phase(request: Request, project_id: int, body: PhaseIn):
     )
     # A phase dated at birth on a committed project is a promise made now.
     first = baseline_fill("phase", project["stage"], {}, phase) if phase else {}
+    # One created already done was finished today, as far as anybody has said.
+    if phase:
+        actual = actual_on_close(False, phase["status"] == "done", "", date.today())
+        if actual:
+            first["delivered_on"] = actual
     if phase and first:
         phase = db.update_phase(phase["id"], first, author=author)
     announce_roadmap()
@@ -4307,7 +4344,7 @@ def edit_phase(request: Request, phase_id: int, body: PhasePatch):
     if "delivered_on" in fields:
         fields["delivered_on"] = clean_date(fields["delivered_on"])
     stage = require_project(phase["project_id"])["stage"]
-    require_reason(reason_needed_for("phase", stage, phase, fields), reason)
+    require_reason(reason_needed_for("phase", stage, phase, fields, date.today()), reason)
     if moves_a_date("phase", phase, fields):
         fields.update(baseline_fill("phase", stage, phase, {**phase, **fields}))
     # Closing writes the day it closed; reopening clears it. An explicit
@@ -4458,6 +4495,10 @@ def add_milestone(request: Request, project_id: int, body: MilestoneIn):
         achieved=body.achieved,
     )
     first = baseline_fill("milestone", project["stage"], {}, milestone) if milestone else {}
+    if milestone:
+        actual = actual_on_close(False, bool(milestone["achieved"]), "", date.today())
+        if actual:
+            first["achieved_on"] = actual
     if milestone and first:
         milestone = db.update_milestone(milestone["id"], first, author=author)
     announce_roadmap()
@@ -4481,7 +4522,7 @@ def edit_milestone(request: Request, milestone_id: int, body: MilestonePatch):
     if "achieved_on" in fields:
         fields["achieved_on"] = clean_date(fields["achieved_on"])
     stage = require_project(milestone["project_id"])["stage"]
-    require_reason(reason_needed_for("milestone", stage, milestone, fields), reason)
+    require_reason(reason_needed_for("milestone", stage, milestone, fields, date.today()), reason)
     if moves_a_date("milestone", milestone, fields):
         fields.update(baseline_fill("milestone", stage, milestone,
                                     {**milestone, **fields}))

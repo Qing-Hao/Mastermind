@@ -6920,8 +6920,13 @@ def test_closing_a_phase_records_the_day_and_reopening_clears_it(client):
     closed = client.put(f"/api/phases/{phase['id']}", json={"status": "done"}).json()
     assert closed["delivered_on"] == date.today().isoformat()
 
-    corrected = client.put(f"/api/phases/{phase['id']}",
-                           json={"delivered_on": "2026-01-20"}).json()
+    # Correcting the recorded day moves the comparison with the promise, so on
+    # a committed project it needs a reason like a planned date does.
+    refused = client.put(f"/api/phases/{phase['id']}", json={"delivered_on": "2026-01-20"})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["fields"] == ["delivered_on"]
+    corrected = client.put(f"/api/phases/{phase['id']}", json={
+        "delivered_on": "2026-01-20", "reason": "Ticked late; it shipped on the 20th"}).json()
     assert corrected["variance"]["late"] == 4  # due Fri 16 Jan, done Tue 20th
 
     reopened = client.put(f"/api/phases/{phase['id']}", json={"status": "in_progress"})
@@ -6936,8 +6941,8 @@ def test_reaching_a_checkpoint_records_the_day(client):
     reached = client.put(f"/api/milestones/{milestone['id']}",
                          json={"achieved": True}).json()
     assert reached["achieved_on"] == date.today().isoformat()
-    early = client.put(f"/api/milestones/{milestone['id']}",
-                       json={"achieved_on": "2026-02-27"}).json()
+    early = client.put(f"/api/milestones/{milestone['id']}", json={
+        "achieved_on": "2026-02-27", "reason": "Reached on the 27th; ticked today"}).json()
     assert early["variance"]["late"] == -3
 
 
@@ -6974,8 +6979,8 @@ def test_rebaseline_resets_the_promise_only_with_a_reason(client):
 def test_promises_and_deliveries_survive_a_round_trip(client):
     project = make_project(client)
     phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
-    client.put(f"/api/phases/{phase['id']}", json={"status": "done",
-                                                    "delivered_on": "2026-01-15"})
+    client.put(f"/api/phases/{phase['id']}", json={
+        "status": "done", "delivered_on": "2026-01-15", "reason": "Finished on the 15th"})
     exported = client.get("/api/export").json()
     assert exported["version"] == 15
     assert client.post("/api/import", json=exported).status_code == 200
@@ -7087,7 +7092,8 @@ def test_delivery_and_slips_with_their_reasons(client, sprints):
                        json={"target_date": "2026-04-03", "reason": "Vendor keys arrived late"})
     assert moved.status_code == 200
     client.put(f"/api/milestones/{gate['id']}",
-               json={"achieved": True, "achieved_on": "2026-04-06"})
+               json={"achieved": True, "achieved_on": "2026-04-06",
+                     "reason": "Went live on the 6th"})
 
     review = client.get("/api/review?year=2026").json()
     assert review["delivered"]["count"] == 1
@@ -7095,13 +7101,14 @@ def test_delivery_and_slips_with_their_reasons(client, sprints):
     assert (delivered["delivered_on"], delivered["delivered_late"]) == ("2026-04-06", 10)
     assert delivered["delivered_against"] == "promise"
     assert review["checkpoints"]["late"] == 1
+    # The back-dated tick needed a reason (amendment 15), and is listed too.
     assert [(one["item"], one["days"], one["reason"]) for one in review["slips"]] == [
-        ("Go-live", 7, "Vendor keys arrived late")]
+        ("Go-live", 7, "Vendor keys arrived late"), ("Go-live", None, "Went live on the 6th")]
     assert review["kinds"] == [{"kind": "feature", "count": 1}]
 
     mine = client.get("/api/review?year=2026&subject=QingHao").json()
     assert mine["owned"]["delivered"] == 1
-    assert len(mine["slips"]) == 1
+    assert len(mine["slips"]) == 2
 
 
 def test_the_review_settings_travel_in_the_export(client):
@@ -7133,3 +7140,61 @@ def test_the_status_picker_offers_what_the_files_already_say(client, sprints):
     assert by_value["finished"]["state"] == "done"
     assert by_value["development"]["count"] == 2
     assert all(one["value"] != "" for one in statuses)
+
+
+# --- follow-ups from the review of #8, 2026-12-11 ------------------------------
+
+def test_items_that_follow_a_reasoned_edit_say_so_without_asking_again(client):
+    project, design, build, milestone = shift_setup(client)
+    assert client.put(f"/api/phases/{design['id']}", json={
+        "duration_weeks": 3, "reason": "Scope grew"}).status_code == 200
+    items = [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"},
+             {"kind": "milestone", "id": milestone["id"], "expect": "2026-12-21"}]
+    assert client.post(f"/api/projects/{project['id']}/shift", json={
+        "days": 7, "items": items, "follows": design["id"]}).status_code == 200
+    tip = client.get(f"/api/versions/phase/{build['id']}",
+                     params={"field": "start_date"}).json()["rows"][0]
+    assert tip["reason"] == "\u21b3 Moved with \u201cDesign\u201d"
+
+
+def test_follows_without_a_reasoned_edit_still_needs_a_reason(client):
+    project, design, build, _ = shift_setup(client)
+    response = client.post(f"/api/projects/{project['id']}/shift", json={
+        "days": 7, "follows": design["id"],
+        "items": [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"}]})
+    assert response.status_code == 422
+    assert response.json()["detail"]["needs_reason"] is True
+
+
+def test_a_typed_follow_mark_is_taken_off(client):
+    project, design, _, _ = shift_setup(client)
+    assert client.put(f"/api/phases/{design['id']}", json={
+        "start_date": "2026-11-23", "reason": "\u21b3 Moved with \u201cNothing\u201d"}
+    ).status_code == 200
+    tip = client.get(f"/api/versions/phase/{design['id']}",
+                     params={"field": "start_date"}).json()["rows"][0]
+    assert tip["reason"] == "Moved with \u201cNothing\u201d"
+
+
+def test_a_phase_or_checkpoint_created_closed_records_today(client):
+    project = make_project(client)
+    phase = client.post(f"/api/projects/{project['id']}/phases", json={
+        "name": "Spike", "start_date": "2026-01-05", "status": "done"}).json()
+    assert phase["delivered_on"] == date.today().isoformat()
+    milestone = client.post(f"/api/projects/{project['id']}/milestones", json={
+        "name": "Kick-off", "target_date": "2026-01-05", "achieved": True}).json()
+    assert milestone["achieved_on"] == date.today().isoformat()
+
+
+def test_ticking_today_needs_no_reason_but_back_dating_does(client):
+    project = make_project(client)
+    first = client.post(f"/api/projects/{project['id']}/milestones",
+                        json={"name": "Beta", "target_date": "2026-03-02"}).json()
+    assert client.put(f"/api/milestones/{first['id']}", json={
+        "achieved": True, "achieved_on": date.today().isoformat()}).status_code == 200
+    second = client.post(f"/api/projects/{project['id']}/milestones",
+                         json={"name": "GA", "target_date": "2026-03-02"}).json()
+    refused = client.put(f"/api/milestones/{second['id']}",
+                         json={"achieved": True, "achieved_on": "2026-03-02"})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["fields"] == ["achieved_on"]

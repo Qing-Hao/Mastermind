@@ -567,6 +567,8 @@ const REASON_WHAT = {
   stage: "taking a committed project back to an idea",
   shift: "moving the later items",
   baseline: "resetting the baseline",
+  delivered_on: "the day it was delivered",
+  achieved_on: "the day it was reached",
 };
 let reasonDialog = null;
 
@@ -5378,9 +5380,10 @@ async function applyShift() {
         days: offer.days,
         replace,
         items: chosen.map((item) => ({ kind: item.kind, id: item.id, expect: item.from })),
-        // The edited phase carries the real explanation (amendment 15); the
-        // rows that followed it say which edit they followed.
-        reason: `Moved with “${offer.phaseName || "the edited phase"}”`,
+        // The edited phase carries the real explanation (amendment 15). The
+        // server writes the followers' reason from it, marked as a follow --
+        // and asks, as any refused write does, when that edit gave no reason.
+        follows: offer.phaseId,
       }),
     });
   } catch (failure) {

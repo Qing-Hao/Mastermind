@@ -2161,3 +2161,40 @@ def test_days_moved_by_a_logged_change():
     assert days_moved("target_date", "2026-01-01", "2026-01-08") == 7
     assert days_moved("duration_weeks", "4", "6") == 14
     assert days_moved("baseline", "", "reset") is None
+
+
+# --- follow-ups from the review of #8, 2026-12-11 ------------------------------
+
+from app.validation import (  # noqa: E402 -- grouped with the tests that use them
+    FOLLOWED_MARK,
+    is_followed_reason,
+    strip_followed_mark,
+)
+
+TODAY_DAY = date(2026, 12, 11)
+
+
+def test_an_actual_date_other_than_today_needs_a_reason_on_a_committed_project():
+    closed = {"status": "done", "delivered_on": "2026-12-11"}
+    # The tick's own value -- today -- is not a claim anybody has to explain.
+    assert reason_needed_for("phase", "active", {"delivered_on": ""},
+                             {"delivered_on": "2026-12-11"}, TODAY_DAY) == []
+    # Back-dating at the tick, correcting it after, and clearing it all are.
+    assert reason_needed_for("phase", "active", {"delivered_on": ""},
+                             {"delivered_on": "2026-12-01"}, TODAY_DAY) == ["delivered_on"]
+    assert reason_needed_for("phase", "active", closed,
+                             {"delivered_on": "2026-12-01"}, TODAY_DAY) == ["delivered_on"]
+    assert reason_needed_for("milestone", "planned", {"achieved_on": "2026-12-01"},
+                             {"achieved_on": ""}, TODAY_DAY) == ["achieved_on"]
+    # An idea promised nothing, and an unchanged value moved nothing.
+    assert reason_needed_for("phase", "idea", closed,
+                             {"delivered_on": "2026-12-01"}, TODAY_DAY) == []
+    assert reason_needed_for("phase", "active", closed,
+                             {"delivered_on": "2026-12-11"}, TODAY_DAY) == []
+
+
+def test_the_follow_mark_is_the_servers_alone():
+    assert is_followed_reason(f"{FOLLOWED_MARK}Moved with \u201cBuild\u201d")
+    assert not is_followed_reason("Moved with \u201cBuild\u201d")
+    # Typed by a person, it comes off.
+    assert strip_followed_mark(f"  {FOLLOWED_MARK}{FOLLOWED_MARK}Vendor late ") == "Vendor late"
