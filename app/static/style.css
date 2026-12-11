@@ -1999,6 +1999,122 @@ td input { width: 100%; min-width: 80px; }
   margin-right: 8px;
 }
 
+/* --- the year review (PROMPT.md amendment 16) ----------------------------------
+   A hidden page: no tab. Chrome only here -- tiles, cards, tables, the AI box.
+   The two bar colours are data and sit with the chart rules at the end. The
+   on-time green and late red are the stage ramp's own, spent the way the
+   promise line on the Project tab already spends them. */
+.review-view { display: flex; flex-direction: column; gap: 16px; padding: 4px 0 24px; }
+.review-view[hidden] { display: none; }
+.review-note {
+  font-size: 12px; color: #92400e; background: #fffbeb;
+  border: 1px solid #fde68a; border-radius: var(--radius); padding: 6px 10px;
+}
+.review-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.review-bar h2 { margin: 0; font-size: 20px; }
+.review-field {
+  display: inline-flex; flex-direction: row; align-items: center; gap: 6px;
+  font-size: 12.5px; color: var(--ink-3);
+}
+.review-field input { width: 64px; }
+.review-year {
+  display: inline-flex; align-items: center; gap: 2px; padding: 0 2px;
+  border: 1px solid var(--field); border-radius: var(--radius); background: var(--surface);
+}
+.review-year b { padding: 0 6px; font-variant-numeric: tabular-nums; }
+.review-body { display: flex; flex-direction: column; gap: 16px; }
+.review-sub { margin: -6px 0 0; font-size: 12.5px; color: var(--muted); }
+.review-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.review-tile {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card);
+  padding: 12px 14px; display: flex; flex-direction: column; gap: 2px;
+}
+.review-cap { font-size: 11.5px; color: var(--muted); }
+.review-num { font-size: 26px; font-weight: 650; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.review-num small { font-size: 13px; font-weight: 500; color: var(--muted); margin-left: 4px; }
+.review-split { font-size: 12px; color: var(--ink-2); }
+.review-ok { color: var(--stage-active-line); }
+.review-late { color: var(--stage-overdue-line); }
+.review-muted { color: var(--muted); }
+.review-error { color: var(--stage-overdue-line); }
+.review-grid2 { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.review-card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card);
+  padding: 14px 16px; min-width: 0;
+}
+.review-card h3 { margin: 0 0 6px; font-size: 14.5px; }
+.review-hint { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+.review-empty { margin: 4px 0; font-size: 12.5px; color: var(--muted); }
+.review-problems { border-color: #fde68a; background: #fffdf5; }
+.review-table { border-collapse: collapse; width: 100%; font-size: 12.5px; margin-bottom: 8px; }
+.review-table th {
+  text-align: left; font-size: 11px; font-weight: 600; color: var(--muted);
+  text-transform: uppercase; letter-spacing: .04em; padding: 4px 8px; border-bottom: 1px solid var(--line);
+}
+.review-table td { padding: 6px 8px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.review-table .n { text-align: right; font-variant-numeric: tabular-nums; }
+.review-link { color: var(--accent); text-decoration: none; }
+.review-link:hover { text-decoration: underline; }
+.review-tag {
+  display: inline-block; font-size: 10.5px; font-weight: 600; padding: 0 6px;
+  border-radius: 999px; background: var(--accent-soft); color: var(--accent-hover);
+}
+.review-size { font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
+.review-why { font-style: italic; color: var(--ink-2); }
+.review-cell {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+  background: var(--hover); padding: 1px 5px; border-radius: 4px;
+}
+.review-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
+.review-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.review-chart { width: 100%; height: auto; display: block; }
+.review-mix { display: flex; gap: 8px; flex-wrap: wrap; }
+.review-mix div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+.review-mix b { font-size: 16px; margin-right: 6px; }
+.review-ai { background: #fbfbff; border: 1px solid var(--accent-ring); border-radius: var(--radius-card); padding: 14px 16px; }
+.review-ai h3 { margin: 0; font-size: 14.5px; display: flex; align-items: center; gap: 8px; }
+.review-ai h4 {
+  font-size: 12px; margin: 10px 0 0; color: var(--accent-hover);
+  text-transform: uppercase; letter-spacing: .04em;
+}
+.review-ai ul { margin: 6px 0; padding-left: 18px; font-size: 13px; }
+.review-ai li { margin: 3px 0; }
+.review-pill {
+  font-size: 10.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px;
+  background: #e0e7ff; color: var(--accent-hover);
+}
+.review-again { margin-left: auto; font-size: 12px; }
+.review-foot { margin: 8px 0 0; font-size: 11.5px; color: var(--muted); }
+@media (max-width: 1180px) {
+  .review-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .review-grid2 { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Save as PDF is the browser's own print. Only the review prints: the shell
+   around it -- sidebar, top bar, the controls in its own bar -- is chrome a
+   reader of the PDF has no use for. */
+@media print {
+  body:has(#review-view:not([hidden])) .sidebar,
+  body:has(#review-view:not([hidden])) .topbar,
+  body:has(#review-view:not([hidden])) .review-note,
+  body:has(#review-view:not([hidden])) #review-print,
+  body:has(#review-view:not([hidden])) .review-again,
+  body:has(#review-view:not([hidden])) .review-year button { display: none !important; }
+  body:has(#review-view:not([hidden])) { background: #fff; }
+  .review-card, .review-tile, .review-ai { break-inside: avoid; }
+  .review-field input, .review-field select { border: none; background: none; }
+}
+
+/* A sprint cell a registered check flags -- a PIC split that does not add up to
+   100%. Chrome: it says "fix this cell", not anything about the plan. */
+.sprint-cell-host.cell-flagged { box-shadow: inset 0 0 0 2px #f59e0b; background: #fffbeb; }
+.sprint-menu-dot {
+  display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  margin-right: 6px; vertical-align: 1px; background: var(--faint);
+}
+.sprint-menu-dot.is-done { background: var(--stage-active-line); }
+.sprint-menu-dot.is-blocked { background: var(--stage-overdue-line); }
+
 /* --- the portfolio headline ------------------------------------------------
    Four readings above the chart. This is the last designed block in the file:
    everything from `.bar` down is chart, where a colour is a value rather than a
@@ -6785,3 +6901,9 @@ body.resizing-column { cursor: col-resize; user-select: none; }
 @media (prefers-reduced-motion: reduce) {
   .track-picker::after, .owner-picker::after { transition: none; }
 }
+/* The year review's per-sprint bars (amendment 16). Data: product work and
+   platform work, the two kinds of SP the page keeps apart. */
+.review-bar-product { fill: #4f46e5; background: #4f46e5; }
+.review-bar-platform { fill: #0d9488; background: #0d9488; }
+.review-grid { stroke: #f1f1f4; }
+.review-axis { font-size: 10px; fill: #a1a1aa; }

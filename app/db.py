@@ -91,7 +91,14 @@ CREATE TABLE IF NOT EXISTS settings (
     -- `/api/export`, so a column would carry the feature into a deployment that
     -- was never meant to reach the internet.
     issues_repos                      TEXT    NOT NULL DEFAULT '',
-    project_template                  TEXT    NOT NULL DEFAULT {project_template}
+    project_template                  TEXT    NOT NULL DEFAULT {project_template},
+    -- The year review (PROMPT.md amendment 16): a project whose planned SP is at
+    -- least this is big, and each review of a done sprint row is credited this
+    -- much review effort. Both are read by the review page only -- no rule,
+    -- stage or warning -- and both travel in the export, being the team's own
+    -- yardsticks rather than anything about this deployment.
+    review_big_points                 INTEGER NOT NULL DEFAULT 15,
+    review_credit                     REAL    NOT NULL DEFAULT 1.0
 );
 """.format(project_template=sql_text(DEFAULT_PROJECT_TEMPLATE))
 
@@ -504,6 +511,8 @@ ADDED_COLUMNS = [
     # builds, and calling them all one thing would be inventing the answer.
     ("project", "kind", "TEXT NOT NULL DEFAULT ''"),
     ("settings", "department_name", "TEXT NOT NULL DEFAULT ''"),
+    ("settings", "review_big_points", "INTEGER NOT NULL DEFAULT 15"),
+    ("settings", "review_credit", "REAL NOT NULL DEFAULT 1.0"),
     # Existing deliverables predate the tick, so they default to not done --
     # the safe read, since nothing recorded that they were finished.
     ("deliverable", "done", "INTEGER NOT NULL DEFAULT 0"),
@@ -881,6 +890,8 @@ def update_settings(fields):
         "sprint_length_days",
         "v1_tolerance_pct",
         "department_name",
+        "review_big_points",
+        "review_credit",
         # Sign-in configuration. `sso_enabled` is writable here because arming
         # goes through this one door, but the only caller that passes it is the
         # callback of a real sign-in -- never the settings page.
@@ -1123,6 +1134,26 @@ def list_versions(entity, entity_id, field="", limit=VERSION_LOG_LIMIT):
     arguments = [entity, entity_id] + ([field] if field else []) + [limit]
     with connect() as connection:
         rows = connection.execute(query, arguments).fetchall()
+    return rows_to_dicts(rows)
+
+
+def versions_in_year(year, fields):
+    """Every logged change to `fields` in calendar `year`, oldest first.
+
+    The year review's "slips, and why" list (PROMPT.md amendment 16) -- the one
+    reader of version rows besides the hover tip, and like the tip it derives
+    nothing: it lists what was moved and the sentence given at the time. Rows
+    without a reason are read too, because an undo is recognised by the change
+    it reverses, and the change it reverses may not have needed one.
+    """
+    fields = list(fields)
+    if not fields:
+        return []
+    holes = ",".join("?" for _ in fields)
+    with connect() as connection:
+        rows = connection.execute(
+            f"SELECT * FROM item_version WHERE field IN ({holes}) AND substr(at, 1, 4) = ? "
+            "ORDER BY at, id", fields + [f"{int(year):04d}"]).fetchall()
     return rows_to_dicts(rows)
 
 
@@ -1982,7 +2013,7 @@ def export_all():
         # Sign-in configuration is stripped rather than exported. It describes
         # this deployment's gate, not the dataset -- an issuer and an allowlist
         # mean nothing on the machine an export is carried to, and an export is
-        # the file that gets emailed. `import_all` names its four settings
+        # the file that gets emailed. `import_all` names its six settings
         # columns explicitly, so a restore leaves the gate exactly as it found
         # it. The version does not move: what a consumer reads is unchanged.
         #
@@ -2081,7 +2112,7 @@ def import_all(payload):
         connection.execute("DELETE FROM phase")
         connection.execute("DELETE FROM project")
 
-        # The four dataset settings, named one by one. The `sso_*` columns are
+        # The six dataset settings, named one by one. The `sso_*` columns are
         # deliberately absent: importing somebody's plan must not reconfigure --
         # or disarm -- the gate on this machine.
         settings = payload.get("settings") or {}
@@ -2089,13 +2120,16 @@ def import_all(payload):
             connection.execute(
                 """UPDATE settings SET default_velocity_points_per_sprint = ?,
                                        sprint_length_days = ?, v1_tolerance_pct = ?,
-                                       department_name = ?
+                                       department_name = ?, review_big_points = ?,
+                                       review_credit = ?
                    WHERE id = 1""",
                 (
                     settings.get("default_velocity_points_per_sprint", 20),
                     settings.get("sprint_length_days", 14),
                     settings.get("v1_tolerance_pct", 5.0),
                     settings.get("department_name", ""),
+                    settings.get("review_big_points", 15),
+                    settings.get("review_credit", 1.0),
                 ),
             )
             # A file from before the template carries none, and leaves this

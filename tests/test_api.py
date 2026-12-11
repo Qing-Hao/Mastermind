@@ -7199,6 +7199,163 @@ def test_promises_and_deliveries_survive_a_round_trip(client):
     assert (back["baseline_end"], back["delivered_on"]) == ("2026-01-16", "2026-01-15")
 
 
+# --- the year review (PROMPT.md amendment 16) ----------------------------------
+
+REVIEW_SPRINT = """# Sprint 1 · 2026-03-02 → 2026-03-16
+
+## 3. Product Work
+
+| Task | PIC | Reviewer | SP | Priority | Status |
+| --- | --- | --- | --- | --- | --- |
+| Token refresh D-{deliverable} | @QingHao 60% @Bernard 40% | @Song Le | 5 | HIGH | Done |
+| Retry on 401 | @QingHao @Bernard | @Bernard | 4 | HIGH | Finished |
+| Rotate keys | @QingHao 70% @Bernard 70% | | 3 | HIGH | Done |
+| Not yet | @QingHao | | 8 | HIGH | Development |
+| **Total** | | | 20 | | |
+
+## 4. Enablement / Platform Work
+
+| Work | PIC | Reviewer | SP | Commitment | Status |
+| --- | --- | --- | --- | --- | --- |
+| CI cache | @Bernard | @QingHao | 5 | | Done |
+
+## 5. Unplanned / Interrupt Work
+
+| Date | Work | Purpose | PIC | Actual Time | Impact / Remarks |
+|---|---|---|---|---|---|
+| 03-04 | Webhook incident | prod | @Song Le | 1h 30m | |
+|  |  |  |  |  |  |
+"""
+
+
+def review_plan(client, sprints):
+    db.seed_people(["QingHao", "Bernard", "Song Le"])
+    project = make_project(client, "Payments v2", "2026-03-02")
+    client.put(f"/api/projects/{project['id']}", json={"owner": "@QingHao", "kind": "feature"})
+    phase = make_phase(client, project["id"], "Build", "2026-03-02", 4, 20)
+    deliverable = make_deliverable(client, phase["id"], "Token refresh")
+    write_sprint(sprints, "01.md", REVIEW_SPRINT.replace("{deliverable}", str(deliverable["id"])))
+    return project, phase
+
+
+def test_the_team_review_reads_the_sprint_files_for_the_year(client, sprints):
+    project, _ = review_plan(client, sprints)
+    review = client.get("/api/review?year=2026").json()
+
+    assert review["subject"] == "team"
+    assert review["work"]["product"] == {"sp": 9.0, "items": 2}
+    assert review["work"]["platform"]["sp"] == 5.0
+    assert review["work"]["interrupts"]["hours"] == 1.5
+    assert review["work"]["reviews"]["count"] == 3
+    assert [one["problem"] for one in review["problems"]] == ["Shares add up to 140%, not 100%."]
+
+    glance = {one["handle"]: one for one in review["glance"]}
+    assert glance["QingHao"]["product_sp"] == 5.0
+    assert glance["Bernard"]["product_sp"] == 4.0
+    assert glance["QingHao"]["owned"] == 1 and glance["QingHao"]["big"] == 1
+    assert [one["id"] for one in review["projects"]] == [project["id"]]
+
+
+def test_another_year_reads_nothing_from_this_years_sprints(client, sprints):
+    review_plan(client, sprints)
+    review = client.get("/api/review?year=2025").json()
+    assert review["work"]["product"]["sp"] == 0
+    assert 2026 in review["years"]
+
+
+def test_a_person_review_names_what_they_owned_and_did(client, sprints):
+    project, _ = review_plan(client, sprints)
+    review = client.get("/api/review?year=2026&subject=@qinghao").json()
+
+    assert review["subject"] == "QingHao"
+    assert review["work"]["product"] == {"sp": 5.0, "items": 2}
+    assert review["work"]["reviews"]["count"] == 1
+    assert review["owned"] == {"count": 1, "big": 1, "small": 0, "delivered": 0}
+    assert review["work"]["projects"] == [
+        {"project_id": project["id"], "items": 1, "sp": 3.0, "name": "Payments v2"}]
+    assert len(review["problems"]) == 1
+
+    assert client.get("/api/review?year=2026&subject=nobody").status_code == 404
+
+
+def test_the_big_project_threshold_is_a_setting(client, sprints):
+    review_plan(client, sprints)
+    assert client.put("/api/settings", json={"review_big_points": 30}).status_code == 200
+    review = client.get("/api/review?year=2026").json()
+    assert review["settings"]["big_points"] == 30
+    assert review["projects"][0]["big"] is False
+    assert client.put("/api/settings", json={"review_big_points": 0}).status_code == 422
+
+
+def test_review_credit_is_a_setting_and_never_sp(client, sprints):
+    review_plan(client, sprints)
+    client.put("/api/settings", json={"review_credit": 0.5})
+    review = client.get("/api/review?year=2026&subject=Bernard").json()
+    assert review["work"]["reviews"] == {"count": 1, "credit": 0.5}
+    assert review["work"]["product"]["sp"] == 4.0
+
+
+def test_delivery_and_slips_with_their_reasons(client, sprints):
+    project, phase = review_plan(client, sprints)
+    gate = client.post(f"/api/projects/{project['id']}/milestones",
+                       json={"name": "Go-live", "target_date": "2026-03-27"}).json()
+    moved = client.put(f"/api/milestones/{gate['id']}",
+                       json={"target_date": "2026-04-03", "reason": "Vendor keys arrived late"})
+    assert moved.status_code == 200
+    client.put(f"/api/milestones/{gate['id']}",
+               json={"achieved": True, "achieved_on": "2026-04-06",
+                     "reason": "Went live on the 6th"})
+
+    review = client.get("/api/review?year=2026").json()
+    assert review["delivered"]["count"] == 1
+    delivered = review["projects"][0]
+    assert (delivered["delivered_on"], delivered["delivered_late"]) == ("2026-04-06", 10)
+    assert delivered["delivered_against"] == "promise"
+    assert review["checkpoints"]["late"] == 1
+    # The back-dated tick needed a reason, and is listed beside the slip so a
+    # delivery day nobody saw being set is not invisible to the review.
+    assert [(one["item"], one["fields"], one["days"], one["reason"])
+            for one in review["slips"]] == [
+        ("Go-live", ["target_date"], 7, "Vendor keys arrived late"),
+        ("Go-live", ["achieved_on"], None, "Went live on the 6th")]
+    assert review["kinds"] == [{"kind": "feature", "count": 1}]
+
+    mine = client.get("/api/review?year=2026&subject=QingHao").json()
+    assert mine["owned"]["delivered"] == 1
+    assert len(mine["slips"]) == 2
+
+
+def test_the_review_settings_travel_in_the_export(client):
+    client.put("/api/settings", json={"review_big_points": 21, "review_credit": 2})
+    exported = client.get("/api/export").json()
+    assert exported["settings"]["review_big_points"] == 21
+    client.put("/api/settings", json={"review_big_points": 15, "review_credit": 1})
+    assert client.post("/api/import", json=exported).status_code == 200
+    settings = db.get_settings()
+    assert (settings["review_big_points"], settings["review_credit"]) == (21, 2.0)
+
+
+def test_the_ai_box_is_off_without_a_key_and_the_review_still_answers(client, sprints, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    review_plan(client, sprints)
+    found = client.get("/api/review/ai?year=2026").json()
+    assert found["status"] == "off"
+    assert client.get("/api/review?year=2026").status_code == 200
+
+
+def test_the_status_picker_offers_what_the_files_already_say(client, sprints):
+    write_sprint(sprints, "01.md", REVIEW_SPRINT.replace("{deliverable}", "1"))
+    write_sprint(sprints, "02.md", REVIEW_SPRINT.replace("{deliverable}", "1")
+                 .replace("# Sprint 1 · 2026-03-02 → 2026-03-16", "# Sprint 2 · 2026-03-16 → 2026-03-30")
+                 .replace("| Development |", "| development |"))
+    statuses = client.get("/api/sprints/statuses").json()
+    assert statuses[0] == {"value": "Done", "count": 6, "state": "done"}
+    by_value = {one["value"].lower(): one for one in statuses}
+    assert by_value["finished"]["state"] == "done"
+    assert by_value["development"]["count"] == 2
+    assert all(one["value"] != "" for one in statuses)
+
+
 # --- follow-ups from the review of #8, 2026-12-11 ------------------------------
 
 def test_items_that_follow_a_reasoned_edit_say_so_without_asking_again(client):
@@ -7212,6 +7369,59 @@ def test_items_that_follow_a_reasoned_edit_say_so_without_asking_again(client):
     tip = client.get(f"/api/versions/phase/{build['id']}",
                      params={"field": "start_date"}).json()["rows"][0]
     assert tip["reason"] == "\u21b3 Moved with \u201cDesign\u201d"
+
+
+# --- review fixes, 2026-12-11 -------------------------------------------------
+
+SUB_HEADED_SPRINT = """# Sprint 2 · 2026-03-16 → 2026-03-30
+
+## 4. Enablement / Platform Work
+
+### Carry-over
+
+| Task | **PIC** | Reviewers | SP | **Status** |
+| --- | --- | --- | --- | --- |
+| Upgrade Postgres | @QingHao | @Bernard | 3 | Done |
+"""
+
+
+def test_the_review_reads_bold_headers_plural_reviewers_and_sub_headings(client, sprints):
+    db.seed_people(["QingHao", "Bernard"])
+    write_sprint(sprints, "02.md", SUB_HEADED_SPRINT)
+    review = client.get("/api/review?year=2026").json()
+    # The `### Carry-over` sits inside the platform section, so it is platform.
+    assert review["work"]["platform"]["sp"] == 3.0
+    assert review["work"]["product"]["sp"] == 0
+    assert review["work"]["reviews"]["count"] == 1
+    statuses = client.get("/api/sprints/statuses").json()
+    assert [one["value"] for one in statuses] == ["Done"]
+
+
+def test_items_that_followed_a_reasoned_edit_are_one_slip_not_three(client, sprints):
+    project, design, build, milestone = shift_setup(client)
+    assert client.put(f"/api/phases/{design['id']}", json={
+        "duration_weeks": 3, "reason": "Scope grew"}).status_code == 200
+    url = f"/api/projects/{project['id']}/shift"
+    items = [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"},
+             {"kind": "milestone", "id": milestone["id"], "expect": "2026-12-21"}]
+    # Following an edit that gave its reason, the banner is not asked again...
+    assert client.post(url, json={"days": 7, "items": items,
+                                  "follows": design["id"]}).status_code == 200
+    # ...and the followers say which edit they followed, on their hover tip.
+    tip = client.get(f"/api/versions/phase/{build['id']}",
+                     params={"field": "start_date"}).json()["rows"][0]
+    assert tip["reason"] == "↳ Moved with “Design”"
+
+    slips = client.get("/api/review?year=2026").json()["slips"]
+    assert [(one["item"], one["reason"]) for one in slips] == [("Design", "Scope grew")]
+
+    # Undo puts the followers back: a move and its undo are no slip at all.
+    undo = [{"kind": "phase", "id": build["id"], "expect": "2026-12-07"},
+            {"kind": "milestone", "id": milestone["id"], "expect": "2026-12-28"}]
+    assert client.post(url, json={"days": -7, "items": undo,
+                                  "reason": "Undid the move"}).status_code == 200
+    slips = client.get("/api/review?year=2026").json()["slips"]
+    assert [(one["item"], one["reason"]) for one in slips] == [("Design", "Scope grew")]
 
 
 def test_follows_without_a_reasoned_edit_still_needs_a_reason(client):
@@ -7231,6 +7441,15 @@ def test_a_typed_follow_mark_is_taken_off(client):
     tip = client.get(f"/api/versions/phase/{design['id']}",
                      params={"field": "start_date"}).json()["rows"][0]
     assert tip["reason"] == "Moved with \u201cNothing\u201d"
+
+
+def test_a_typed_follow_mark_cannot_hide_a_slip(client, sprints):
+    project, design, _, _ = shift_setup(client)
+    assert client.put(f"/api/phases/{design['id']}", json={
+        "start_date": "2026-11-23", "reason": "↳ Moved with “Nothing”"}
+    ).status_code == 200
+    slips = client.get("/api/review?year=2026").json()["slips"]
+    assert [one["reason"] for one in slips] == ["Moved with “Nothing”"]
 
 
 def test_a_phase_or_checkpoint_created_closed_records_today(client):

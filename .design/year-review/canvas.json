@@ -1,0 +1,22 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-12-08T09:00:00Z" },
+  "title": "Year in review: the team page and the hidden person page",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Team.dc.html": { "x": 0, "y": 0, "w": 1240, "h": 1380, "title": "Review page · Showing: the whole team" },
+    "Person.dc.html": { "x": 0, "y": 1480, "w": 1240, "h": 1100, "title": "Review page · Showing: one person (same page)" },
+    "SprintFile.dc.html": { "x": 0, "y": 2680, "w": 1240, "h": 520, "title": "What the pages read from a sprint file" }
+  },
+  "order": ["Team.dc.html", "Person.dc.html", "SprintFile.dc.html"],
+  "notes": {
+    "brief": {
+      "x": 0,
+      "y": -300,
+      "w": 820,
+      "text": "WHY: at a glance, what each person owned and did in the year, and what the team achieved, with numbers behind the review rather than impressions alone.\n\nDECIDED: calendar year; big = project's planned SP >= 15 (a setting); owned = project Owner; SP = sprint rows marked done, PIC only, split by % in the cell; reviewer = 1 review credit per done row, shown apart; platform and interrupts shown apart as ops; one hidden page with a Team / person picker, no key; a PIC split must add up to 100% or is flagged in the cell and counts for nobody; AI suggestions on both pages via OpenAI, from the page's own figures; finished work with no recorded day is listed apart.\n\nRULES THIS OVERTURNS, deliberately: non-negotiable 8 and amendment 11 (points summed across sprint files); amendment 10 (counting by owner); amendment 6 (a per-person page); amendment 8 (the slips list reads the version log); non-negotiable 7 (an external AI call from the app)."
+    }
+  },
+  "designSystems": []
+}
