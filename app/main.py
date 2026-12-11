@@ -889,6 +889,12 @@ class SettingsIn(BaseModel):
     sprint_length_days: int | None = None
     v1_tolerance_pct: float | None = None
     department_name: str | None = None
+    # The Goal's headings, as markdown. Shapes the page only -- amendment 13.
+    project_template: str | None = None
+    # What the page believed was stored, as on a project. The template is the
+    # one settings field two people are likely to edit at once, so its editor
+    # sends one; the other fields do not, and are unguarded as before.
+    expect: Expectation = None
 
 
 class IssueRepoIn(BaseModel):
@@ -926,6 +932,8 @@ class ProjectIn(BaseModel):
     kind: str = ""
     # '' is nobody named yet. A name to call, never an assignee -- amendment 10.
     owner: str = ""
+    # What to keep in mind about the project. Free text -- amendment 13.
+    notes: str = ""
 
 
 class ProjectPatch(BaseModel):
@@ -939,6 +947,7 @@ class ProjectPatch(BaseModel):
     tier: int | None = None
     kind: str | None = None
     owner: str | None = None
+    notes: str | None = None
     expect: Expectation = None
     # Why, when this write moves a committed date or takes the project back to
     # an idea. Required then, ignored by nothing: amendment 15.
@@ -1405,6 +1414,8 @@ FIELD_LABELS = {
     "effort_points": "Effort points",
     "goal": "Goal",
     "name": "Name",
+    "notes": "Notes",
+    "project_template": "Project template",
     "sort_order": "Order",
     "stage": "Stage",
     "start_date": "Start date",
@@ -1606,10 +1617,23 @@ def with_project_span(projects, phases_by_project, deliverables_by_project):
 
 @app.put("/api/settings")
 def write_settings(body: SettingsIn):
-    settings = db.update_settings(body.model_dump(exclude_unset=True, exclude_none=True))
+    fields = body.model_dump(exclude_unset=True, exclude_none=True)
+    expected = fields.pop("expect", None)
+    if expected:
+        # Only this page's own fields can be expected, and only they go back in
+        # the 409: the settings row also holds the sign-in secrets, and a refusal
+        # carrying the whole row would hand them to anyone who asked.
+        own = set(SettingsIn.model_fields) - {"expect"}
+        current = {key: value for key, value in db.get_settings().items() if key in own}
+        require_unchanged(current, {key: value for key, value in expected.items()
+                                    if key in own}, "page")
+    settings = db.update_settings(fields)
     # Velocity and the V1 tolerance are read by every warning on every tab.
     announce_roadmap()
-    return settings
+    # The page's own fields only. The row also holds the sign-in secret, the
+    # session key and the Issues tokens, and this answer goes to whoever pressed
+    # Save -- the Sign-in page reads its own masked copy from `/api/sso`.
+    return db.settings_for_export(settings)
 
 
 # --- projects ---------------------------------------------------------------
@@ -1710,6 +1734,7 @@ def add_project(request: Request, body: ProjectIn):
         tier=clean_tier(body.tier),
         kind=clean_kind(body.kind),
         owner=clean_owner(body.owner),
+        notes=body.notes,
     )
     announce_roadmap()
     return project
@@ -1782,7 +1807,9 @@ def read_project_plan(project_id: int):
         "milestones": [with_variance(one) for one in milestones],
         "dependencies": dependencies,
         "warnings": [warning.as_dict() for warning in warnings],
-        "settings": settings,
+        # Stripped for `write_settings`'s reason: every open page reads this.
+        # The rules above were given the whole row; the browser is not.
+        "settings": db.settings_for_export(settings),
     }
 
 
