@@ -126,7 +126,7 @@ const KIND_LEGEND = [
   ["", "nobody has said yet"],
 ];
 
-// **Kinds are open since amendment 13**: the six above are the baseline every
+// **Kinds are open since amendment 14**: the six above are the baseline every
 // picker offers, and any other word the team types is a kind the way a new
 // track is. These three read a kind nobody wrote a label for -- the word itself
 // is the label, and its first four letters are the tag, which `kindTagWidth`
@@ -325,7 +325,7 @@ let state = {
   // Which kinds the map **hides**, kept across re-renders and tab switches, gone
   // on a reload. A way of looking, not a setting. Held as the hidden ones rather
   // than the shown ones (as `mapTiers` is) since kinds went open in amendment
-  // 13: a kind somebody types after the page loaded must start out drawn, and a
+  // 14: a kind somebody types after the page loaded must start out drawn, and a
   // set of shown kinds would have hidden it by never having heard of it.
   mapKindsHidden: new Set(),
   // Which rungs of the ladder the map draws, holding the ones **shown** exactly
@@ -11970,7 +11970,7 @@ const findLevel = (tree, path) => {
 const canonicalTrack = (raw) =>
   trackPath(raw).join(` ${SUBTRACK_SEPARATOR} `);
 
-// The same picker, flat, for Kind (amendment 13). A kind does not nest, so a
+// The same picker, flat, for Kind (amendment 14). A kind does not nest, so a
 // slash is dropped rather than read as a level; it is lower-cased because the
 // grouping key is the raw string and "Ops" beside "ops" would be two kinds --
 // `main.clean_kind` does the same on the way in. The six baseline kinds are

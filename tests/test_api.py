@@ -1293,7 +1293,7 @@ def test_every_named_kind_is_accepted(client):
 
 
 def test_a_new_kind_is_tidied_and_kept_rather_than_refused(client):
-    """Amendment 13: the team names its own kinds, the way it names tracks.
+    """Amendment 14: the team names its own kinds, the way it names tracks.
 
     Replaces the test that refused 'chore'. The guard that is left is spelling:
     the grouping key is the raw string, so "Platform  Work" and "platform work"

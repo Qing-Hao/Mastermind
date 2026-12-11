@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS {name} (
     -- vocabulary here is likelier to gain a word than either of those, and
     -- narrowing or widening a CHECK means rebuilding this table -- see
     -- `migrate_stage_check`, which has cost a real dataset once. `KINDS` below
-    -- is the baseline the picker always offers, and since amendment 13 any other
+    -- is the baseline the picker always offers, and since amendment 14 any other
     -- word the team types is a kind too -- `main.clean_kind` tidies it.
     -- **That decision has already paid for itself**: `migration` was added the
     -- day after the field shipped, and it cost one tuple and no migration at
@@ -510,7 +510,7 @@ STAGES = ("idea", "planned", "active", "done")
 # 0 is "untiered", not a fourth tier -- see the column comment.
 TIERS = (0, 1, 2, 3)
 # The **baseline** kinds -- the six every picker offers whether or not a project
-# uses them. Since 2026-12-08 (PROMPT.md amendment 13) the team may type any other
+# uses them. Since 2026-12-08 (PROMPT.md amendment 14) the team may type any other
 # word and it becomes a kind the way a new track does; `main.clean_kind` tidies
 # rather than refuses. '' is "unclassified", not one more kind -- see the column
 # comment. This order is the order the map's chips and the portfolio's readout

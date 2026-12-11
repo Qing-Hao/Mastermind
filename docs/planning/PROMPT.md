@@ -665,41 +665,6 @@ the text above, **the amendment wins** — the code follows the amendments.
     derives from it** (it is a write of dates, logged in `item_version` like any
     other).
 
-13. **Kinds are the team's own words.** *(Added 2026-12-08. Overturns
-    amendment 5's closed list; keeps every other line amendment 5 drew.)*
-
-    The request, in the requester's words: *"right now is static, I would
-    suggest to go same mechanism as track where it will auto track repeatable
-    as selection, if there is new direction they can add on, but can set
-    current as the baseline."* Offered a managed list on the settings page
-    instead, the requester declined it for upkeep: *"I want minimal
-    maintenance ... let the user decide how to use it ... a fast pace dynamic
-    app to let people adopt."*
-
-    So `project.kind` takes any word, the way `track` does. The Kind field is
-    the track's picker, flat: the six words amendment 5 named are **the
-    baseline** and are always offered, at a count of zero when nothing uses
-    them; anything else the team has typed is offered beside them with its
-    count; typing a new word offers "new kind". `main.clean_kind` tidies
-    instead of refusing -- whitespace collapsed, lower-cased, a slash dropped
-    (the track's nesting mark) -- because the grouping key is the raw string
-    and "Ops" beside "ops" would be two kinds of one thing. Too long is the one
-    refusal left. No migration: the column never had a CHECK.
-
-    What changed to keep it from regressing: the Map's kind filter holds the
-    kinds it **hides** rather than the ones it shows, so a word typed after the
-    page loaded is drawn rather than silently filtered out; a kind with no
-    label of its own is its own label, and its first four letters are its tag;
-    the key lists added kinds as *"added by the team"*; the work mix and the
-    chips draw the baseline in its order, added kinds alphabetically, then
-    unclassified.
-
-    **Accepted knowingly:** a free word can be used as a status ("on hold",
-    "blocked"). Amendment 5 warned against exactly that, and the requester
-    chose adoption over the guard. The guard that remains is the one that
-    matters -- **nothing derives from a kind**: no rule, stage, date or default
-    reads it, and nothing sums points across it.
-
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
 

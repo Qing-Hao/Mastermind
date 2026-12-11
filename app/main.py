@@ -1206,7 +1206,7 @@ def clean_tier(value):
 def clean_kind(value):
     """Tidy what sort of work a project is into the one spelling it is grouped by.
 
-    **Open since 2026-12-08** (PROMPT.md amendment 13). It used to refuse
+    **Open since 2026-12-08** (PROMPT.md amendment 14). It used to refuse
     anything outside `db.KINDS`; the team now names its own kinds the way it
     names tracks, and `db.KINDS` is the baseline the picker always offers rather
     than the whole vocabulary. So this tidies instead of refusing: whitespace
