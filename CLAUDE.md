@@ -420,13 +420,16 @@ requester comes back to each with its context forgotten. Claude does the review.
      already built (a rule, a stage, a non-negotiable, another open PR) before
      the requester picks. No batch of questions, no survey of options not asked
      about.
-  2. **Then build alone until there is evidence.** Build, test, run the checks
-     and look at the page without progress reports. Stop only if something found
+  2. **Then build alone until there is visual evidence** — a screenshot or a
+     demo of it working. Build, test, run the checks and capture it, without
+     progress reports. A backend-only change is shown where its effect appears
+     on the page. Stop only if something found
      while building contradicts an agreed answer — one short question, not a
      guess. The blast-radius rule below still applies, but a conflict flagged
      and answered in step 1 is already discussed.
-  3. **Report once, short.** What was built, the evidence (a screenshot or demo
-     and the check results), and at most a short list of side issues at the end.
+  3. **Report once, short, visuals first.** The screenshot or demo opens the
+     report; then what was built, the check results, and at most a short list of
+     side issues at the end.
      Name a PR by what it does, with its number in brackets — never the number
      alone. Pushing and merging still wait for the requester's word.
 - **Once a design is agreed, how far to go alone depends on the blast radius.**
