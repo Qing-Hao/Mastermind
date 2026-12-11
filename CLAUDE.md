@@ -110,6 +110,11 @@ of the sign-in configuration is in the database and edited on the page.
 Type checking is pyright, `basic` mode, config in `pyrightconfig.json`.
 `conftest.py` exists only to put the repo root on `sys.path`.
 
+**CI** (`.github/workflows/checks.yml`) runs on every PR, stacked ones included,
+and on `main`: pytest, `pyright app/`, every `scripts/*_check.js`, the amendment
+numbering, and decisions-first. A new `*_check.js` joins it by existing.
+`map_sweep.js` is not in it, because it needs a server over real data.
+
 ## Layout — where work goes
 
 | Path | What lives there |
@@ -127,6 +132,7 @@ Type checking is pyright, `basic` mode, config in `pyrightconfig.json`.
 | `app/static/app.js` | Frontend: shell, the views (Project / Portfolio / Map / Sprint / Issues, and the hidden Year review), all charts. ~15,700 lines. |
 | `app/static/editor.js` | The Sprint tab's block editor. Its own file because `app.js` is already large; it reads `state`, `api`, `$` and `element` from there. **Knows nothing about sprints as a concept** — see the gate below. |
 | `app/static/style.css` | One theme. Designed above the first chart rule, data-driven below it — see Working style. |
+| `app/static/releases.json` | The release notes, newest first. The newest entry **is** the version shown beside the logo (`YYYY.MM.N`, date-shaped) — there is no second copy of the number. |
 | `app/static/vendor/` | Third-party JS. Currently one file. Nothing else in the repo is vendored. |
 | `tests/test_validation.py` | Rules, pure. |
 | `tests/test_markdown.py` | The block model, mirroring `app/markdown.py`. The round trip is the gate. |
@@ -142,11 +148,12 @@ Type checking is pyright, `basic` mode, config in `pyrightconfig.json`.
 | `scripts/map_sweep.js` | The map's collision sweep and tree dump. Node, no deps — loads the real `app.js` behind a stub DOM. **The map has no test suite; this is its verification.** It drives the real filters rather than reimplementing them. |
 | `scripts/wire_check.js` | Runs `bindEvents()` behind a stub DOM and names every id the frontend asks for that `index.html` does not define. Node, no deps. |
 | `scripts/css_check.js` | The `[hidden]`-versus-`display` trap, a `var()` with neither definition nor fallback, a rule for an id nothing creates, brace balance. Node, no deps. |
-| `scripts/lock_check.js` | Two people in one sprint file: which node a hold names, what a locked one refuses, what a save owes as cells rather than blocks, a remote cell write merging into a grid being typed in, which edits `Ctrl+Z` can take back without writing over somebody else's, and what a Total row refuses. Loads both frontend files in one scope behind a stub DOM. Node, no deps. |
+| `scripts/lock_check.js` | Two people in one sprint file: which node a hold names, what a locked one refuses, what a save owes as cells rather than blocks, a remote cell write merging into a grid being typed in, which edits `Ctrl+Z` can take back without writing over somebody else's, what a Total row refuses, and a templated goal writing back what it read without losing what is being typed. Loads both frontend files in one scope behind a stub DOM. Node, no deps. |
 | `Dockerfile`, `compose.yaml`, `.env.example` | How it is served to the team. One worker — the connection registry is process memory. Three mounts: `data/`, `sprints/`, `templates/`, each irreplaceable for its own reason — all three are directories, because a save renames over its target and `rename` onto a single-file bind mount is `EBUSY`. |
 | `.design/*.dc.html` | The UI as artboards, plus `canvas.json`. Source only; the published canvas beside them is gitignored. |
 | `data/roadmap.db` | The dataset. Gitignored. Backups — `init_db`'s and hand-made ones — go in `data/backups/`, never beside the live file. |
 | `docs/` | Team-facing product docs. `docs/planning/` holds the brief, the backlog and the requester's comments. |
+| `.github/` | CI (`workflows/checks.yml`) and the PR template. The template is the handoff: a PR is read by someone who has forgotten the session. |
 
 **Keep this shape.** Extend an existing module rather than adding a file; propose
 a structure change before adding anything top-level. Test files mirror the module
@@ -187,9 +194,10 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    someone presses the button.
 
    **`kind` is a label of the same family as `tier`** *(added 2026-09-03)* —
-   `research`, `new`, `enhancement`, `feature`, `fix`, `migration`, `''`. The
-   list may gain a word (`db.KINDS`, no `CHECK`); it is not meant to grow into a
-   status enum.
+   `research`, `new`, `enhancement`, `feature`, `fix`, `migration`, `''` are
+   the baseline (`db.KINDS`, no `CHECK`); since 2026-12-08 the team may type any
+   other word, picked like a track (PROMPT.md amendment 14). That a free word
+   can be misused as a status was accepted knowingly; what still holds is below.
    Nothing derives from it: no
    rule, no stage, no date, no default. Nothing sums points across it — that is
    the points-per-day constant the capacity design forbids. And it describes the
@@ -365,6 +373,36 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    warning, chart or readout; a velocity warning is not built and needs its own
    decision), and **no total crosses files**.
 
+## How a change lands
+
+*(Added 2026-12-11. Several sessions run at once, one per idea, and the
+requester comes back to each with its context forgotten. Claude does the review.)*
+
+- **Decisions first.** Anything that adds an amendment, or overturns or narrows a
+  non-negotiable or an earlier amendment, is its own PR: `PROMPT.md` plus the
+  matching `CLAUDE.md` lines, **no code**. It merges before any code relies on
+  it. The code PR cites it and is reviewed as "does this match", not "is this
+  right". CI refuses a PR that changes `PROMPT.md` together with `app/`, `tests/`
+  or `scripts/`. This is the "stop and discuss first" rule above, with the
+  discussion's outcome landing as a commit rather than in a chat.
+- **One idea per PR.** If a description needs "also" or a second `###` for an
+  unrelated feature, it is two PRs. Stack them (each based on the one it needs)
+  rather than bundling them.
+- **Shared numbers are claimed, then re-checked at merge.** These are the
+  amendment number, the export `version` and FR numbers. Parallel branches each
+  take "the next one", and an identical `13 → 14` on both merges *silently*.
+  Each PR lists what it claims (the template asks). Just before merging, re-read
+  `main`, and the PR merging second renumbers. CI catches a repeated amendment,
+  but not a repeated export version.
+- **A fix lands with the test that failed without it**: pytest for the API and
+  rules, a `*_check.js` for the frontend. A regression caught once by hand is
+  caught by CI after that.
+- **The PR description is the handoff.** Fill every section of the template, for
+  a reader with no memory of the session. Lead with what changes existing
+  behaviour, since that is where review time belongs.
+- **Before merging:** CI green on the PR's current head, numbers re-checked
+  against `main`, and the description still true of the final commit.
+
 ## Working style here
 
 - **Usable before pretty.** Given a working feature and a better-looking one, ship
@@ -372,6 +410,12 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
   untouched, because their colours are data** — the split is marked in
   `style.css` and the test is whether a colour *means* something about the data.
 - Python is `snake_case`; the JS follows JS convention (camelCase).
+- **Every change a user can see gets a line in `app/static/releases.json`**,
+  in user words — under a new `YYYY.MM.N` entry when it ships. A change whose use
+  is not obvious also gets a `?` tip where it lives; one that is new *and* not
+  obvious gets a "New" callout in `NEW_HINTS` (`app.js`), which expires by itself
+  two releases later. What a browser has seen stays in that browser — never a
+  row, because that is "new since you last looked".
 - **Answer questions before changing code — ask for confirmation before editing.**
 - **Once a design is agreed, how far to go alone depends on the blast radius.**
   *(added 2026-12-02, at the requester's instruction.)* If the change only

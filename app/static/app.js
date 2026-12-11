@@ -271,6 +271,14 @@ let state = {
   },
   currentProjectId: null,
   plan: null,
+  // The Goal's boxes as last drawn, so a box's change can rewrite the whole
+  // goal from all of them. See `renderGoalParts`.
+  goalBoxes: [],
+  // A refused Goal save's typed boxes, put back by the next draw. See
+  // `keepGoalDraft`.
+  goalDraft: null,
+  // `releases.json`, newest first. See `loadReleases`.
+  releases: [],
   portfolio: null,
   graph: null,
   settings: null,
@@ -1921,6 +1929,167 @@ async function loadProjectList() {
   refreshTrackPickers();
 }
 
+// --- what's new ----------------------------------------------------------------
+//
+// Three pieces, and each answers a different question (decided 2026-12-08):
+//
+//   - **The version beside the logo** -- "is this the new build?". It is the
+//     newest entry in `releases.json`, so the notes and the number cannot
+//     disagree. Date-shaped, `YYYY.MM.N`.
+//   - **The release notes it opens** -- "what changed?". A popup that stays open
+//     until a click or the caret goes elsewhere, or Esc.
+//   - **A "New" callout beside a feature** -- "what is this?", the first time
+//     this browser meets it. One per page at a time, and it goes by itself once
+//     two newer releases have shipped, whether or not anybody pressed Got it.
+//
+// **What has been seen lives in this browser and nowhere else.** The server never
+// learns who read what -- that would be "new since you last looked", a row keyed
+// by a person, which non-negotiable 7 refuses. The cost is that a new browser
+// shows the dot and the callouts again, and that is the right cost.
+//
+// Which a change gets (CLAUDE.md, Working style): every visible change a line in
+// `releases.json`; a non-obvious one a `?`; a new and non-obvious one a hint here.
+
+const RELEASE_SEEN_KEY = "roadmap.release-seen";
+const HINTS_SEEN_KEY = "roadmap.hints-seen";
+// A hint shows while its release is among this many newest: its own and the one
+// after it. The second newer release pushes it out -- "two releases later".
+const HINT_RELEASES = 2;
+
+// `version` is the release that introduced it. `anchor` is the element the
+// callout goes in front of; the hint draws only while that element is on screen.
+const NEW_HINTS = [
+  {
+    id: "goal-template",
+    version: "2026.12.1",
+    anchor: "#project-goal-parts",
+    text: "The goal now has a box for each part. The headings come from the "
+      + "project template, and Edit template below the boxes changes them for "
+      + "every project.",
+  },
+];
+
+function readStored(key, fallback) {
+  // Guarded both ways, like the sidebar: storage that is switched off throws,
+  // and the cost of that is a dot that does not remember, never a page that fails.
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : JSON.parse(raw);
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function writeStored(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (_) { /* see readStored */ }
+}
+
+async function loadReleases() {
+  try {
+    const response = await fetch("/static/releases.json", { cache: "no-cache" });
+    state.releases = (await response.json()).releases || [];
+  } catch (_) {
+    state.releases = [];
+  }
+  const newest = state.releases[0];
+  if (!newest) return;
+  $("app-version-text").textContent = newest.version;
+  $("app-version").title = `Mastermind ${newest.version} · what's new`;
+  $("app-version-dot").hidden = readStored(RELEASE_SEEN_KEY, "") === newest.version;
+  $("app-version").hidden = false;
+  drawNewHint();
+}
+
+function renderReleaseNotes() {
+  const body = $("release-notes-body");
+  body.replaceChildren();
+  for (const release of state.releases) {
+    const head = element("h3", null, release.version);
+    if (release.date) head.appendChild(element("small", null, longDate(release.date)));
+    body.appendChild(head);
+    const list = element("ul");
+    for (const change of release.changes || []) {
+      const item = element("li");
+      item.appendChild(element("strong", null, change.title));
+      item.appendChild(document.createTextNode(`: ${change.text}`));
+      if (change.how) item.appendChild(element("span", "release-notes-how", "how-to on the page"));
+      list.appendChild(item);
+    }
+    body.appendChild(list);
+  }
+}
+
+function openReleaseNotes() {
+  const notes = $("release-notes");
+  renderReleaseNotes();
+  const at = $("app-version").getBoundingClientRect();
+  notes.style.top = `${Math.round(at.bottom + 6)}px`;
+  notes.style.left = `${Math.round(Math.max(12, at.left - 8))}px`;
+  notes.hidden = false;
+  $("app-version").setAttribute("aria-expanded", "true");
+  const newest = state.releases[0];
+  if (newest) writeStored(RELEASE_SEEN_KEY, newest.version);
+  $("app-version-dot").hidden = true;
+}
+
+function closeReleaseNotes(returnFocus = false) {
+  if ($("release-notes").hidden) return;
+  $("release-notes").hidden = true;
+  $("app-version").setAttribute("aria-expanded", "false");
+  if (returnFocus) $("app-version").focus();
+}
+
+function bindReleaseNotes() {
+  $("app-version").onclick = () => {
+    if ($("release-notes").hidden) openReleaseNotes();
+    else closeReleaseNotes();
+  };
+  // Not a hover tip: it stays while you read it, and goes when you go elsewhere.
+  const inside = (node) => node
+    && ($("release-notes").contains(node) || $("app-version").contains(node));
+  document.addEventListener("mousedown", (event) => {
+    if (!inside(event.target)) closeReleaseNotes();
+  });
+  document.addEventListener("focusin", (event) => {
+    if (!inside(event.target)) closeReleaseNotes();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("release-notes").hidden) closeReleaseNotes(true);
+  });
+}
+
+// At most one callout on the page: the first hint still current, not yet
+// dismissed in this browser, whose anchor is drawn and visible. Called after a
+// render, because a render is what puts the anchor there.
+function drawNewHint() {
+  for (const old of document.querySelectorAll(".new-hint")) old.remove();
+  const releases = state.releases || [];
+  const current = new Set(releases.slice(0, HINT_RELEASES).map((one) => one.version));
+  const seen = new Set(readStored(HINTS_SEEN_KEY, []));
+  for (const hint of NEW_HINTS) {
+    if (!current.has(hint.version) || seen.has(hint.id)) continue;
+    const anchor = document.querySelector(hint.anchor);
+    if (!anchor || !anchor.isConnected || anchor.offsetParent === null) continue;
+    const box = element("div", "new-hint");
+    box.appendChild(element("span", "new-hint-tag", "New"));
+    box.appendChild(element("span", "new-hint-text", hint.text));
+    const done = element("button", "btn-ghost", "Got it");
+    done.type = "button";
+    // Out of the Tab order, so Tab still walks from one box to the next.
+    done.tabIndex = -1;
+    done.onclick = () => {
+      writeStored(HINTS_SEEN_KEY, [...seen, hint.id]);
+      box.remove();
+      drawNewHint();
+    };
+    box.appendChild(done);
+    anchor.before(box);
+    return;
+  }
+}
+
 // Whether the sidebar is folded to its icon rail. **In `localStorage`, not in
 // `state`**, which is the one place this app keeps a way of looking across a
 // reload: the standing `mapTiers` and `timelineMode` have is "gone on reload",
@@ -3435,6 +3604,7 @@ function renderProjectView() {
   // than re-read, so panning the window costs nothing: `loadPlan` is what asks
   // the server again, because a write is what changes the answer.
   drawBlame();
+  drawNewHint();
   restoreHeldField(held);
 }
 
@@ -3478,13 +3648,398 @@ function renderUnscheduled() {
   }
 }
 
+// --- the Goal, drawn from the project template ------------------------------
+//
+// PROMPT.md amendment 13. The template is markdown: each `## ` heading is a box,
+// and the text under it is that box's hint. The goal is still **one stored
+// string** -- the boxes are written back into it as `## Heading` sections, the
+// way a Forgejo issue form writes markdown -- so export, change history, the
+// 409 and presence all keep working on one field. Nothing here is required and
+// nothing derives from the result.
+//
+// Pure functions first, so `node` can check them without a page.
+
+// `## Heading` and nothing deeper: a `###` inside a box is the writer's own.
+const GOAL_HEADING = /^##(?!#)[ \t]+(.+?)[ \t]*$/;
+
+// The template's boxes, in order: `{ label, hint }`. Text before the first
+// heading is the template's own commentary and draws nothing.
+function templateSections(text) {
+  const sections = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const heading = GOAL_HEADING.exec(line);
+    if (heading) sections.push({ label: heading[1], hint: [] });
+    else if (sections.length) sections[sections.length - 1].hint.push(line);
+  }
+  return sections.map(({ label, hint }) => ({
+    label, hint: hint.join(" ").replace(/\s+/g, " ").trim(),
+  }));
+}
+
+// A stored goal split the same way: whatever sits above the first heading --
+// every goal written before the template -- is `earlier`. A heading with
+// nothing under it is still a section, so writing the goal back keeps it.
+function goalSections(text) {
+  const earlier = [];
+  const sections = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const heading = GOAL_HEADING.exec(line);
+    if (heading) sections.push({ label: heading[1], lines: [] });
+    else (sections.length ? sections[sections.length - 1].lines : earlier).push(line);
+  }
+  return {
+    earlier: earlier.join("\n").trim(),
+    sections: sections.map(({ label, lines }) => ({ label, body: lines.join("\n").trim() })),
+  };
+}
+
+const goalLabelKey = (label) => label.trim().toLowerCase();
+
+// The boxes to draw for one goal under one template. A template with no headings
+// is the old single box, holding the goal whole. Otherwise: the text above any
+// heading first, as "Earlier goal"; then one box per template heading, matched
+// by name; then any heading the goal has and the template does not, with its
+// text. **Nothing is moved, renamed or split on anybody's behalf** -- a box the
+// template no longer asks for stays until someone empties it. A box matched to a
+// template heading keeps the stored spelling (`heading`) for writing back, so
+// `## goal` is not quietly rewritten as `## Goal`; a foreign heading with nothing
+// under it is `kept` -- not drawn, since there is nothing to read, but written
+// back as it was.
+function goalBoxes(templateText, goalText) {
+  const template = templateSections(templateText);
+  if (!template.length) {
+    return [{ key: "text", label: "", hint: "", body: String(goalText || ""), plain: true }];
+  }
+  const { earlier, sections } = goalSections(goalText);
+  const unused = sections.slice();
+  const boxes = [];
+  const keys = new Set();
+  const keyFor = (label) => {
+    const base = goalLabelKey(label).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+      .slice(0, 32) || "part";
+    let key = base;
+    for (let n = 2; keys.has(key); n += 1) key = `${base}-${n}`;
+    keys.add(key);
+    return key;
+  };
+  if (earlier) {
+    boxes.push({ key: keyFor("earlier"), label: "Earlier goal", hint: "", body: earlier,
+      extra: true, earlier: true });
+  }
+  for (const { label, hint } of template) {
+    const at = unused.findIndex((one) => goalLabelKey(one.label) === goalLabelKey(label));
+    const stored = at >= 0 ? unused.splice(at, 1)[0] : null;
+    boxes.push({ key: keyFor(label), label, hint, body: stored ? stored.body : "",
+      heading: stored ? stored.label : label });
+  }
+  for (const { label, body } of unused) {
+    boxes.push(body
+      ? { key: keyFor(label), label, hint: "", body, extra: true }
+      : { key: keyFor(label), label, hint: "", body: "", kept: true });
+  }
+  return boxes;
+}
+
+// The boxes written back as one string. An empty box writes nothing, which is
+// what lets a template change without stamping empty headings into every goal --
+// except a `kept` heading, which was empty before anybody here touched it.
+function composeGoal(boxes) {
+  if (boxes.length === 1 && boxes[0].plain) return boxes[0].body;
+  const parts = [];
+  for (const box of boxes) {
+    if (box.kept) {
+      parts.push(`## ${box.label}`);
+      continue;
+    }
+    const body = String(box.body || "").trim();
+    if (!body) continue;
+    parts.push(box.earlier ? body : `## ${box.heading || box.label}\n${body}`);
+  }
+  return parts.join("\n\n");
+}
+
+// The goal for a tooltip: `Label: text` per section rather than raw `##`.
+function goalForTip(text) {
+  const { earlier, sections } = goalSections(text);
+  if (!sections.length) return String(text || "").trim();
+  return [
+    earlier,
+    ...sections.filter((one) => one.body)
+      .map((one) => `${one.label}: ${one.body.replace(/\s*\n\s*/g, " ")}`),
+  ].filter(Boolean).join("\n");
+}
+
+// One box's change, written back through the hidden field, so the save is the
+// same whole-record write with the same expectation as every other field.
+// Bound to blur as well as change, and a no-op when the goal would not change:
+// a box redrawn with carried-over typing (see `renderGoalParts`) has a value the
+// browser never saw typed, so leaving it fires no `change` of its own.
+function goalPartChanged(box, input) {
+  return () => {
+    box.body = input.value;
+    const goal = composeGoal(state.goalBoxes);
+    if (goal === $("project-goal").value) return;
+    $("project-goal").value = goal;
+    $("project-goal").dispatchEvent(new Event("change"));
+  };
+}
+
+// What the person was typing into the box about to be redrawn, put into the box
+// that replaces it. Its twin by key, if the new boxes still have one; otherwise
+// a box of its own, the way any heading the template no longer has is kept.
+// Without this, a template saved elsewhere -- or an extra box emptied elsewhere --
+// redraws every box and drops unsaved typing on the floor.
+function carryGoalTyping(boxes, carry, previous) {
+  if (!carry) return boxes;
+  const twin = boxes.find((box) => !box.kept && box.key === carry.key);
+  if (twin) {
+    if (twin.body !== carry.value) Object.assign(twin, { body: carry.value, carried: true });
+    return boxes;
+  }
+  if (!carry.value.trim()) return boxes;
+  if (boxes.length === 1 && boxes[0].plain) {
+    // The template lost its headings under the caret: the single box shows the
+    // goal whole, so the goal it shows is the one being typed.
+    const before = previous.map((box) => (box.key === carry.key
+      ? { ...box, body: carry.value } : box));
+    Object.assign(boxes[0], { body: composeGoal(before), carried: true });
+    return boxes;
+  }
+  const earlier = carry.earlier || carry.plain;
+  const box = { key: carry.key, label: earlier ? "Earlier goal" : carry.label, hint: "",
+    body: carry.value, extra: true, earlier, carried: true };
+  if (earlier) boxes.unshift(box);
+  else boxes.push(box);
+  return boxes;
+}
+
+// Rows for a box: one per wrapped line of what it holds, between two and eight.
+function goalBoxRows(text) {
+  const lines = String(text || "").split("\n")
+    .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 70)), 0);
+  return Math.min(8, Math.max(2, lines));
+}
+
+// Move an extra box's text into a template box: appended below whatever the
+// target already says, never over it, and the extra box empties and goes. **A
+// write somebody presses for, never one made on their behalf** -- the same
+// footing as promotion (non-negotiable 5). Nothing is split: the whole text
+// moves, and anything that belongs elsewhere is the writer's to cut and paste.
+function moveGoalText(fromKey, toKey) {
+  const boxes = state.goalBoxes;
+  const from = boxes.find((box) => box.key === fromKey);
+  const to = boxes.find((box) => box.key === toKey);
+  if (!from || !to) return;
+  const drawn = document.querySelector(`.goal-part-box[data-goal-key="${CSS.escape(fromKey)}"]`);
+  const text = String(drawn ? drawn.value : from.body).trim();
+  if (!text) return;
+  const kept = String(to.body || "").trim();
+  to.body = kept ? `${kept}\n\n${text}` : text;
+  from.body = "";
+  $("project-goal").value = composeGoal(boxes);
+  $("project-goal").dispatchEvent(new Event("change"));
+}
+
+// The row of buttons under an extra box. Keys, not box objects, so a redraw
+// that keeps the same boxes does not leave the buttons pointing at old ones.
+function goalMoveRow(fromKey, boxes) {
+  const row = element("div", "goal-part-move");
+  row.appendChild(element("span", null, "Move this text into"));
+  for (const target of boxes) {
+    if (target.extra || target.kept || target.plain) continue;
+    const button = element("button", "btn-ghost", target.label);
+    button.type = "button";
+    button.onclick = () => moveGoalText(fromKey, target.key);
+    row.appendChild(button);
+  }
+  return row;
+}
+
+// **A refused Goal save keeps what was typed** (review of PR 7, option B). The
+// 409 contract elsewhere is "nothing written, the reload shows theirs"; for the
+// Goal the reload also puts back each box this person had changed, marked as not
+// saved. It is never saved for them and never merged: leaving a Goal box writes
+// it over theirs knowingly, and Keep theirs drops it. The one hold on the whole
+// Goal makes this rare -- it needs a race, or a Take.
+function keepGoalDraft(failure, loaded) {
+  if (!failure || failure.status !== 409 || !loaded) return;
+  const stale = (failure.detail && failure.detail.fields) || [];
+  if (!stale.includes("goal")) return;
+  const template = (state.settings && state.settings.project_template) || "";
+  const before = new Map(goalBoxes(template, loaded.goal || "")
+    .map((box) => [box.key, String(box.body || "").trim()]));
+  const draft = state.goalBoxes
+    .filter((box) => !box.kept && String(box.body || "").trim() !== (before.get(box.key) || ""))
+    .map((box) => ({ key: box.key, label: box.label, earlier: Boolean(box.earlier),
+      plain: Boolean(box.plain), value: String(box.body || "") }));
+  state.goalDraft = draft.length ? { projectId: loaded.id, boxes: draft } : null;
+}
+
+// Put a kept draft into the boxes just drawn from the stored goal: a twin by
+// key, or a box of its own when the stored goal no longer has that heading.
+function applyGoalDraft(boxes, projectId) {
+  const draft = state.goalDraft;
+  if (!draft || draft.projectId !== projectId) return false;
+  state.goalDraft = null;
+  for (const one of draft.boxes) {
+    const twin = boxes.find((box) => !box.kept && box.key === one.key);
+    if (twin) {
+      Object.assign(twin, { theirs: twin.body, body: one.value, unsaved: true });
+    } else if (one.value.trim()) {
+      const earlier = one.earlier || one.plain;
+      const box = { key: one.key, label: earlier ? "Earlier goal" : one.label, hint: "",
+        body: one.value, extra: true, earlier, unsaved: true, theirs: "" };
+      if (earlier) boxes.unshift(box);
+      else boxes.push(box);
+    }
+  }
+  return true;
+}
+
+// The line under a box holding a refused draft, and its way back to theirs. The
+// box is looked up by key on click, not held: a redraw that keeps the same boxes
+// replaces the box objects under a note that stays on screen.
+function goalUnsavedNote(key, input) {
+  const note = element("div", "goal-part-unsaved");
+  note.appendChild(element("span", null,
+    "Not saved: the goal changed before yours landed. Leave the box to save "
+    + "yours over it."));
+  const theirs = element("button", "btn-ghost", "Keep theirs");
+  theirs.type = "button";
+  theirs.onclick = () => {
+    const box = state.goalBoxes.find((one) => one.key === key);
+    const stored = box ? box.theirs || "" : "";
+    if (box) Object.assign(box, { body: stored, unsaved: false });
+    input.value = stored;
+    delete input.dataset.unsaved;
+    note.remove();
+  };
+  note.appendChild(theirs);
+  return note;
+}
+
+// Draw the boxes into `#project-goal-parts` from the hidden `#project-goal`.
+// `templateText` is passed only by the template editor's live preview.
+function renderGoalParts(templateText) {
+  const project = state.plan && state.plan.project;
+  const host = $("project-goal-parts");
+  if (!project || !host) return;
+  // A redraw while the template is being edited keeps previewing the draft,
+  // rather than snapping back to the saved template under the person typing.
+  const editing = $("goal-template-panel") && !$("goal-template-panel").hidden;
+  const template = templateText
+    ?? (editing ? $("goal-template-text").value : null)
+    ?? ((state.settings && state.settings.project_template) || "");
+  const boxes = goalBoxes(template, $("project-goal").value);
+  // A refused save's draft forces a full draw, so each box it lands in gets its
+  // "Not saved" line.
+  const drafted = applyGoalDraft(boxes, project.id);
+  // **The box being typed in never loses what is typed in it.** Every save of
+  // any field on this card reloads the plan, and Tab from one box to the next
+  // is exactly when that reload lands. When the boxes are the same boxes, only
+  // the others take the stored text; the focused one keeps what is being typed.
+  // When they are not -- the template was saved, or an extra box emptied, by
+  // anyone -- the typing is carried into the redrawn box, and `restoreHeldField`
+  // puts the caret back in it.
+  const drawn = [...host.querySelectorAll(".goal-part-box")];
+  const shown = boxes.filter((box) => !box.kept);
+  const same = !drafted && drawn.length === shown.length
+    && shown.every((box, at) => drawn[at].dataset.goalKey === box.key
+      && drawn[at].dataset.goalExtra === String(Boolean(box.extra)));
+  if (same) {
+    shown.forEach((box, at) => {
+      // A refused draft outlives the redraws after it -- the reload its 409
+      // started is often followed by one that was held back while it was typed
+      // -- until it lands or Keep theirs drops it.
+      const node = drawn[at];
+      if (node.dataset.unsaved === "true") {
+        if (node.value.trim() === String(box.body || "").trim()) {
+          delete node.dataset.unsaved;
+          const note = node.parentElement && node.parentElement.querySelector(".goal-part-unsaved");
+          if (note) note.remove();
+        } else {
+          Object.assign(box, { theirs: box.body, body: node.value, unsaved: true });
+          node.onchange = node.onblur = goalPartChanged(box, node);
+          return;
+        }
+      }
+      if (node === document.activeElement) box.body = node.value;
+      else node.value = box.body;
+      drawn[at].onchange = drawn[at].onblur = goalPartChanged(box, drawn[at]);
+    });
+    state.goalBoxes = boxes;
+    return;
+  }
+  const focused = drawn.find((node) => node === document.activeElement);
+  const carry = focused && {
+    key: focused.dataset.goalKey,
+    label: focused.dataset.goalLabel || "",
+    earlier: focused.dataset.goalEarlier === "true",
+    plain: focused.dataset.goalPlain === "true",
+    value: focused.value,
+  };
+  carryGoalTyping(boxes, carry, state.goalBoxes);
+  // Before the old boxes go: a blur fired by removing the focused one then
+  // composes from these boxes, finds the goal unchanged, and writes nothing.
+  state.goalBoxes = boxes;
+  host.replaceChildren();
+  for (const box of boxes.filter((one) => !one.kept)) {
+    const part = element("div", box.extra ? "goal-part goal-part-extra" : "goal-part");
+    if (box.label) {
+      part.appendChild(element("span", "goal-part-label",
+        box.extra ? `${box.label} · not in the template` : box.label));
+    }
+    if (box.hint) part.appendChild(element("p", "goal-part-hint", box.hint));
+    const input = element("textarea", "goal-part-box");
+    // Tall enough to show what is already written: an old goal is usually a
+    // paragraph, and two rows cut it off mid-sentence.
+    input.rows = box.plain ? 4 : goalBoxRows(box.body);
+    input.value = box.body;
+    // The hint is already the line above the box, so the box itself stays
+    // empty rather than saying it twice.
+    if (box.plain) input.placeholder = "What is this project actually for? What does success look like?";
+    input.setAttribute("aria-label", box.label || "Goal");
+    // Not a presence key: the hold is the container's, the whole Goal. This only
+    // tells `restoreHeldField` which box to put the caret back in after a redraw.
+    input.dataset.focusKey = presenceKey("project", project.id, `goal:${box.key}`);
+    input.dataset.goalKey = box.key;
+    input.dataset.goalExtra = String(Boolean(box.extra));
+    input.dataset.goalLabel = box.label;
+    input.dataset.goalEarlier = String(Boolean(box.earlier));
+    input.dataset.goalPlain = String(Boolean(box.plain));
+    input.onchange = input.onblur = goalPartChanged(box, input);
+    part.appendChild(input);
+    if (box.unsaved) {
+      input.dataset.unsaved = "true";
+      part.appendChild(goalUnsavedNote(box.key, input));
+    }
+    if (box.extra) part.appendChild(goalMoveRow(box.key, boxes));
+    host.appendChild(part);
+    // Carried typing whose caret did not come back with it -- `restoreHeldField`
+    // runs after this, at the end of the render -- has no blur left to save it,
+    // so it saves now, as leaving the box would have.
+    if (box.carried) {
+      queueMicrotask(() => {
+        if (input.isConnected && document.activeElement !== input) input.onblur();
+      });
+    }
+  }
+}
+
 // The seven fields of the project itself. Unlike a phase or a deliverable they
 // are not built by `fieldCell`, so presence has to be stamped here -- without it
 // a caret in the Goal box announces the view and no field, and two people rewrote
 // the same paragraph with nothing on screen to say so.
+//
+// **The Goal is one hold, on the boxes' container**, not one per box. Every
+// project save writes the whole goal and expects all of it, so two people in two
+// boxes was a 409 for whoever saved second (review of PR 7). A caret in any box
+// finds this key as its nearest `[data-presence]`, so the Goal is held whole;
+// the hidden `#project-goal` carries none, or it would be the node a hold drew on.
 const PROJECT_FIELDS = {
   "project-name": "name",
-  "project-goal": "goal",
+  "project-goal-parts": "goal",
+  "project-notes": "notes",
   "project-start": "start_date",
   "project-stage": "stage",
   "project-tier": "tier",
@@ -3500,6 +4055,8 @@ function renderProjectFields() {
     $(id).dataset.presence = presenceKey("project", project.id, key);
   }
   $("project-goal").value = project.goal || "";
+  $("project-notes").value = project.notes || "";
+  renderGoalParts();
   $("project-name").value = project.name;
   $("project-start").value = project.start_date;
   // 'active' is a legacy spelling of committed and no longer has an option of
@@ -11538,7 +12095,7 @@ function projectNode(project, point, radius, place, branch) {
     project.completion === null || project.completion === undefined ? null
       : `${percentText(project.completion)} complete — each phase an equal `
         + `share, filled by the deliverables under it.`,
-    project.goal || null,
+    goalForTip(project.goal) || null,
     owner ? `Owner: ${owner}` : null,
     raised.length
       ? `${raised.length} challenge${raised.length === 1 ? "" : "s"} raised:\n`
@@ -14668,6 +15225,7 @@ function bindEvents() {
     const fields = {
       name: $("project-name").value,
       goal: $("project-goal").value,
+      notes: $("project-notes").value,
       start_date: $("project-start").value,
       stage: $("project-stage").value,
       tier: Number($("project-tier").value),
@@ -14686,15 +15244,64 @@ function bindEvents() {
         body: JSON.stringify(fields),
       });
     } catch (failure) {
+      keepGoalDraft(failure, loaded);
       reportStaleWrite(failure);
     }
     await loadProjects();
   };
-  for (const id of ["project-name", "project-goal", "project-start",
+  for (const id of ["project-name", "project-goal", "project-notes", "project-start",
                     "project-stage", "project-tier", "project-kind",
                     "project-track", "project-velocity", "project-owner"]) {
     $(id).onchange = saveProject;
   }
+
+  // The project template, edited where its result is seen: the Goal boxes above
+  // the panel redraw as it is typed, and nothing is written until Save. It is one
+  // setting for every project, which is what the Save button says.
+  const closeGoalTemplate = () => {
+    $("goal-template-panel").hidden = true;
+    $("goal-template-open").hidden = false;
+    renderGoalParts();
+  };
+  // The template as it was when the editor opened: Save states it, and a save
+  // that finds something else stored is refused rather than written over it.
+  let templateOpened = "";
+  $("goal-template-open").onclick = () => {
+    templateOpened = (state.settings && state.settings.project_template) || "";
+    $("goal-template-text").value = templateOpened;
+    $("goal-template-panel").hidden = false;
+    $("goal-template-open").hidden = true;
+    $("goal-template-text").focus();
+  };
+  $("goal-template-text").oninput = () => renderGoalParts($("goal-template-text").value);
+  $("goal-template-cancel").onclick = closeGoalTemplate;
+  $("goal-template-save").onclick = async () => {
+    let saved;
+    try {
+      saved = await api("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ project_template: $("goal-template-text").value,
+          expect: { project_template: templateOpened } }),
+      });
+    } catch (failure) {
+      if (failure.status !== 409) throw failure;
+      // Somebody saved the template while this draft was open. Nothing was
+      // written. The draft stays in the box, and what is stored now becomes the
+      // expectation -- so a second Save is a knowing replacement, never a silent
+      // one, and Cancel shows theirs.
+      const current = failure.detail && failure.detail.current;
+      if (current && typeof current.project_template === "string") {
+        templateOpened = current.project_template;
+        if (state.settings) state.settings.project_template = current.project_template;
+      }
+      showToast(`${failure.message} Save again to replace it with yours, `
+        + "or Cancel to see theirs.");
+      return;
+    }
+    state.settings = saved;
+    if (state.plan) state.plan.settings = saved;
+    closeGoalTemplate();
+  };
 
   // Built once and refilled by `refreshTrackPickers` whenever the project list
   // is re-read, so a track invented in one field shows up in the other.
@@ -15234,6 +15841,12 @@ function drawPresence() {
 // go to `editor.js`, which knows what a locked one refuses.
 function lockField(node) {
   node.classList.add("presence-locked");
+  // The Goal is held whole: every box and every Move button inside it.
+  if (node.matches(".goal-parts")) {
+    for (const box of node.querySelectorAll(".goal-part-box")) lockField(box);
+    for (const button of node.querySelectorAll("button")) button.disabled = true;
+    return;
+  }
   if (node.matches(".sprint-row, .sprint-cell-host")) setSprintLocked(node, true);
   else if (node.tagName === "SELECT") node.disabled = true;
   else node.readOnly = true;
@@ -15265,13 +15878,21 @@ function takeButton(input, user, note, cell) {
     // second way in. A field takes the caret directly; a block is left as it is,
     // so the take does not also decide where in the paragraph you meant to be.
     if (input.matches(".sprint-cell-host")) input.click();
-    else input.focus();
+    else if (input.matches(".goal-parts")) {
+      const first = input.querySelector(".goal-part-box");
+      if (first) first.focus();
+    } else input.focus();
   };
   return take;
 }
 
 function releaseField(node) {
   node.classList.remove("presence-locked");
+  if (node.matches(".goal-parts")) {
+    for (const box of node.querySelectorAll(".goal-part-box")) releaseField(box);
+    for (const button of node.querySelectorAll("button")) button.disabled = false;
+    return;
+  }
   if (node.matches(".sprint-row, .sprint-cell-host")) setSprintLocked(node, false);
   else if (node.tagName === "SELECT") node.disabled = false;
   else node.readOnly = false;
@@ -15468,8 +16089,11 @@ function blameHead(row) {
 // the row was called instead of drawing an arrow from nothing.
 function blameChange(row) {
   if (!row.field) return row.new_value ? `Created as “${row.new_value}”` : "Created";
-  const was = row.old_value === "" ? "(empty)" : row.old_value;
-  const now = row.new_value === "" ? "(empty)" : row.new_value;
+  // A templated goal reads as `Label: text` lines here as on the map, rather
+  // than as its stored `##` markdown.
+  const shown = (value) => (row.field === "goal" ? goalForTip(value) : value);
+  const was = row.old_value === "" ? "(empty)" : shown(row.old_value);
+  const now = row.new_value === "" ? "(empty)" : shown(row.new_value);
   return row.reason ? `${was} → ${now} — why: ${row.reason}` : `${was} → ${now}`;
 }
 
@@ -15956,6 +16580,7 @@ async function loadRuleSummary() {
 }
 
 bindEvents();
+bindReleaseNotes();
 watchPresence();
 // Alt+click on any field with history. Delegated for `watchPresence`'s reason:
 // every render rebuilds the boxes, and a listener per box would go with them.
@@ -15986,6 +16611,9 @@ loadRuleSummary();
 // unhides itself when the answer arrives, and every other tab is usable in the
 // meantime. With the feature off this is the only Issues request ever made.
 loadIssuesConfig();
+// Not awaited: the version and the notes are furniture, and a failed read only
+// leaves the logo without a number.
+loadReleases();
 loadProjects();
 // After the first read, not before: the socket's job is to say what changed
 // *since*, and its own first open deliberately reloads nothing.
