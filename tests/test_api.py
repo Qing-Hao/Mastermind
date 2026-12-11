@@ -5787,6 +5787,39 @@ def test_the_export_carries_no_sign_in_column_at_all(client, realm):
     assert "a-stored-signing-key" not in json.dumps(payload)
 
 
+SECRETS = ("0123456789abcdef0123456789abQ4f2", "a-stored-signing-key", "ghp_s3cretT0ken")
+
+
+def store_secrets(client):
+    """A client secret, a session key and an Issues token, all in the row."""
+    client.put("/api/sso", json={"client_secret": SECRETS[0], "session_key": SECRETS[1]})
+    db.update_settings({"issues_repos": json.dumps(
+        [{"host": "github", "repo": "acme/app", "token": SECRETS[2]}])})
+    assert all(secret in json.dumps(db.get_settings()) for secret in SECRETS)
+
+
+def test_saving_settings_answers_with_no_secret(client, realm):
+    """Every page's Save gets this answer back; the Sign-in page has `/api/sso`."""
+    store_secrets(client)
+    answer = client.put("/api/settings", json={"department_name": "Delivery"})
+    assert answer.status_code == 200
+    assert answer.json()["department_name"] == "Delivery"
+    assert not [key for key in answer.json() if key.startswith(("sso_", "issues_"))]
+    assert not any(secret in answer.text for secret in SECRETS)
+
+
+def test_a_project_page_carries_no_secret(client, realm):
+    """The plan payload every open page loads holds the settings the rules read."""
+    store_secrets(client)
+    project = client.post("/api/projects", json={"name": "Payments",
+                                                 "start_date": "2026-01-05"}).json()
+    plan = client.get(f"/api/projects/{project['id']}")
+    assert plan.json()["settings"]["default_velocity_points_per_sprint"] == 20
+    assert not [key for key in plan.json()["settings"]
+                if key.startswith(("sso_", "issues_"))]
+    assert not any(secret in plan.text for secret in SECRETS)
+
+
 def test_the_page_cannot_arm_the_gate_by_writing_a_field(client, realm):
     client.put("/api/sso", json={"enabled": True, "sso_enabled": 1})
     assert client.get("/api/sso").json()["enabled"] is False
