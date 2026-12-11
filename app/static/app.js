@@ -14777,9 +14777,13 @@ function sprintHistoryPick(version) {
   return pick;
 }
 
-// What putting this version back would change, against the file as it is now.
-// Read in one call with the copy itself, so the two halves cannot disagree about
-// which version of "now" they are describing.
+// **What this version's own saves changed** (decided 2026-12-11): the copy
+// against the one taken after it, or the file now for the newest. Every entry
+// used to be compared with the file now, so the newest edit showed under every
+// name and nobody's own change was under theirs -- a copy is the file *before*
+// the saves listed with it. What putting the copy back would undo is a
+// different question, asked by the restore button and answered in its
+// confirmation, from the same read so the two cannot describe different "nows".
 async function showSprintDiff(version) {
   const pane = $("history-window-diff");
   const tally = $("history-window-tally");
@@ -14798,28 +14802,29 @@ async function showSprintDiff(version) {
     pane.appendChild(element("div", "diff-none", "Could not read that version."));
     return;
   }
-  const counts = payload.tally || { added: 0, dropped: 0 };
-  tally.textContent = `${counts.dropped} line(s) would come back, `
-    + `${counts.added} would go — against the file as it is now`;
+  const counts = payload.change_tally || { added: 0, dropped: 0 };
+  tally.textContent = `${versionAuthors(version)} added ${counts.added} line(s) `
+    + `and removed ${counts.dropped} in ${version.saves > 1 ? `${version.saves} saves` : "this save"}`;
 
-  const rows = payload.diff || [];
-  const changed = rows.filter((row) => row.kind === "add" || row.kind === "drop");
-  if (!changed.length) {
+  const rows = payload.change || [];
+  if (!rows.some((row) => row.kind === "add" || row.kind === "drop")) {
     pane.appendChild(element("div", "diff-none",
-      "Identical to the file as it stands. Nothing would change."));
+      "These saves left the file as they found it."));
   } else {
     for (const row of rows) pane.appendChild(diffRow(row));
   }
 
+  const undo = payload.tally || { added: 0, dropped: 0 };
+  const differs = undo.added > 0 || undo.dropped > 0;
   const actions = element("div", "history-actions");
   actions.style.padding = "12px";
-  const restore = element("button", "history-restore", "Put this version back");
+  const restore = element("button", "history-restore", "Put the file back as it was before these saves");
   restore.type = "button";
-  restore.disabled = !changed.length;
-  restore.title = changed.length
-    ? "Overwrites the file with this version. What is there now is kept."
-    : "This version and the file are already the same.";
-  restore.onclick = () => restoreSprint(version);
+  restore.disabled = !differs;
+  restore.title = differs
+    ? "Undoes these saves and every one after them. What is there now is kept as another version."
+    : "The file is already as it was before these saves.";
+  restore.onclick = () => restoreSprint(version, undo);
   actions.appendChild(restore);
   pane.appendChild(actions);
 }
@@ -14846,10 +14851,14 @@ function diffRow(row) {
 // **Confirmed, because it overwrites a file somebody may be typing in.** The
 // restore is a save like any other -- it snapshots what it replaces first, so
 // this is undoable, which is what the message says rather than implying.
-async function restoreSprint(version) {
+async function restoreSprint(version, undo = { added: 0, dropped: 0 }) {
+  // Said in numbers, because putting a copy back undoes every save after it --
+  // other people's included -- and "the version from Tuesday" does not say so.
   const answer = confirm(
-    `Put ${state.sprint.name} back to the version from ${blameWhen(version.at)}`
-    + `, saved by ${versionAuthors(version)}?\n\n`
+    `Put ${state.sprint.name} back as it was before the saves by `
+    + `${versionAuthors(version)} ${blameWhen(version.at)}?\n\n`
+    + `Against the file as it is now, ${undo.dropped} line(s) would come back `
+    + `and ${undo.added} would go -- this undoes these saves and every one after them.\n\n`
     + "What is in the file now is kept as another version, so this can be undone.");
   if (!answer) return;
   try {

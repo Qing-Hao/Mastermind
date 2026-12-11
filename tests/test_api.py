@@ -6668,6 +6668,55 @@ def test_the_window_is_aged_from_the_copy_not_from_the_last_save(client, sprints
     assert len(list((sprints / ".history").iterdir())) == 2
 
 
+def save_as(client, monkeypatch, author, text):
+    monkeypatch.setattr(main, "signed_in_name", lambda request: author)
+    client.put("/api/sprints/3", json={"text": text, "mtime": read_sprint(client)["mtime"]})
+
+
+def test_two_people_saving_in_turn_share_one_copy_inside_the_window(client, sprints,
+                                                                    monkeypatch):
+    # Per author, alternating autosaves opened a copy nearly every time, and a
+    # minute of two people in one file filled the cap and erased its history.
+    write_sprint(sprints)
+    for turn in range(6):
+        save_as(client, monkeypatch, ("alice", "bob")[turn % 2], f"turn {turn}\n")
+
+    assert len(list((sprints / ".history").iterdir())) == 1
+    versions = sprint_history(client)
+    assert len(versions) == 1
+    assert versions[0]["saves"] == 6
+    assert sorted(versions[0]["authors"]) == ["alice", "bob"]
+
+
+def test_each_version_shows_what_its_own_saves_changed(client, sprints, monkeypatch):
+    # Every copy used to be compared with the file now, so the newest edit showed
+    # in every entry and Alice's entry held none of her work.
+    monkeypatch.setattr(main, "SPRINT_COALESCE_SECONDS", 0)
+    write_sprint(sprints, text="start\n")
+    save_as(client, monkeypatch, "alice", "start\nalice\n")
+    save_as(client, monkeypatch, "bob", "start\nalice\nbob\n")
+    save_as(client, monkeypatch, "carol", "start\nalice\nbob\ncarol\n")
+
+    def changed(version):
+        read = client.get(f"/api/sprints/3/history/{version['snapshot']}").json()
+        return [(row["kind"], row["text"]) for row in read["change"]
+                if row["kind"] in ("add", "drop")]
+
+    by_author = {version["authors"][0]: version for version in sprint_history(client)}
+    assert changed(by_author["alice"]) == [("add", "alice")]
+    assert changed(by_author["bob"]) == [("add", "bob")]
+    assert changed(by_author["carol"]) == [("add", "carol")]
+
+    # `diff` keeps its meaning -- what putting the copy back would change -- so
+    # Alice's copy still undoes all three.
+    alice = client.get(
+        f"/api/sprints/3/history/{by_author['alice']['snapshot']}").json()
+    assert alice["tally"]["added"] == 3
+    # The newest version's "after" is the file itself.
+    assert client.get(
+        f"/api/sprints/3/history/{by_author['carol']['snapshot']}").json()["next"] == ""
+
+
 def test_a_restore_puts_the_file_back_and_logs_itself(client, sprints):
     write_sprint(sprints)
     first = read_sprint(client)

@@ -2012,16 +2012,25 @@ def snapshot_sprint_file(path, author="", force=False):
     not a reason to refuse somebody's work. An absent file has no older self to
     keep, which is the case on create.
 
-    Coalesced -- a save by the same author inside `SPRINT_COALESCE_SECONDS` folds
-    into the copy already taken, so the editor's autosaves do not each become a
-    version. `force` is for a restore, which is a deliberate act and must never
-    fold into the autosave that happened to precede it.
+    Coalesced -- a save inside `SPRINT_COALESCE_SECONDS` of the last copy folds
+    into it, so the editor's autosaves do not each become a version. `force` is
+    for a restore, which is a deliberate act and must never fold into the
+    autosave that happened to precede it.
+
+    **By file, whoever is saving** (changed 2026-12-11). The window used to be
+    per author, and two people typing in one file alternate their autosaves --
+    so nearly every save opened a new copy, and a minute of editing together
+    filled the cap and pushed out the whole older history. One copy per file per
+    window bounds it at six an hour whoever is typing; the version then lists
+    everybody who saved into it, which is all the app can honestly say about
+    whose line was whose inside ten minutes. `author` stays in the signature:
+    the log row beside this copy is what records it.
     """
     if not os.path.exists(path):
         return ""
     directory = os.path.dirname(path)
     recent = None if force else db.last_sprint_edit(os.path.basename(path))
-    if recent and recent.get("snapshot") and (recent.get("author") or "") == (author or ""):
+    if recent and recent.get("snapshot"):
         # **Aged from the copy, not from the last save.** Measuring the window
         # from the previous row meant every save reset the clock, so somebody
         # editing steadily for an hour never got a second version -- which reads,
@@ -4053,6 +4062,19 @@ def read_sprint_history(number: int):
             "versions": grouped_saves(rows)}
 
 
+def next_snapshot(path, name):
+    """The copy taken after `name`, or '' when `name` is the newest.
+
+    Name order is age order -- see `snapshot_name` -- and the cap only ever drops
+    the oldest, so a kept copy's successor is always kept too.
+    """
+    names = snapshots_of(os.path.dirname(path), path)
+    if name not in names:
+        return ""
+    at = names.index(name)
+    return names[at + 1] if at + 1 < len(names) else ""
+
+
 def found_snapshot(path, name):
     """The snapshot file `name` belongs to `path`, or a 404.
 
@@ -4078,8 +4100,19 @@ def read_sprint_snapshot(number: int, name: str):
     was = read_sprint_file(found_snapshot(path, name))
     now = read_sprint_file(path)
     rows = diff_lines(was, now)
+    # **What this version's own saves changed** (added 2026-12-11). A copy is
+    # the file as it stood *before* the saves listed under it, so their work is
+    # the difference between it and the next copy -- or the file now, for the
+    # newest. Comparing every copy against now made the newest edits show up in
+    # every entry, and put none of a person's own work under their name.
+    # `diff` keeps its meaning: what putting this copy back would change.
+    after_name = next_snapshot(path, name)
+    after = read_sprint_file(found_snapshot(path, after_name)) if after_name else now
+    change = diff_lines(was, after)
     return {"number": number, "name": name, "text": was,
-            "diff": rows, "tally": diff_tally(rows)}
+            "diff": rows, "tally": diff_tally(rows),
+            "change": change, "change_tally": diff_tally(change),
+            "next": after_name}
 
 
 @app.post("/api/sprints/{number}/restore")
