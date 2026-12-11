@@ -329,6 +329,16 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    reset, and an **actual** date set by the tick. Nothing derives from any of
    it, and there is **no role** — anybody can do each thing with a reason.
 
+   **Narrowed again 2026-12-08 — a year in review, per team and per person.**
+   One hidden page (`#/review/<team|handle>/<year>`, in no menu, no key) counts
+   what each person owned and did and what the team delivered, derived on read
+   from the plan, the sprint files and the reasons in `item_version`. PROMPT.md
+   amendment 16 carries the rules and the argument. The lines: **nothing is
+   stored**, **nothing outside the page reads a review figure**, **nothing
+   remembers who looks**, and a PIC share is **text in the cell**, never a
+   column. Its AI box is the one outbound call the app makes besides Issues —
+   off unless `OPENAI_API_KEY` is set, and it sends the page's figures.
+
    **A readout is not a notification, and the difference is memory.** The overdue
    bell (`GET /api/late`) counts what is past its date, derived on read from the
    rows and today. Everyone sees the same list and nothing about it is stored, so
@@ -356,7 +366,8 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    the recovery hatch, unreachable from inside a gate that is broken;
    `MASTERMIND_PUBLIC` decides whether the Sign-in page is itself gated, and as a
    column it could lock away the page that edits it. The AI provider key stays
-   environment-only too — it belongs to a CLI script with no page.
+   environment-only too — `OPENAI_API_KEY`, read by the CLI script and by the
+   review page's AI box, never a column.
 8. **Still not to be built without asking** (PROMPT.md Phase 2): sprint generation
    from a project's date range, `sprint_goal` as a column, allocating deliverables
    into sprints against velocity, the delivery forecast. And **nothing sums points
@@ -369,6 +380,11 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    warning, chart or readout; a velocity warning is not built and needs its own
    decision), and **no total crosses files**.
 
+   **The year review is the one exception to both** *(2026-12-08, PROMPT.md
+   amendment 16)*: it sums done sprint rows across a calendar year, per person.
+   A look back that nothing plans from — no capacity, forecast or velocity
+   warning may read it, and that is the line to hold.
+
 ## Working style here
 
 - **Usable before pretty.** Given a working feature and a better-looking one, ship
@@ -377,6 +393,14 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
   `style.css` and the test is whether a colour *means* something about the data.
 - Python is `snake_case`; the JS follows JS convention (camelCase).
 - **Answer questions before changing code — ask for confirmation before editing.**
+- **Show a demo before developing, every time.** *(added 2026-12-08, at the
+  requester's instruction.)* Agreeing a design in words is not agreeing it:
+  each side pictures something different, and the gap surfaces only after the
+  code exists. So once the questions are answered, draw it first — artboards in
+  `.design/<feature>/` (`*.dc.html` + `canvas.json`, the existing genre), plus
+  screenshots sent to the requester — and start code only on their go-ahead on
+  the picture. This holds on **both** sides of the blast-radius rule below: an
+  additive change still gets its demo before it gets built.
 - **Once a design is agreed, how far to go alone depends on the blast radius.**
   *(added 2026-12-02, at the requester's instruction.)* If the change only
   *adds* — a new readout, a new offer, a new function, a new element — and no
