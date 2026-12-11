@@ -102,6 +102,8 @@ put FR-13 above FR-12, and both are built and gone from this table.
 
 | # | Request | Complexity | Frequency | Impact | Priority |
 |---|---|---|---|---|---|
+| FR-30 | Sprint tab: `Ctrl+Z` takes back a word, not a whole block visit | Medium–large | Every edit | High | **P1** — asked for; design needs a yes |
+| FR-29 | Sprint tab: a drag that starts in an open block carries on past its edge | Medium | Unknown | Low–medium | **P3** — held until it proves necessary |
 | FR-1 | Say that sprint task points and phase `effort_points` are one currency | Prose only | — | High | **P1** |
 | FR-19 | V1 fires on all 40 phases, so it says nothing | Setting or prose | High | High | **P2** — one decision, no code |
 | FR-3 | Overlap check across projects (**not** a points sum) | Small–medium | Low | Medium | **P3** — sprint 4 |
@@ -113,7 +115,15 @@ put FR-13 above FR-12, and both are built and gone from this table.
 | FR-26 | Per-block blame inside a sprint file | Large (file format) | — | Medium | **Won't build as asked** — block indices shift |
 | FR-24 | Ask the realm, on every request, whether an account is still valid | Medium | Every request | Low here | **Won't build** — known limitation, decided 2026-09-09 |
 
-**Nothing left in this table is code.** FR-19 and FR-1 are a number and a
+**FR-30 and FR-29 are the exceptions, and the only code in this table** *(added
+2026-12-06)*. Both came from using the Sprint tab. FR-30 sits above FR-1 because
+frequency does the ranking: it is touched on every edit. Their siblings are built
+and deleted from here -- FR-27 (a click puts the caret where you clicked), FR-28
+(a drag selects instead of opening, and a selection copies as markdown or as
+text), and the bug behind "I cannot undo any more": a page's own save, echoed
+back late, was read as a stranger's and re-read the file, emptying the stack.
+
+**Apart from those two, nothing in this table is code.** FR-19 and FR-1 are a number and a
 paragraph, and **FR-19 goes first**: FR-1 writes down that SP and `effort_points`
 are one currency, and that is worth stating about numbers that mean something.
 Everything else is P3 — blocked on evidence (FR-3, FR-4, FR-5), deferred on
@@ -229,6 +239,81 @@ other branch renders into is rebased onto them, not the other way round.**
   servers at the one file.
 - **One port per tree.** `--port 8000`, `8001`, `8002`. Two `--reload` servers on
   one port fail in a way that looks like a code error.
+
+---
+
+## FR-30 · `Ctrl+Z` takes back a word, not a whole block visit — **P1**
+
+*From the requester, 2026-12-06: "I would prefer like Notion, word by word. At
+least it is easier to manage and expected."*
+
+**What it does today.** A boundary is a *gesture*: arriving in a block or a cell.
+So one `Ctrl+Z` inside a paragraph you are typing in throws away everything typed
+since you arrived ("Took back what you typed in this block"), and after you leave
+it takes back the whole visit. That was deliberate -- see the comment above
+`SPRINT_UNDO_LIMIT` -- and this request reverses it, which is why it is a design
+question rather than a fix.
+
+**Found while measuring it** (headless Chromium, alone in the file):
+
+- **Two quick visits merge into one step.** Edit A, then click straight into B:
+  A's step is sealed before A's save has landed, finds nothing changed, and is
+  dropped, so A's edit rides in B's step and one `Ctrl+Z` takes back both. The
+  same happens to text typed before an `Enter` that starts a new block.
+- **Undoing an `Enter`-made block leaves two blank lines** after the block it was
+  split from. The text is right; the file gains whitespace. Present on `main`.
+
+**How Notion does it**, for reference: steps are runs of typing, ended by a pause
+or a change of kind (typing to deleting, a paste, a format); history carries on
+across blocks, and an undo puts the caret back where the change was.
+
+**Options**
+
+- **A. Word steps inside an open block, visit steps after it closes.** While a
+  block or cell is open, take a checkpoint (its markdown and caret) at each word
+  boundary, after a pause, and on paste, format or delete; `Ctrl+Z` inside steps
+  back one checkpoint. Once you leave, the visit is one step, as now.
+  *Pro:* contained; the open surface already reads and writes markdown with a
+  caret (`inlineSurface` and `writeInlineSurface`). *Con:* not quite Notion: after
+  you leave, the next `Ctrl+Z` is still the whole visit.
+- **B. A, plus word steps after leaving.** A committed visit keeps its checkpoints,
+  and `Ctrl+Z` reopens the block at the change and steps back one checkpoint at a
+  time, like Notion. *Pro:* the behaviour asked for. *Con:* undo now *opens* a
+  block, so it claims a hold; checkpoints must survive the commit's re-split (one
+  visit can become three blocks); and redo has to step forward the same way.
+- **C. The browser's own undo inside a block, the app's between blocks.** Let the
+  native `Ctrl+Z` act while a surface has focus. *Con:* the native stack dies with
+  every re-render, and this editor re-renders often. The comment on
+  `sprintUndoKey` already records why that was refused.
+
+**Recommendation: B, built as A first.** A alone fixes the moment people feel
+most -- "I want the last few words back" -- and it is the base B stands on. The
+merge and blank-line findings above get fixed along the way, because both sit in
+the code A changes.
+
+**Open questions for the requester before B:** should an undo after you left a
+block reopen it with the caret at the change (Notion), or change it in place
+while it stays closed? And does a word mean a word, or a pause in typing?
+
+---
+
+## FR-29 · A drag that starts in an open block carries on past its edge — **P3**
+
+*The third piece of FR-28, held on 2026-12-06 at the requester's instruction:
+"hold piece 3 and see later whether it is necessary." FR-28's other two pieces
+are built and deleted from here.*
+
+An open block is a `contenteditable`, and a selection that starts inside one
+cannot leave it. With FR-28 built, the way round is to start the drag from a
+block that is not open, and one click in the margin closes the open one first.
+
+**If it is built:** a drag that starts inside an open block and crosses its edge
+commits it (exactly as a blur does) and carries on as a document selection from
+the same anchor. The commit is asynchronous and re-renders, so the anchor has to
+be found again after the render; that is where the risk is.
+
+**Evidence to wait for:** the requester, or anyone on the team, reaching for it
+after FR-28 has been in use for a while.
 
 ---
 

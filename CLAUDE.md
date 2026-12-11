@@ -60,6 +60,7 @@ framework and no session store, and `MASTERMIND_SSO=off` removes it entirely.
 .\.venv\Scripts\python.exe -m pip install -r requirements\dev.txt   # runtime + pytest
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000   # http://127.0.0.1:8000
 .\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m pytest -q tests\test_business_cases.py   # the business cases alone
 
 node scripts\map_sweep.js            # map: label/circle collisions, 1000-1530px
 node scripts\map_sweep.js --tree     # map: the track hierarchy as drawn
@@ -69,6 +70,7 @@ node scripts\map_sweep.js --tracks "AI Agent"     # ...focused, as the legend fi
 node scripts\wire_check.js           # frontend: ids the JS asks for, index.html lacks
 node scripts\css_check.js            # frontend: the [hidden] trap, dead tokens, dead ids
 node scripts\lock_check.js           # frontend: holds, locked nodes, cell writes, undo
+node scripts\blame_check.js          # frontend: a field's "who changed this" tip names its own row
 
 .\.venv\Scripts\python.exe -m pip install -r requirements\ai.txt          # optional, sprint review only
 .\.venv\Scripts\python.exe scripts\sprint_review.py --history 3
@@ -130,6 +132,7 @@ Type checking is pyright, `basic` mode, config in `pyrightconfig.json`.
 | `tests/test_markdown.py` | The block model, mirroring `app/markdown.py`. The round trip is the gate. |
 | `tests/test_api.py` | Acceptance criteria, via `TestClient` + `tmp_path` db. |
 | `tests/test_issues.py` | The issue reader, mirroring `app/issues.py`. Offline — the hosts are `httpx.MockTransport` behind the one seam. |
+| `tests/test_business_cases.py` | The business cases the team relies on, one test each, end to end through the API: where a project stands, what the rules report, that no date moves by itself, the export round trip, two people in one field, one sprint at a time, and who changed what. **The one test file that mirrors no module** (agreed 2026-12-11) — it cuts across all of them on purpose. A red case here means a change altered what the tool promises; discuss before editing the case. |
 | `tests/test_sprint_review.py` | Sprint script — pure helpers + one `TestModel` run. Offline. |
 | `templates/sprint.md` | The sprint template. **Tracked by git**, unlike `sprints/`. Copied to `sprints/NN.md` on create, and editable in the Sprint tab like a sprint file. |
 | `sprints/NN.md` | One markdown file per fortnight. Gitignored. **The markdown file is the one record** — there is no sprint table and no sidecar store. |
@@ -138,6 +141,7 @@ Type checking is pyright, `basic` mode, config in `pyrightconfig.json`.
 | `scripts/wire_check.js` | Runs `bindEvents()` behind a stub DOM and names every id the frontend asks for that `index.html` does not define. Node, no deps. |
 | `scripts/css_check.js` | The `[hidden]`-versus-`display` trap, a `var()` with neither definition nor fallback, a rule for an id nothing creates, brace balance. Node, no deps. |
 | `scripts/lock_check.js` | Two people in one sprint file: which node a hold names, what a locked one refuses, what a save owes as cells rather than blocks, a remote cell write merging into a grid being typed in, which edits `Ctrl+Z` can take back without writing over somebody else's, and what a Total row refuses. Loads both frontend files in one scope behind a stub DOM. Node, no deps. |
+| `scripts/blame_check.js` | The hover tip `drawBlame` writes from `/api/blame`: a project with no history shows none on the fields `index.html` reuses, a late read's answer is dropped, a field's own hint is never taken. Loads both frontend files behind a stub DOM and answers each read when the check says. Node, no deps. |
 | `Dockerfile`, `compose.yaml`, `.env.example` | How it is served to the team. One worker — the connection registry is process memory. Three mounts: `data/`, `sprints/`, `templates/`, each irreplaceable for its own reason — all three are directories, because a save renames over its target and `rename` onto a single-file bind mount is `EBUSY`. |
 | `.design/*.dc.html` | The UI as artboards, plus `canvas.json`. Source only; the published canvas beside them is gitignored. |
 | `data/roadmap.db` | The dataset. Gitignored. Backups — `init_db`'s and hand-made ones — go in `data/backups/`, never beside the live file. |
@@ -145,7 +149,7 @@ Type checking is pyright, `basic` mode, config in `pyrightconfig.json`.
 
 **Keep this shape.** Extend an existing module rather than adding a file; propose
 a structure change before adding anything top-level. Test files mirror the module
-they cover — a new rule is tested in `test_validation.py`, not a new file.
+they cover — a new rule is tested in `test_validation.py`, not a new file. A new business case — a promise the team relies on, not a rule — goes in `test_business_cases.py`.
 
 Two placement rules that are easy to get wrong:
 
@@ -397,7 +401,7 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
   attribute** unless a `[hidden]` guard sits beside it — a class setting `display`
   outranks the UA sheet's `[hidden]`. Nine features have been broken invisibly by
   it. Run `node scripts\css_check.js`.
-- Those two scripts plus `lock_check.js` and `map_sweep.js` are the **only**
+- Those two scripts plus `lock_check.js`, `blame_check.js` and `map_sweep.js` are the **only**
   automated reading of the frontend there is. After them, look at the page.
 - **No test may reach the real `sprints/`, `templates/sprint.md` or
   `data/roadmap.db`.** Point the module-level paths at `tmp_path`.

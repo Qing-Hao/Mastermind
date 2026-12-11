@@ -23,6 +23,7 @@ from app.validation import (
     days_late,
     last_open_milestone_date,
     overdue_items,
+    phases_late,
     phases_ready_to_close,
     project_effort_points,
     completion_fraction,
@@ -1056,6 +1057,25 @@ def test_v6_is_quiet_before_the_end_and_once_the_phase_is_done():
 def test_v6_skips_an_unscheduled_phase():
     phase = {**make_phase(1, "Design", start=""), "status": "planned"}
     assert check_phase_overdue(phase, AFTER) is None
+
+
+def test_phases_late_counts_what_v6_finds_and_nothing_else():
+    # Phase 1 ran past its end while phase 2 is under way: the project's rung
+    # is still `active`, and this is the count shown beside it.
+    first = {**make_phase(1, "Design", start="2026-01-05", weeks=4), "status": "in_progress"}
+    second = {**make_phase(2, "Build", start="2026-02-02", weeks=12), "status": "planned"}
+    today = date(2026, 3, 1)
+    assert phases_late([first, second], today) == 1
+    # Never started counts the same once its end has passed; done never does;
+    # unscheduled never does -- V6's own boundaries, asked rather than copied.
+    assert phases_late([{**first, "status": "planned"}, second], today) == 1
+    assert phases_late([{**first, "status": "done"}, second], today) == 0
+    assert phases_late([{**first, "start_date": ""}, second], today) == 0
+    # One day past counts; the end day itself does not.
+    end = date(2026, 2, 2)
+    assert phases_late([first], end) == 0
+    assert phases_late([first], date(2026, 2, 3)) == 1
+    assert phases_late([], today) == 0
 
 
 def test_v7_fires_when_a_done_phase_names_nothing():

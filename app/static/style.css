@@ -2879,6 +2879,9 @@ table.deliverables tr.dragging .grip-handle { cursor: grabbing; }
 .lane-stage.stage-active { background: var(--stage-active-fill); border-color: var(--stage-active-line); color: #1b5e20; }
 .lane-stage.stage-overdue { background: var(--stage-overdue-fill); border-color: var(--stage-overdue-line); color: #bf360c; }
 .lane-stage.stage-done { background: var(--stage-done-fill); border-color: var(--stage-done-line); color: #455a64; }
+/* "1 phase late" beside the rung. The overdue line colour, because it says the
+   same thing about the data one level down (V6); never a rung of its own. */
+.late-mark { margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--stage-overdue-line); white-space: nowrap; }
 /* The top-level track, in its rail's hue (set inline from `trackPalette`).
    Bold because those hues are picked for 3:1 on white, not 4.5:1. The part of
    the line allowed to lose characters. */
@@ -4012,6 +4015,9 @@ table.deliverables tr.dragging .grip-handle { cursor: grabbing; }
   font: 10px/1 ui-monospace, SFMono-Regular, Consolas, monospace;
   color: var(--faint);
   letter-spacing: 0.03em;
+  /* Furniture, not content: without this a copy across blocks carried "h", "p",
+     "list" in between the text (FR-28). */
+  user-select: none;
 }
 .sprint-rail .grip-handle {
   border: 0;
@@ -4070,6 +4076,30 @@ table.deliverables tr.dragging .grip-handle { cursor: grabbing; }
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.16);
 }
 .sprint-menu[hidden] { display: none; }
+/* The two ways to copy a selection in the sprint document (FR-28). Toggled with
+   `hidden`, so the guard sits beside the `display`. */
+.sprint-copybar {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+.sprint-copybar[hidden] { display: none; }
+.sprint-copybar-item {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font-size: 12.5px;
+  color: inherit;
+  cursor: pointer;
+}
+.sprint-copybar-item:hover { background: var(--accent-soft); color: var(--accent-hover); }
 .sprint-menu-item {
   display: flex;
   align-items: baseline;

@@ -2214,6 +2214,8 @@ function renderTopbar() {
   badge.appendChild(element("span", null, project.derived_stage));
   badge.title = "Worked out from the plan and today's date. Only idea, committed"
     + " and closed are yours to set.";
+  const late = lateMark(project);
+  if (late) badge.appendChild(late);
 
   // An undated project says so rather than printing blanks or half a range --
   // the swimlane title's own rule, and `span_*` is `""` on whichever half is
@@ -3342,6 +3344,14 @@ const PROJECT_FIELDS = {
   "project-velocity": "velocity_override",
   "project-owner": "owner",
 };
+
+// A project field's box value in the type its column takes. Tier and velocity
+// are numbers, and an empty velocity means "use the default", which is null.
+function projectFieldValue(key, value) {
+  if (key === "tier") return Number(value);
+  if (key === "velocity_override") return value === "" ? null : Number(value);
+  return value;
+}
 
 function renderProjectFields() {
   const project = state.plan.project;
@@ -5548,11 +5558,28 @@ function trackRail(hue) {
 //
 // The rung is a pill in its own stage colours and the track is written in its
 // rail's hue: grey 10.5px text was the first shape, and nobody saw either word.
+// "1 phase late", beside the rung and never instead of it (decided 2026-12-11).
+// A project whose first phase ran past its end while the second is under way
+// reads `active`: the `overdue` rung waits for the whole runway. The count is
+// V6's, worked out on the server by `validation.phases_late`, so this and the
+// warning list cannot disagree. Nothing when nothing is late -- a "0 late" on
+// every healthy project is noise.
+function lateMark(project) {
+  const count = Number(project && project.phases_late) || 0;
+  if (!count) return null;
+  const mark = element("span", "late-mark", `${count} phase${count === 1 ? "" : "s"} late`);
+  mark.title = `${count === 1 ? "A phase is" : `${count} phases are`} past ${count === 1 ? "its" : "their"} end`
+    + " date and not done (V6). Worked out from the plan and today's date; nothing is moved.";
+  return mark;
+}
+
 function laneMeta(project, hue) {
   const meta = element("div", "lane-meta");
   const stage = element("span", `lane-stage stage-${project.derived_stage}`);
   stage.append(projectDot(project), project.derived_stage);
   meta.appendChild(stage);
+  const late = lateMark(project);
+  if (late) meta.appendChild(late);
   const track = trackPath(project.track);
   if (track.length) {
     const word = element("span", "lane-track", track[0]);
@@ -13782,29 +13809,23 @@ function bindEvents() {
     await loadProjects();
   };
 
-  const saveProject = async () => {
-    const velocity = $("project-velocity").value;
-    // The one whole-record write in the app: seven fields go every time any one
-    // of them changes, so this is the write that can overwrite six things
-    // nobody touched. It states what it believed all seven were -- taken from
-    // the loaded row, not from the boxes, which is what makes it an expectation
-    // rather than a copy of the request.
+  // **One field per save, the one that changed** (decided 2026-12-11). This
+  // used to send all nine whenever any one changed, and the server logs every
+  // column whose stored text differs from what arrives -- so a rename also
+  // logged "Stage: active → planned" (the dropdown draws the legacy `active` as
+  // committed and sent it back that way) and a Goal "change" whose only
+  // difference was line endings the textarea normalised, both under the name of
+  // whoever renamed. It also guarded the eight untouched fields and refused a
+  // save when somebody else had moved one of them, which is a refusal about a
+  // field this save never wrote. Now the write and its expectation are the
+  // field you changed and nothing else.
+  const saveProject = async (event) => {
+    const input = event && event.currentTarget;
+    const key = input && PROJECT_FIELDS[input.id];
+    if (!key || !state.currentProjectId) return;
     const loaded = state.plan ? state.plan.project : null;
-    const fields = {
-      name: $("project-name").value,
-      goal: $("project-goal").value,
-      start_date: $("project-start").value,
-      stage: $("project-stage").value,
-      tier: Number($("project-tier").value),
-      kind: $("project-kind").value,
-      track: $("project-track").value,
-      velocity_override: velocity === "" ? null : Number(velocity),
-      owner: $("project-owner").value,
-    };
-    if (loaded) {
-      fields.expect = Object.fromEntries(
-        Object.keys(fields).map((key) => [key, loaded[key]]));
-    }
+    const fields = { [key]: projectFieldValue(key, input.value) };
+    if (loaded) fields.expect = { [key]: loaded[key] };
     try {
       await api(`/api/projects/${state.currentProjectId}`, {
         method: "PUT",
@@ -13815,9 +13836,7 @@ function bindEvents() {
     }
     await loadProjects();
   };
-  for (const id of ["project-name", "project-goal", "project-start",
-                    "project-stage", "project-tier", "project-kind",
-                    "project-track", "project-velocity", "project-owner"]) {
+  for (const id of Object.keys(PROJECT_FIELDS)) {
     $(id).onchange = saveProject;
   }
 
@@ -14134,6 +14153,9 @@ function handleLiveMessage(message) {
     // is already holding the value the file now has. Ignoring it is what stops a
     // save reloading over the typing that followed it.
     if (message.mtime && message.mtime === state.sprint.mtime) return;
+    // ...or one save earlier: a pass that made two writes replays both echoes
+    // after it has adopted the second, and the first must not read as a stranger's.
+    if (isOwnSprintWrite(message.mtime)) return;
     // A write that named one run of blocks can be repeated here rather than
     // re-read, provided this page holds the text it replaced and owes nothing
     // inside it. That is the whole point of the block API: an edit of theirs
@@ -14536,7 +14558,14 @@ function blameParts(node) {
   return { entity: parts[0], id: parts[1], field: parts[2] };
 }
 
+// Which read is the newest. Every `loadPlan` starts one and they are not
+// queued, so opening project A and then B quickly can land A's answer after
+// B's -- and the last to land used to be the one kept, leaving B's fields
+// reading A's history until the next edit. Only the newest read may write.
+let blameReadSeq = 0;
+
 async function loadBlame() {
+  const seq = ++blameReadSeq;
   const wanted = {};
   for (const node of document.querySelectorAll("[data-presence]")) {
     const parts = blameParts(node);
@@ -14551,9 +14580,16 @@ async function loadBlame() {
       }
     } catch (_) {
       // `refreshLate`'s reason: nobody asked for this read. The tips stay as
-      // they were rather than blanking, and the next render asks again.
+      // they were rather than blanking, and the next render asks again -- so
+      // what this page already held for these very rows is carried over. Keyed
+      // by id, so it can only ever be the same row's answer.
+      for (const id of ids) {
+        const key = blameKey(entity, id);
+        if (state.blame[key]) found[key] = state.blame[key];
+      }
     }
   }
+  if (seq !== blameReadSeq) return;
   state.blame = found;
   drawBlame();
 }
@@ -14562,8 +14598,21 @@ function drawBlame() {
   for (const node of document.querySelectorAll("[data-presence]")) {
     const parts = blameParts(node);
     if (!parts) continue;
+    // **Changes only.** A field nobody has changed since its row was made has
+    // no tip: falling back to the creation entry put one on nearly every box in
+    // the plan, and the ask was a tip for when you go looking, not on the way
+    // past. Alt+click still ends on who made the row and what the field started
+    // as -- see `historyOrigin`.
     const row = (state.blame[blameKey(parts.entity, parts.id)] || {})[parts.field];
-    if (!row) continue;
+    if (!row) {
+      // **A tip this code wrote is taken back when there is nothing to say.**
+      // The project's own fields are fixed elements in `index.html`, reused by
+      // every project: opening one with no history used to leave the last
+      // project's tip on the box, while Alt+click -- which asks afresh -- said
+      // "Nothing recorded yet". Only our own: a hint is never touched here.
+      if (node.dataset.blame === "1") forgetBlame(node);
+      continue;
+    }
     // **Never written over a hint the field already carries.** Those teach what
     // the box is for, which outranks who last touched it -- and by the time a
     // hover has happened the text has moved to `data-tip`, so both are checked.
@@ -14582,6 +14631,60 @@ function drawBlame() {
   }
 }
 
+// The `field` the server logs a row's creation under. Empty, so it can never
+// collide with a column -- `db.CREATED_FIELD`, spelled the same way.
+const CREATED_FIELD = "";
+
+// What a box holds right now, in the stored form `historyValue` formats. A
+// select's value is the code; every date field reads and writes ISO.
+function shownValue(node) {
+  return node && typeof node.value === "string" ? node.value : "";
+}
+
+// A field nobody has changed since its row was made: the value it was made with,
+// as the last line of the Alt+click panel. The name is what the creation entry
+// itself records, so it is said in its words.
+function blameMadeWith(field, created, value) {
+  if (field === "name" && created.new_value) return `Created as “${created.new_value}”`;
+  if (value === "") return "Empty since it was made";
+  return `Set when it was made: ${historyValue(field, value)}`;
+}
+
+// **A stored value in the words the page uses for it.** The log keeps what the
+// column holds -- an ISO date, a stage code, a 0/1 tick -- and a history that
+// read `2026-12-07 → 2026-12-14` beside a page that says "7 Dec 2026" made the
+// reader translate. Display only: nothing reads this back.
+const HISTORY_STAGE = { idea: "idea", planned: "committed", active: "committed", done: "closed" };
+const HISTORY_NUMBERS = ["duration_weeks", "effort_points", "velocity_override"];
+
+function historyValue(field, value) {
+  if (value === undefined || value === null || value === "") return "(empty)";
+  const text = String(value);
+  if (/(^|_)date$/.test(field) && /^\d{4}-\d{2}-\d{2}$/.test(text)) return longDate(text);
+  if (field === "stage" && HISTORY_STAGE[text]) return HISTORY_STAGE[text];
+  if (field === "tier" && TIER_LABEL[text] !== undefined) {
+    return text === "0" ? TIER_LABEL[text] : `tier ${text}`;
+  }
+  if (field === "kind" && KIND_LABEL[text] !== undefined) return KIND_LABEL[text];
+  if (field === "status" && STATUS_LABEL[text]) return STATUS_LABEL[text];
+  if (field === "done") return text === "1" ? "done" : "not done";
+  if (field === "achieved") return text === "1" ? "achieved" : "not achieved";
+  // `2.0` is how a REAL column hands back 2; the box shows 2.
+  if (HISTORY_NUMBERS.includes(field) && text.trim() !== "" && Number.isFinite(Number(text))) {
+    return String(Number(text));
+  }
+  return text;
+}
+
+// All three parts and the flag. `clearTip` does the head, and hides the tip if
+// it is the one showing; the body and meta lines are blame's own.
+function forgetBlame(node) {
+  delete node.dataset.blame;
+  clearTip(node);
+  node.removeAttribute("data-tip-body");
+  node.removeAttribute("data-tip-meta");
+}
+
 function blameHead(row) {
   const who = row.author || "Somebody";
   return row.field ? `${who} changed this` : `${who} made this`;
@@ -14591,9 +14694,7 @@ function blameHead(row) {
 // the row was called instead of drawing an arrow from nothing.
 function blameChange(row) {
   if (!row.field) return row.new_value ? `Created as “${row.new_value}”` : "Created";
-  const was = row.old_value === "" ? "(empty)" : row.old_value;
-  const now = row.new_value === "" ? "(empty)" : row.new_value;
-  return `${was} → ${now}`;
+  return `${historyValue(row.field, row.old_value)} → ${historyValue(row.field, row.new_value)}`;
 }
 
 function blameMeta(row) {
@@ -14695,9 +14796,13 @@ function sprintHistoryPick(version) {
   return pick;
 }
 
-// What putting this version back would change, against the file as it is now.
-// Read in one call with the copy itself, so the two halves cannot disagree about
-// which version of "now" they are describing.
+// **What this version's own saves changed** (decided 2026-12-11): the copy
+// against the one taken after it, or the file now for the newest. Every entry
+// used to be compared with the file now, so the newest edit showed under every
+// name and nobody's own change was under theirs -- a copy is the file *before*
+// the saves listed with it. What putting the copy back would undo is a
+// different question, asked by the restore button and answered in its
+// confirmation, from the same read so the two cannot describe different "nows".
 async function showSprintDiff(version) {
   const pane = $("history-window-diff");
   const tally = $("history-window-tally");
@@ -14716,28 +14821,29 @@ async function showSprintDiff(version) {
     pane.appendChild(element("div", "diff-none", "Could not read that version."));
     return;
   }
-  const counts = payload.tally || { added: 0, dropped: 0 };
-  tally.textContent = `${counts.dropped} line(s) would come back, `
-    + `${counts.added} would go — against the file as it is now`;
+  const counts = payload.change_tally || { added: 0, dropped: 0 };
+  tally.textContent = `${versionAuthors(version)} added ${counts.added} line(s) `
+    + `and removed ${counts.dropped} in ${version.saves > 1 ? `${version.saves} saves` : "this save"}`;
 
-  const rows = payload.diff || [];
-  const changed = rows.filter((row) => row.kind === "add" || row.kind === "drop");
-  if (!changed.length) {
+  const rows = payload.change || [];
+  if (!rows.some((row) => row.kind === "add" || row.kind === "drop")) {
     pane.appendChild(element("div", "diff-none",
-      "Identical to the file as it stands. Nothing would change."));
+      "These saves left the file as they found it."));
   } else {
     for (const row of rows) pane.appendChild(diffRow(row));
   }
 
+  const undo = payload.tally || { added: 0, dropped: 0 };
+  const differs = undo.added > 0 || undo.dropped > 0;
   const actions = element("div", "history-actions");
   actions.style.padding = "12px";
-  const restore = element("button", "history-restore", "Put this version back");
+  const restore = element("button", "history-restore", "Put the file back as it was before these saves");
   restore.type = "button";
-  restore.disabled = !changed.length;
-  restore.title = changed.length
-    ? "Overwrites the file with this version. What is there now is kept."
-    : "This version and the file are already the same.";
-  restore.onclick = () => restoreSprint(version);
+  restore.disabled = !differs;
+  restore.title = differs
+    ? "Undoes these saves and every one after them. What is there now is kept as another version."
+    : "The file is already as it was before these saves.";
+  restore.onclick = () => restoreSprint(version, undo);
   actions.appendChild(restore);
   pane.appendChild(actions);
 }
@@ -14764,10 +14870,14 @@ function diffRow(row) {
 // **Confirmed, because it overwrites a file somebody may be typing in.** The
 // restore is a save like any other -- it snapshots what it replaces first, so
 // this is undoable, which is what the message says rather than implying.
-async function restoreSprint(version) {
+async function restoreSprint(version, undo = { added: 0, dropped: 0 }) {
+  // Said in numbers, because putting a copy back undoes every save after it --
+  // other people's included -- and "the version from Tuesday" does not say so.
   const answer = confirm(
-    `Put ${state.sprint.name} back to the version from ${blameWhen(version.at)}`
-    + `, saved by ${versionAuthors(version)}?\n\n`
+    `Put ${state.sprint.name} back as it was before the saves by `
+    + `${versionAuthors(version)} ${blameWhen(version.at)}?\n\n`
+    + `Against the file as it is now, ${undo.dropped} line(s) would come back `
+    + `and ${undo.added} would go -- this undoes these saves and every one after them.\n\n`
     + "What is in the file now is kept as another version, so this can be undone.");
   if (!answer) return;
   try {
@@ -14807,15 +14917,20 @@ async function openHistory(node) {
   placeHistory(panel, node);
 
   let rows = [];
+  let keepDays = 0;
   try {
     const payload = await api(
       `/api/versions/${parts.entity}/${parts.id}?field=${encodeURIComponent(parts.field)}`);
     rows = payload.rows || [];
+    keepDays = Number(payload.keep_days) || 0;
   } catch (_) {
     // Same bargain the tips make: nobody asked for this beyond the press, so a
     // failed read says so in the panel rather than throwing a toast over the plan.
   }
-  if (!rows.length) {
+  // Where the field started, as the last line. Read off the creation entry the
+  // tips already hold rather than asked for again.
+  const created = (state.blame[blameKey(parts.entity, parts.id)] || {})[CREATED_FIELD];
+  if (!rows.length && !created) {
     panel.appendChild(element("span", "history-empty", "Nothing recorded yet."));
     placeHistory(panel, node);
     return;
@@ -14827,7 +14942,38 @@ async function openHistory(node) {
       `${row.author || "Somebody"} · ${blameWhen(row.at)}`));
     panel.appendChild(line);
   }
+  if (created) {
+    const line = element("div", "history-row");
+    line.appendChild(element("span", "history-change",
+      historyOrigin(parts.field, created, rows, shownValue(node), keepDays)));
+    line.appendChild(element("span", "history-who",
+      `${created.author || "Somebody"} · ${blameWhen(created.at)}`));
+    panel.appendChild(line);
+  }
   placeHistory(panel, node);
+}
+
+// What the field held when its row was made. With changes since, that is the
+// oldest change's "before" -- every write is logged, so nothing came between.
+//
+// **Only when nothing in between can be missing**, and two things can hide it.
+// A full page of rows may not reach back that far. And the prune drops changes
+// older than `keepDays` bar the newest per field, while the creation entry --
+// the newest of its own -- always survives: for a row made before the window,
+// the oldest change still listed may be from the middle of its life. Either
+// way it says only that the row was made, rather than naming a value it cannot
+// vouch for. `keepDays` 0 means nothing is ever pruned.
+const VERSION_LOG_LIMIT = 200;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function historyOrigin(field, created, rows, value, keepDays = 0, now = Date.now()) {
+  if (field === "name" && created.new_value) return `Created as “${created.new_value}”`;
+  if (rows.length >= VERSION_LOG_LIMIT) return "Made";
+  const madeAt = new Date(created.at).getTime();
+  if (keepDays > 0 && !(madeAt >= now - keepDays * DAY_MS)) return "Made";
+  if (!rows.length) return blameMadeWith(field, created, value);
+  const first = rows[rows.length - 1].old_value;
+  return first === "" ? "Made with this empty" : `Made with ${historyValue(field, first)}`;
 }
 
 // Built from spans rather than one string so the replaced value can be struck
@@ -14838,11 +14984,9 @@ function historyChange(row) {
     change.textContent = row.new_value ? `Created as “${row.new_value}”` : "Created";
     return change;
   }
-  change.appendChild(element("span", "history-was",
-    row.old_value === "" ? "(empty)" : row.old_value));
+  change.appendChild(element("span", "history-was", historyValue(row.field, row.old_value)));
   change.appendChild(element("span", null, " → "));
-  change.appendChild(element("span", "history-now",
-    row.new_value === "" ? "(empty)" : row.new_value));
+  change.appendChild(element("span", "history-now", historyValue(row.field, row.new_value)));
   return change;
 }
 
@@ -15091,6 +15235,9 @@ watchSprintLocks();
 // keydown. See `editor.js` -- the browser's own undo stack cannot survive the
 // redraws that editor does, so the app keeps one.
 watchSprintUndo();
+// Copying a selection in the Sprint tab as markdown or as text (FR-28). On the
+// document for the reason above, and so the bar survives every render.
+watchSprintCopy();
 watchTheClock();
 // Every date input, the ones in index.html and every one a render builds, reads
 // "7 Sep 2026" and opens the app's own calendar. See `watchDateFields`.
