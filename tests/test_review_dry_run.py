@@ -27,7 +27,7 @@ SPRINT = """# Sprint 1 · 2026-03-02 → 2026-03-16
 
 ## 4. Extra
 
-| Task | PIC(s) | SP | Status |
+| Task | Who | SP | Status |
 | --- | --- | --- | --- |
 | Hotfix | @QingHao | 2 | Done |
 
@@ -90,8 +90,9 @@ def test_it_names_what_the_page_would_miscount(inputs):
                                ["QingHao", "Bernard"])
 
     assert [one["value"] for one in found["suspicious_statuses"]] == ["Done ✅"]
-    assert found["skipped_tables"] == [{"sprint": 1, "headers": ["PIC(s)"]}]
+    assert found["skipped_tables"] == [{"sprint": 1, "headers": ["Who"]}]
     assert found["tables_without_points"] == []
+    assert found["tables_without_reviewer"] == []
     assert found["unknown_mentions"] == {"Bob": 1}
     assert [one["problem"] for one in found["problems"]] == ["Shares add up to 140%, not 100%."]
     assert found["projects"]["unmatched_owners"] == ["Hao"]
@@ -99,7 +100,7 @@ def test_it_names_what_the_page_would_miscount(inputs):
     assert found["team"]["interrupt_hours"] == 2.0
 
     text = review_dry_run.render(found)
-    assert "Done ✅" in text and "PIC(s)" in text and "@Bob" in text
+    assert "Done ✅" in text and "has Who" in text and "@Bob" in text
 
 
 def test_an_empty_directory_is_called_out(inputs):
@@ -107,3 +108,19 @@ def test_an_empty_directory_is_called_out(inputs):
     found = review_dry_run.run(2026, str(data / "roadmap.db"), str(sprints))
     assert found["people"] == []
     assert "Nobody is in the directory" in review_dry_run.render(found)
+
+
+def test_a_work_table_with_no_reviewer_column_is_called_out(inputs):
+    data, sprints = inputs
+    (sprints / "02.md").write_text("""# Sprint 2 · 2026-03-16 → 2026-03-30
+
+## 4. Enablement / Platform Work
+
+| Task | PIC | SP | Status |
+| --- | --- | --- | --- |
+| Upgrade | @QingHao | 3 | Done |
+""", encoding="utf-8")
+    found = review_dry_run.run(2026, str(data / "roadmap.db"), str(sprints), ["QingHao"])
+    assert found["tables_without_reviewer"] == [
+        {"sprint": 2, "section": "4. Enablement / Platform Work"}]
+    assert "has no Reviewer column" in review_dry_run.render(found)

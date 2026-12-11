@@ -8419,8 +8419,10 @@ async function loadSprintStatuses() {
   } catch (_) { /* the menu offers what it offered last time */ }
 }
 
+// `validation.column_name`, mirrored: emphasis and a trailing `(s)` dropped, so
+// the cell checked here is the cell the year review reads.
 const columnName = (header) => String(header || "").replace(/[*_`]/g, " ")
-  .split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+  .replace(/\(s\)/gi, "").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
 
 function statusMenuEntries(header, typed) {
   if (columnName(header) !== "status") return [];
@@ -8445,7 +8447,7 @@ registerCellColumnMenu(statusMenuEntries);
 // every name carries its share after it and they add up to 100. A cell that does
 // not is flagged at the spot, and the year review counts that row for nobody
 // until it is fixed. Only names the directory knows are read, as on the server.
-const PIC_HEADERS = ["pic", "owner", "assignee"];
+const PIC_HEADERS = ["pic", "pics", "owner", "owners", "assignee", "assignees"];
 const SHARE_PATTERN = /(\d+(?:\.\d+)?)\s*%/g;
 
 function handleSpots(cell, handles) {
@@ -14065,9 +14067,14 @@ function reviewSlips(slips, limit = 12) {
     const what = element("div");
     what.append(reviewProjectLink(one.project_id, one.project));
     if (one.item) what.append(` · ${one.item}`);
+    const deliveryDay = one.fields.includes("delivered_on") || one.fields.includes("achieved_on");
     if (one.fields.includes("baseline")) what.append(" · ", element("b", "", "baseline reset"));
     else if (one.fields.includes("stage")) what.append(" · ", element("b", "", "taken back to an idea"));
-    if (one.days) {
+    else if (deliveryDay) what.append(" · ", element("b", "", "delivery day set by hand"));
+    // A delivery day moved is a correction, not a slip, so it is not coloured.
+    if (one.days && deliveryDay) {
+      what.append(" ", element("span", "review-muted", `${one.days > 0 ? "+" : ""}${one.days}d`));
+    } else if (one.days) {
       what.append(" ", one.days > 0 ? reviewLate(`+${one.days}d`) : reviewOk(`${one.days}d`));
     }
     what.append(element("div", "review-why", `“${one.reason}”`));
@@ -14237,7 +14244,7 @@ function renderReview() {
 
   if (team) {
     const slips = reviewCard("Slips, and why",
-      "Every committed date moved this year, with the reason given at the time.");
+      "Every committed date moved this year, and every delivery day set by hand, with the reason given at the time. Items moved along with another are counted once, under the one that moved; a move that was undone is left out.");
     slips.append(reviewSlips(data.slips));
     grid.append(slips);
   } else {

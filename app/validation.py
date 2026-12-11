@@ -2040,6 +2040,42 @@ def review_section(heading):
     return REVIEW_PRODUCT
 
 
+def review_kind(headings):
+    """Which kind of work a table holds, from the chain of headings above it.
+
+    `headings` runs outermost first -- `["4. Enablement / Platform Work",
+    "Carry-over"]` for a table under a `###` inside a `##`. The innermost heading
+    that names a kind decides; one that names none (a `### Carry-over`) inherits
+    from the heading it sits under, so a sub-heading never turns platform work
+    into product work. Product when nothing on the chain names a kind.
+    """
+    for heading in reversed(list(headings)):
+        kind = review_section(heading)
+        if kind != REVIEW_PRODUCT:
+            return kind
+    return REVIEW_PRODUCT
+
+
+def heading_chain(chain, level, text):
+    """`chain` after a heading of `level`: deeper or equal ones closed, this one open.
+
+    `chain` is a list of `(level, text)`, outermost first. Returns a new list.
+    """
+    return [one for one in chain if one[0] < level] + [(level, text)]
+
+
+def column_name(header):
+    """A table header as the review matches it: `**PIC**`, `PIC(s)` and `pic` are one.
+
+    Emphasis and code marks are dropped, a trailing `(s)` is dropped, spacing is
+    collapsed and case folded. The editor's `columnName` mirrors this, so the
+    cell it checks is the cell the review reads.
+    """
+    text = re.sub(r"[*_`]", " ", str(header or ""))
+    text = re.sub(r"\(s\)", "", text, flags=re.I)
+    return " ".join(text.split()).lower()
+
+
 def parse_points(text):
     """The first number in an SP cell, or None. `5`, `3.5` and `5 SP` all read."""
     found = _NUMBER.search(str(text or ""))
@@ -2456,6 +2492,30 @@ def quarter_goal_tally(goals, year):
     }
 
 
+def reversed_changes(versions):
+    """Ids of logged changes that an immediately later change put back.
+
+    `versions` are item_version rows, oldest first. When the next change to the
+    same field of the same row swaps its old and new values back, both are an
+    act and its undo -- moved +7 then -7 -- and neither is a slip: the date is
+    where it was. Only the *next* change pairs, so a date moved, moved again and
+    then put back keeps all three.
+    """
+    last = {}
+    cancelled = set()
+    for one in versions:
+        key = (one["entity"], one["entity_id"], one["field"])
+        before = last.get(key)
+        if (before is not None and before["id"] not in cancelled
+                and str(before["old_value"]) == str(one["new_value"])
+                and str(before["new_value"]) == str(one["old_value"])):
+            cancelled.update((before["id"], one["id"]))
+            last.pop(key)
+            continue
+        last[key] = one
+    return cancelled
+
+
 def days_moved(field, old, new):
     """How far one logged change moved a date, in days, or None.
 
@@ -2464,8 +2524,9 @@ def days_moved(field, old, new):
     moves nothing by itself.
     """
     if field == "duration_weeks":
+        # Stored as REAL, so the log holds "3.0" -- and a phase may run 2.5 weeks.
         try:
-            return (int(new or 0) - int(old or 0)) * 7
+            return round((float(new or 0) - float(old or 0)) * 7)
         except ValueError:
             return None
     before, after = as_optional_date(old), as_optional_date(new)

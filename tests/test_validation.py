@@ -2160,6 +2160,9 @@ def test_quarter_goals_of_the_year_only():
 def test_days_moved_by_a_logged_change():
     assert days_moved("target_date", "2026-01-01", "2026-01-08") == 7
     assert days_moved("duration_weeks", "4", "6") == 14
+    # The column is REAL, so the log holds "3.0" -- the shape it really arrives in.
+    assert days_moved("duration_weeks", "2.0", "3.0") == 7
+    assert days_moved("duration_weeks", "2.0", "2.5") == 4
     assert days_moved("baseline", "", "reset") is None
 
 
@@ -2198,3 +2201,61 @@ def test_the_follow_mark_is_the_servers_alone():
     assert not is_followed_reason("Moved with \u201cBuild\u201d")
     # Typed by a person, it comes off.
     assert strip_followed_mark(f"  {FOLLOWED_MARK}{FOLLOWED_MARK}Vendor late ") == "Vendor late"
+
+
+# --- the year review reads headers and headings as written (review of #8) ------
+
+from app.validation import (  # noqa: E402 -- grouped with the tests that use them
+    column_name,
+    heading_chain,
+    review_kind,
+    reversed_changes,
+)
+
+
+def test_headers_read_through_emphasis_and_plurals():
+    assert column_name("**PIC**") == "pic"
+    assert column_name("PIC(s)") == "pic"
+    assert column_name(" Reviewer(s) ") == "reviewer"
+    assert column_name("`Status`") == "status"
+    assert column_name("Actual   Time") == "actual time"
+
+
+def test_a_sub_heading_inherits_the_kind_of_the_section_it_sits_in():
+    assert review_kind(["4. Enablement / Platform Work", "Carry-over"]) == REVIEW_PLATFORM
+    assert review_kind(["5. Unplanned / Interrupt Work", "Week 2"]) == REVIEW_INTERRUPT
+    # A sub-heading that names a kind decides for its own tables.
+    assert review_kind(["3. Product Work", "Platform chores"]) == REVIEW_PLATFORM
+    assert review_kind([]) == REVIEW_PRODUCT
+
+
+def test_a_heading_closes_the_ones_at_its_own_level_and_deeper():
+    chain = heading_chain([], 2, "4. Platform")
+    chain = heading_chain(chain, 3, "Carry-over")
+    assert chain == [(2, "4. Platform"), (3, "Carry-over")]
+    assert heading_chain(chain, 2, "5. Unplanned") == [(2, "5. Unplanned")]
+    assert heading_chain(chain, 3, "Other") == [(2, "4. Platform"), (3, "Other")]
+
+
+def version(id_, field, old, new, entity="phase", entity_id=1):
+    return {"id": id_, "entity": entity, "entity_id": entity_id, "field": field,
+            "old_value": old, "new_value": new}
+
+
+def test_a_change_and_its_undo_cancel_out():
+    rows = [version(1, "start_date", "2026-01-05", "2026-01-12"),
+            version(2, "start_date", "2026-01-12", "2026-01-05")]
+    assert reversed_changes(rows) == {1, 2}
+
+
+def test_only_the_next_change_can_undo_one():
+    rows = [version(1, "start_date", "A", "B"),
+            version(2, "start_date", "B", "C"),
+            version(3, "start_date", "C", "B"),   # undoes 2, not 1
+            version(4, "start_date", "B", "D")]
+    assert reversed_changes(rows) == {2, 3}
+    # Another row, or another field, never pairs.
+    assert reversed_changes([version(1, "start_date", "A", "B"),
+                             version(2, "start_date", "B", "A", entity_id=2)]) == set()
+    assert reversed_changes([version(1, "start_date", "A", "B"),
+                             version(2, "target_date", "B", "A")]) == set()

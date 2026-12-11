@@ -89,7 +89,11 @@ from app.validation import (
     project_in_year,
     quarter_goal_tally,
     review_project,
-    review_section,
+    column_name,
+    heading_chain,
+    is_followed_reason,
+    reversed_changes,
+    review_kind,
     review_work,
     sprint_year,
     track_path,
@@ -2996,17 +3000,12 @@ def list_sprint_statuses():
             text = read_sprint_file(os.path.join(SPRINTS_DIR, name))
         except (OSError, UnicodeDecodeError):
             continue
-        for block in split_blocks(text):
-            table = block.get("table")
-            if not table:
+        for one in review_tables(text):
+            at = one["status_at"]
+            if at < 0:
                 continue
-            head = [" ".join(cell.split()).lower() for cell in table["head"]]
-            if STATUS_COLUMN not in head:
-                continue
-            at = head.index(STATUS_COLUMN)
-            skip = total_row(table)
-            for number, row in enumerate(table["rows"]):
-                value = " ".join(row[at].split()) if at < len(row) and number != skip else ""
+            for number, row in enumerate(one["table"]["rows"]):
+                value = " ".join(row[at].split()) if at < len(row) and number != one["total"] else ""
                 if not value:
                     continue
                 spellings = counts.setdefault(value.lower(), {})
@@ -3228,9 +3227,11 @@ def read_workload():
 # this is the reading and the assembly.
 
 # A column naming who did the row. `Reviewer` is read apart: a reviewer is
-# credited a review, never the row's SP.
-PIC_COLUMNS = ("pic", "owner", "assignee")
-REVIEWER_COLUMN = "reviewer"
+# credited a review, never the row's SP. Headers are compared through
+# `validation.column_name`, so `**PIC**`, `PIC(s)` and `pic` all read; the
+# plurals are listed because a team writes `Reviewers` as often as `Reviewer`.
+PIC_COLUMNS = ("pic", "pics", "owner", "owners", "assignee", "assignees")
+REVIEWER_COLUMNS = ("reviewer", "reviewers")
 TASK_COLUMNS = ("task", "work")
 TIME_COLUMNS = ("actual time", "time", "hours")
 REVIEW_SUBJECT_TEAM = "team"
@@ -3238,13 +3239,61 @@ REVIEW_SUBJECT_TEAM = "team"
 REVIEW_LIST_LIMIT = 200
 
 
+def heading_level(raw):
+    """1-6 for an ATX heading, 1 or 2 for a setext one (`===` / `---` under it)."""
+    lines = (raw or "").splitlines()
+    first = lines[0].lstrip() if lines else ""
+    if first.startswith("#"):
+        return len(first) - len(first.lstrip("#"))
+    return 1 if len(lines) > 1 and lines[1].strip().startswith("=") else 2
+
+
+def review_tables(text):
+    """Every table in one sprint file, with what the review needs to read it.
+
+    The one walk of a sprint file the review, the Status picker and the dry run
+    share, so all three agree on which column is which. Each table comes with
+    its block index, its kind of work (`validation.review_kind`, from the whole
+    chain of headings above it, so a `### Carry-over` inside the platform
+    section stays platform), its innermost heading, its headers as matched
+    (`validation.column_name`) and the positions of the columns that matter --
+    -1 where a table has none.
+    """
+    chain = []
+    for at, block in enumerate(split_blocks(text)):
+        if block["type"] == "heading":
+            chain = heading_chain(chain, heading_level(block["raw"]),
+                                  heading_text(block["raw"]))
+            continue
+        table = block.get("table")
+        if not table:
+            continue
+        head = [column_name(cell) for cell in table["head"]]
+
+        def first(names):
+            return next((index for index, name in enumerate(head) if name in names), -1)
+
+        yield {
+            "block": at, "table": table, "head": head,
+            "kind": review_kind(text for _, text in chain),
+            "section": chain[-1][1] if chain else "",
+            "pic_at": first(PIC_COLUMNS),
+            "reviewer_ats": [index for index, name in enumerate(head)
+                             if name in REVIEWER_COLUMNS],
+            "task_at": first(TASK_COLUMNS),
+            "status_at": first((STATUS_COLUMN,)),
+            "points_at": first(POINTS_COLUMNS),
+            "time_at": first(TIME_COLUMNS),
+            "total": total_row(table),
+        }
+
+
 def review_rows(text, handles):
     """Every row of every work table in one sprint file, as the review reads it.
 
-    A work table is one with a PIC column, the condition `sprint_task_people`
-    uses, so the capacity and carry-over tables stay out. The Total row and
-    wholly empty rows are skipped. Which kind of work a table holds comes from
-    the heading above it (`review_section`).
+    A work table is one with a PIC column, so the capacity and carry-over tables
+    stay out. The Total row and wholly empty rows are skipped. Which kind of
+    work a table holds comes from the headings above it (`review_tables`).
 
     The task is the cell under `Task` or `Work` when the table has one -- the
     interrupt table starts with a Date -- and otherwise the first non-empty cell.
@@ -3252,45 +3301,32 @@ def review_rows(text, handles):
     caller to resolve to a project.
     """
     found = []
-    section = ""
-    for at, block in enumerate(split_blocks(text)):
-        if block["type"] == "heading":
-            section = heading_text(block["raw"])
+    for one in review_tables(text):
+        if one["pic_at"] < 0:
             continue
-        table = block.get("table")
-        if not table:
-            continue
-        head = [" ".join(cell.split()).lower() for cell in table["head"]]
-        pic_at = next((index for index, name in enumerate(head) if name in PIC_COLUMNS), -1)
-        if pic_at < 0:
-            continue
-        reviewer_ats = [index for index, name in enumerate(head) if name == REVIEWER_COLUMN]
-        task_at = next((index for index, name in enumerate(head) if name in TASK_COLUMNS), -1)
-        status_at = head.index(STATUS_COLUMN) if STATUS_COLUMN in head else -1
-        kind = review_section(section)
-        skip = total_row(table)
-        for number, row in enumerate(table["rows"]):
-            if number == skip or not any(cell.strip() for cell in row):
+        kind = one["kind"]
+        for number, row in enumerate(one["table"]["rows"]):
+            if number == one["total"] or not any(cell.strip() for cell in row):
                 continue
 
             def cell(index):
                 return row[index].strip() if 0 <= index < len(row) else ""
 
-            task = cell(task_at) or next((one.strip() for one in row if one.strip()), "")
-            pic = cell(pic_at)
-            if kind == REVIEW_INTERRUPT and not (cell(task_at) if task_at >= 0 else "") and not pic:
+            task = cell(one["task_at"]) or next((text.strip() for text in row if text.strip()), "")
+            pic = cell(one["pic_at"])
+            if kind == REVIEW_INTERRUPT and not cell(one["task_at"]) and not pic:
                 continue
             refs = row_references(row)
             found.append({
-                "kind": kind, "section": section, "task": task,
+                "kind": kind, "section": one["section"], "task": task,
                 "pic": pic, "pic_handles": named_handles(pic, handles),
-                "reviewers": [handle for index in reviewer_ats
+                "reviewers": [handle for index in one["reviewer_ats"]
                               for handle in named_handles(cell(index), handles)],
-                "points": row_cell(row, head, POINTS_COLUMNS),
-                "status": cell(status_at),
-                "time": row_cell(row, head, TIME_COLUMNS),
+                "points": cell(one["points_at"]),
+                "status": cell(one["status_at"]),
+                "time": cell(one["time_at"]),
                 "ref": refs[0][0] if refs else None,
-                "block": at, "row": number,
+                "block": one["block"], "row": number,
             })
     return found
 
@@ -3313,21 +3349,38 @@ def review_sprints(handles, project_of):
     return sprints
 
 
+# The fields a slip can be about: a date, the weeks that move a phase's end, a
+# project taken back to an idea, a re-baseline, and an actual delivery day
+# corrected after the tick.
+SLIP_FIELDS = ("start_date", "duration_weeks", "target_date", "stage", "baseline",
+               "delivered_on", "achieved_on")
+
+
 def review_slips(year, projects, phases, milestones):
     """Dates moved on committed work in `year`, with the reason given at the time.
 
     One entry per act: a phase whose start and weeks moved in one save is one
-    line, and so is a re-baseline. The baseline columns a reset rewrites are
-    folded into the reset's own line rather than listed again.
+    line, and so is a re-baseline. Left out, so one slip reads as one:
+
+    - **items that moved because another did** -- the banner's followers carry
+      `validation.FOLLOWED_MARK`, and the edit they followed is listed itself;
+    - **a change and its undo** (`validation.reversed_changes`) -- the date is
+      back where it was, so nothing slipped.
+
+    An actual delivery day changed after the tick is listed too, with its reason
+    -- it moves the comparison with the promise as surely as a planned date.
     """
     names = {"project": {one["id"]: one for one in projects},
              "phase": {one["id"]: one for one in phases},
              "milestone": {one["id"]: one for one in milestones}}
+    versions = db.versions_in_year(year, SLIP_FIELDS)
+    undone = reversed_changes(versions)
     entries = {}
-    for version in db.reasoned_versions(year):
-        field = version["field"]
-        if field.startswith("baseline_") or field in ("delivered_on", "achieved_on"):
+    for version in versions:
+        if (not version["reason"] or version["id"] in undone
+                or is_followed_reason(version["reason"])):
             continue
+        field = version["field"]
         row = names.get(version["entity"], {}).get(version["entity_id"])
         if row is None:
             continue
@@ -4318,7 +4371,8 @@ def add_phase(request: Request, project_id: int, body: PhaseIn):
         status=body.status,
         challenge=clean_challenge(body.challenge),
     )
-    # A phase dated at birth on a committed project is a promise made now.
+    # A phase dated at birth on a committed project is a promise made now; one
+    # created already done was finished today, as far as anybody has said.
     first = baseline_fill("phase", project["stage"], {}, phase) if phase else {}
     # One created already done was finished today, as far as anybody has said.
     if phase:

@@ -92,46 +92,42 @@ def status_findings(statuses):
 
 
 def table_findings(main, handles):
-    """Work tables the review skips or half-reads, and @names nobody knows."""
-    from app.markdown import split_blocks
-    from app.validation import REVIEW_INTERRUPT, review_section
+    """Work tables the review skips or half-reads, and @names nobody knows.
 
-    skipped, no_points, strangers = [], [], {}
+    Walks the files through `main.review_tables`, the walk the page itself
+    uses, so a header that reads here reads there.
+    """
+    from app.validation import REVIEW_INTERRUPT
+
+    skipped, no_points, no_reviewer, strangers = [], [], [], {}
     known = {handle.lower() for handle in handles}
     for number, name in main.sprint_files(main.SPRINTS_DIR):
         text = main.read_sprint_file(os.path.join(main.SPRINTS_DIR, name))
-        section = ""
-        for block in split_blocks(text):
-            if block["type"] == "heading":
-                section = main.heading_text(block["raw"])
-                continue
-            table = block.get("table")
-            if not table:
-                continue
-            head = [" ".join(cell.split()).lower() for cell in table["head"]]
-            pic_at = [index for index, one in enumerate(head) if one in main.PIC_COLUMNS]
-            if not pic_at:
-                near = [table["head"][index] for index, one in enumerate(head)
-                        if LOOKS_LIKE_PIC.search(one) and one != main.REVIEWER_COLUMN]
-                if near and main.STATUS_COLUMN in head:
+        for one in main.review_tables(text):
+            head, original = one["head"], one["table"]["head"]
+            if one["pic_at"] < 0:
+                near = [original[index] for index, name in enumerate(head)
+                        if LOOKS_LIKE_PIC.search(name) and name not in main.REVIEWER_COLUMNS]
+                if near and one["status_at"] >= 0:
                     skipped.append({"sprint": number, "headers": near})
                 continue
-            # Interrupts are recorded in time, not SP -- no points column is right.
-            if (review_section(section) != REVIEW_INTERRUPT
-                    and not any(one in main.POINTS_COLUMNS for one in head)):
-                near = [table["head"][index] for index, one in enumerate(head)
-                        if LOOKS_LIKE_POINTS.search(one)]
-                no_points.append({"sprint": number, "headers": near})
-            person_at = pic_at + [index for index, one in enumerate(head)
-                                  if one == main.REVIEWER_COLUMN]
-            for row in table["rows"]:
-                for index in person_at:
+            # Interrupts are recorded in time, not SP, and are not reviewed --
+            # no points or reviewer column is right there.
+            if one["kind"] != REVIEW_INTERRUPT:
+                if one["points_at"] < 0:
+                    near = [original[index] for index, name in enumerate(head)
+                            if LOOKS_LIKE_POINTS.search(name)]
+                    no_points.append({"sprint": number, "headers": near})
+                if not one["reviewer_ats"]:
+                    no_reviewer.append({"sprint": number, "section": one["section"]})
+            for row in one["table"]["rows"]:
+                for index in [one["pic_at"]] + one["reviewer_ats"]:
                     if index >= len(row):
                         continue
                     for found in MENTION.findall(row[index]):
                         if not any(handle.startswith(found.lower()) for handle in known):
                             strangers[found] = strangers.get(found, 0) + 1
-    return skipped, no_points, strangers
+    return skipped, no_points, no_reviewer, strangers
 
 
 def project_findings(review, people):
@@ -170,7 +166,7 @@ def run(year, data, sprints, extra_people=(), today=None):
         handles = [person["handle"] for person in people]
         review = main.build_review(year, "team", today or date.today())
         statuses = main.list_sprint_statuses()
-        skipped, no_points, strangers = table_findings(main, handles)
+        skipped, no_points, no_reviewer, strangers = table_findings(main, handles)
         return {
             "year": review["year"],
             "people": handles,
@@ -180,6 +176,7 @@ def run(year, data, sprints, extra_people=(), today=None):
             "suspicious_statuses": status_findings(statuses),
             "skipped_tables": skipped,
             "tables_without_points": no_points,
+            "tables_without_reviewer": no_reviewer,
             "unknown_mentions": strangers,
             "problems": review["problems"],
             "projects": project_findings(review, people),
@@ -225,7 +222,8 @@ def render(found):
             "but looks as if it means done. Write exactly a done word, or ask for it to be added.")
     say("")
 
-    if found["skipped_tables"] or found["tables_without_points"]:
+    if (found["skipped_tables"] or found["tables_without_points"]
+            or found["tables_without_reviewer"]):
         say("Tables read differently than they may look:")
         for one in found["skipped_tables"]:
             say(f"  !! Sprint {one['sprint']}: no PIC / Owner / Assignee column "
@@ -234,6 +232,10 @@ def render(found):
             near = f" (has {', '.join(one['headers'])})" if one["headers"] else ""
             say(f"  !! Sprint {one['sprint']}: no SP / Points / Story Points column{near} "
                 "-- its rows count with 0 SP.")
+        for one in found["tables_without_reviewer"]:
+            where = f" under '{one['section']}'" if one["section"] else ""
+            say(f"  !! Sprint {one['sprint']}: a work table{where} has no Reviewer column "
+                "-- nobody is credited a review for its rows.")
         say("")
 
     if found["unknown_mentions"]:

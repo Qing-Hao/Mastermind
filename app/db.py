@@ -1085,17 +1085,23 @@ def list_versions(entity, entity_id, field="", limit=VERSION_LOG_LIMIT):
     return rows_to_dicts(rows)
 
 
-def reasoned_versions(year):
-    """Every logged change in calendar `year` that carries a reason, oldest first.
+def versions_in_year(year, fields):
+    """Every logged change to `fields` in calendar `year`, oldest first.
 
     The year review's "slips, and why" list (PROMPT.md amendment 16) -- the one
     reader of version rows besides the hover tip, and like the tip it derives
-    nothing: it lists what was moved and the sentence given at the time.
+    nothing: it lists what was moved and the sentence given at the time. Rows
+    without a reason are read too, because an undo is recognised by the change
+    it reverses, and the change it reverses may not have needed one.
     """
+    fields = list(fields)
+    if not fields:
+        return []
+    holes = ",".join("?" for _ in fields)
     with connect() as connection:
         rows = connection.execute(
-            "SELECT * FROM item_version WHERE reason != '' AND substr(at, 1, 4) = ? "
-            "ORDER BY at, id", (f"{int(year):04d}",)).fetchall()
+            f"SELECT * FROM item_version WHERE field IN ({holes}) AND substr(at, 1, 4) = ? "
+            "ORDER BY at, id", fields + [f"{int(year):04d}"]).fetchall()
     return rows_to_dicts(rows)
 
 

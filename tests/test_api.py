@@ -7101,9 +7101,12 @@ def test_delivery_and_slips_with_their_reasons(client, sprints):
     assert (delivered["delivered_on"], delivered["delivered_late"]) == ("2026-04-06", 10)
     assert delivered["delivered_against"] == "promise"
     assert review["checkpoints"]["late"] == 1
-    # The back-dated tick needed a reason (amendment 15), and is listed too.
-    assert [(one["item"], one["days"], one["reason"]) for one in review["slips"]] == [
-        ("Go-live", 7, "Vendor keys arrived late"), ("Go-live", None, "Went live on the 6th")]
+    # The back-dated tick needed a reason, and is listed beside the slip so a
+    # delivery day nobody saw being set is not invisible to the review.
+    assert [(one["item"], one["fields"], one["days"], one["reason"])
+            for one in review["slips"]] == [
+        ("Go-live", ["target_date"], 7, "Vendor keys arrived late"),
+        ("Go-live", ["achieved_on"], None, "Went live on the 6th")]
     assert review["kinds"] == [{"kind": "feature", "count": 1}]
 
     mine = client.get("/api/review?year=2026&subject=QingHao").json()
@@ -7157,6 +7160,59 @@ def test_items_that_follow_a_reasoned_edit_say_so_without_asking_again(client):
     assert tip["reason"] == "\u21b3 Moved with \u201cDesign\u201d"
 
 
+# --- review fixes, 2026-12-11 -------------------------------------------------
+
+SUB_HEADED_SPRINT = """# Sprint 2 · 2026-03-16 → 2026-03-30
+
+## 4. Enablement / Platform Work
+
+### Carry-over
+
+| Task | **PIC** | Reviewers | SP | **Status** |
+| --- | --- | --- | --- | --- |
+| Upgrade Postgres | @QingHao | @Bernard | 3 | Done |
+"""
+
+
+def test_the_review_reads_bold_headers_plural_reviewers_and_sub_headings(client, sprints):
+    db.seed_people(["QingHao", "Bernard"])
+    write_sprint(sprints, "02.md", SUB_HEADED_SPRINT)
+    review = client.get("/api/review?year=2026").json()
+    # The `### Carry-over` sits inside the platform section, so it is platform.
+    assert review["work"]["platform"]["sp"] == 3.0
+    assert review["work"]["product"]["sp"] == 0
+    assert review["work"]["reviews"]["count"] == 1
+    statuses = client.get("/api/sprints/statuses").json()
+    assert [one["value"] for one in statuses] == ["Done"]
+
+
+def test_items_that_followed_a_reasoned_edit_are_one_slip_not_three(client, sprints):
+    project, design, build, milestone = shift_setup(client)
+    assert client.put(f"/api/phases/{design['id']}", json={
+        "duration_weeks": 3, "reason": "Scope grew"}).status_code == 200
+    url = f"/api/projects/{project['id']}/shift"
+    items = [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"},
+             {"kind": "milestone", "id": milestone["id"], "expect": "2026-12-21"}]
+    # Following an edit that gave its reason, the banner is not asked again...
+    assert client.post(url, json={"days": 7, "items": items,
+                                  "follows": design["id"]}).status_code == 200
+    # ...and the followers say which edit they followed, on their hover tip.
+    tip = client.get(f"/api/versions/phase/{build['id']}",
+                     params={"field": "start_date"}).json()["rows"][0]
+    assert tip["reason"] == "↳ Moved with “Design”"
+
+    slips = client.get("/api/review?year=2026").json()["slips"]
+    assert [(one["item"], one["reason"]) for one in slips] == [("Design", "Scope grew")]
+
+    # Undo puts the followers back: a move and its undo are no slip at all.
+    undo = [{"kind": "phase", "id": build["id"], "expect": "2026-12-07"},
+            {"kind": "milestone", "id": milestone["id"], "expect": "2026-12-28"}]
+    assert client.post(url, json={"days": -7, "items": undo,
+                                  "reason": "Undid the move"}).status_code == 200
+    slips = client.get("/api/review?year=2026").json()["slips"]
+    assert [(one["item"], one["reason"]) for one in slips] == [("Design", "Scope grew")]
+
+
 def test_follows_without_a_reasoned_edit_still_needs_a_reason(client):
     project, design, build, _ = shift_setup(client)
     response = client.post(f"/api/projects/{project['id']}/shift", json={
@@ -7174,6 +7230,15 @@ def test_a_typed_follow_mark_is_taken_off(client):
     tip = client.get(f"/api/versions/phase/{design['id']}",
                      params={"field": "start_date"}).json()["rows"][0]
     assert tip["reason"] == "Moved with \u201cNothing\u201d"
+
+
+def test_a_typed_follow_mark_cannot_hide_a_slip(client, sprints):
+    project, design, _, _ = shift_setup(client)
+    assert client.put(f"/api/phases/{design['id']}", json={
+        "start_date": "2026-11-23", "reason": "↳ Moved with “Nothing”"}
+    ).status_code == 200
+    slips = client.get("/api/review?year=2026").json()["slips"]
+    assert [one["reason"] for one in slips] == ["Moved with “Nothing”"]
 
 
 def test_a_phase_or_checkpoint_created_closed_records_today(client):
