@@ -189,9 +189,10 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    someone presses the button.
 
    **`kind` is a label of the same family as `tier`** *(added 2026-09-03)* —
-   `research`, `new`, `enhancement`, `feature`, `fix`, `migration`, `''`. The
-   list may gain a word (`db.KINDS`, no `CHECK`); it is not meant to grow into a
-   status enum.
+   `research`, `new`, `enhancement`, `feature`, `fix`, `migration`, `''` are
+   the baseline (`db.KINDS`, no `CHECK`); since 2026-12-08 the team may type any
+   other word, picked like a track (PROMPT.md amendment 14). That a free word
+   can be misused as a status was accepted knowingly; what still holds is below.
    Nothing derives from it: no
    rule, no stage, no date, no default. Nothing sums points across it — that is
    the points-per-day constant the capacity design forbids. And it describes the
