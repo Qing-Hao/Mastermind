@@ -665,69 +665,6 @@ the text above, **the amendment wins** — the code follows the amendments.
     derives from it** (it is a write of dates, logged in `item_version` like any
     other).
 
-13. **A project has notes, and its goal follows a template.** *(Added
-    2026-12-08.)*
-
-    The request: practices change, and the requester would rather change a
-    template than wait for the app to change — *"instead of keep update the app,
-    I would rather to go with able to change the template, just the frontend
-    change accordingly with it."* The goal is to be standardised as goal,
-    objective and success criteria, modelled on how Forgejo builds issue forms
-    from a template. And separately, one place for what to keep in mind about a
-    project, *"expected when I first view the project"*, kept apart from
-    comments so it is not lost in a thread.
-
-    **`project.notes`** is one free-text box on the project page, under Details
-    and beside the Goal. (It was first drawn above the Goal; on 2026-12-10 the
-    requester chose this layout instead, to close the gap the taller Goal left
-    under Details -- read-first gave way to no wasted space.)
-    One per project; more than one is a conversation, and comments are a
-    separate decision not yet taken.
-
-    **`settings.project_template`** is markdown: each `## ` heading is a box on
-    every project's Goal, and the text under it is that box's hint. Markdown
-    rather than Forgejo's YAML because it reads the way `templates/sprint.md`
-    does and needs no parser beyond a line split. Edited on the project page,
-    beside the boxes it shapes, and saved for every project at once.
-
-    **The goal is still one stored string.** The boxes are written back into it
-    as `## Heading` sections, as a Forgejo form writes markdown into an issue
-    body, so export, `item_version`, the 409 and presence keep working on one
-    field. A goal written before the template, or under a heading the template
-    has since renamed, is drawn as an extra box with its text and **never moved,
-    split or renamed on anybody's behalf**; an empty box writes nothing. An extra
-    box carries one button per template box, **Move this text into**: the whole
-    text is appended below what that box already says, and the extra box goes.
-    A write somebody presses for, on promotion's footing (non-negotiable 5) --
-    nothing is split or sorted for them.
-
-    **The Goal is one hold, not one per box.** Every project save writes and
-    expects the whole goal, so per-box holds let two people type in two boxes
-    and handed the second a 409 that wiped their box. A caret in any box now
-    holds the Goal whole, and everyone else sees every box read-only. When a
-    Goal save is refused anyway (a race, or a Take), the boxes that person had
-    changed come back with their text and a "Not saved" line: leaving a Goal
-    box writes it over the stored goal knowingly, and **Keep theirs** drops it.
-    Never saved for them, never merged.
-
-    **The template is guarded like a field.** Its editor states the template it
-    opened with, and a save that finds another one stored is a 409 naming
-    "Project template": nothing is written, the draft stays in the box, and a
-    second Save replaces it knowingly. The refusal carries back only the page's
-    own settings fields -- never the `sso_` row it shares a table with. The other
-    settings fields send no expectation and are unguarded, as before.
-
-    The lines: **nothing derives from either** (no rule, stage, date or
-    warning); **nothing is required** — non-negotiable 2 allows two write-time
-    refusals and an empty box is neither, so it is not even highlighted; and
-    **one template, not one per project or per kind**, at the requester's
-    choice. Both travel in `/api/export`, which is **version 14** for them; an
-    older file without a template leaves the deployment's own in place.
-
-    Seen and agreed by the requester before merge, including what every existing
-    project looks like on the first morning: its goal in an "Earlier goal" box
-    above empty template boxes, with the move buttons to sort it.
-
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
 
