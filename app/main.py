@@ -4141,6 +4141,12 @@ def read_versions(entity: str, entity_id: int, field: str = ""):
         "entity_id": entity_id,
         "field": field,
         "rows": db.list_versions(entity, entity_id, field),
+        # How far back these rows can be trusted to reach. The prune drops
+        # everything older bar the newest row per field, so for a row made
+        # before the window the oldest change shown may not be the first one --
+        # and the panel must not name a starting value it cannot vouch for.
+        # 0 means nothing is ever pruned.
+        "keep_days": db.version_keep_days(),
     }
 
 

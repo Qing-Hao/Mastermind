@@ -6540,6 +6540,18 @@ def test_the_log_is_out_of_the_export_and_cleared_by_an_import(client):
     assert left == 0
 
 
+def test_a_history_read_says_how_far_back_it_reaches(client, monkeypatch):
+    # The panel names a field's starting value only when nothing older could
+    # have been pruned, so it has to be told the window the prune keeps.
+    project = make_project(client)
+    url = f"/api/versions/project/{project['id']}"
+    assert client.get(url).json()["keep_days"] == db.VERSION_KEEP_DAYS
+    monkeypatch.setenv(db.ENV_VERSION_KEEP_DAYS, "30")
+    assert client.get(url).json()["keep_days"] == 30
+    monkeypatch.setenv(db.ENV_VERSION_KEEP_DAYS, "0")
+    assert client.get(url).json()["keep_days"] == 0
+
+
 def test_a_table_that_is_not_versioned_is_a_404(client):
     assert client.get("/api/versions/sprint/1").status_code == 404
     assert client.get("/api/blame/settings", params={"ids": "1"}).status_code == 404

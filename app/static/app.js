@@ -14579,14 +14579,12 @@ function drawBlame() {
   for (const node of document.querySelectorAll("[data-presence]")) {
     const parts = blameParts(node);
     if (!parts) continue;
-    const fields = state.blame[blameKey(parts.entity, parts.id)] || {};
-    // **No change to this field yet means it still holds what it was made
-    // with**, so the row's creation answers "who put this here" as truly as a
-    // change would. Every write to a versioned row is logged, which is what
-    // makes the absence of a change row evidence rather than a gap. A row made
-    // before versioning existed has no creation entry, and says nothing.
-    const row = fields[parts.field]
-      || (fields[CREATED_FIELD] && { ...fields[CREATED_FIELD], madeWith: parts.field });
+    // **Changes only.** A field nobody has changed since its row was made has
+    // no tip: falling back to the creation entry put one on nearly every box in
+    // the plan, and the ask was a tip for when you go looking, not on the way
+    // past. Alt+click still ends on who made the row and what the field started
+    // as -- see `historyOrigin`.
+    const row = (state.blame[blameKey(parts.entity, parts.id)] || {})[parts.field];
     if (!row) {
       // **A tip this code wrote is taken back when there is nothing to say.**
       // The project's own fields are fixed elements in `index.html`, reused by
@@ -14609,12 +14607,8 @@ function drawBlame() {
     // much history is behind it. `adoptTip` is bypassed deliberately -- a
     // `title` here would be hoisted over the body on the next hover.
     node.setAttribute("data-tip", blameHead(row));
-    node.setAttribute("data-tip-body", row.madeWith
-      ? blameMadeWith(row.madeWith, row, shownValue(node))
-      : blameChange(row));
-    node.setAttribute("data-tip-meta", row.madeWith
-      ? `${blameWhen(row.at)} · not changed since · Alt+click for the history`
-      : blameMeta(row));
+    node.setAttribute("data-tip-body", blameChange(row));
+    node.setAttribute("data-tip-meta", blameMeta(row));
   }
 }
 
@@ -14628,8 +14622,9 @@ function shownValue(node) {
   return node && typeof node.value === "string" ? node.value : "";
 }
 
-// A field nobody has changed since its row was made: the value it was made with.
-// The name is what the creation entry itself records, so it is said in its words.
+// A field nobody has changed since its row was made: the value it was made with,
+// as the last line of the Alt+click panel. The name is what the creation entry
+// itself records, so it is said in its words.
 function blameMadeWith(field, created, value) {
   if (field === "name" && created.new_value) return `Created as “${created.new_value}”`;
   if (value === "") return "Empty since it was made";
@@ -14894,10 +14889,12 @@ async function openHistory(node) {
   placeHistory(panel, node);
 
   let rows = [];
+  let keepDays = 0;
   try {
     const payload = await api(
       `/api/versions/${parts.entity}/${parts.id}?field=${encodeURIComponent(parts.field)}`);
     rows = payload.rows || [];
+    keepDays = Number(payload.keep_days) || 0;
   } catch (_) {
     // Same bargain the tips make: nobody asked for this beyond the press, so a
     // failed read says so in the panel rather than throwing a toast over the plan.
@@ -14920,7 +14917,7 @@ async function openHistory(node) {
   if (created) {
     const line = element("div", "history-row");
     line.appendChild(element("span", "history-change",
-      historyOrigin(parts.field, created, rows, shownValue(node))));
+      historyOrigin(parts.field, created, rows, shownValue(node), keepDays)));
     line.appendChild(element("span", "history-who",
       `${created.author || "Somebody"} · ${blameWhen(created.at)}`));
     panel.appendChild(line);
@@ -14930,15 +14927,24 @@ async function openHistory(node) {
 
 // What the field held when its row was made. With changes since, that is the
 // oldest change's "before" -- every write is logged, so nothing came between.
-// A full page of rows may not reach back that far, and then it says only that
-// the row was made, rather than naming a value it cannot vouch for.
+//
+// **Only when nothing in between can be missing**, and two things can hide it.
+// A full page of rows may not reach back that far. And the prune drops changes
+// older than `keepDays` bar the newest per field, while the creation entry --
+// the newest of its own -- always survives: for a row made before the window,
+// the oldest change still listed may be from the middle of its life. Either
+// way it says only that the row was made, rather than naming a value it cannot
+// vouch for. `keepDays` 0 means nothing is ever pruned.
 const VERSION_LOG_LIMIT = 200;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-function historyOrigin(field, created, rows, value) {
-  if (!rows.length) return blameMadeWith(field, created, value);
-  if (rows.length >= VERSION_LOG_LIMIT) return "Made";
-  const first = rows[rows.length - 1].old_value;
+function historyOrigin(field, created, rows, value, keepDays = 0, now = Date.now()) {
   if (field === "name" && created.new_value) return `Created as “${created.new_value}”`;
+  if (rows.length >= VERSION_LOG_LIMIT) return "Made";
+  const madeAt = new Date(created.at).getTime();
+  if (keepDays > 0 && !(madeAt >= now - keepDays * DAY_MS)) return "Made";
+  if (!rows.length) return blameMadeWith(field, created, value);
+  const first = rows[rows.length - 1].old_value;
   return first === "" ? "Made with this empty" : `Made with ${historyValue(field, first)}`;
 }
 

@@ -227,31 +227,54 @@ async function run() {
 
   // --- where a field started -------------------------------------------------
 
-  // The server logs a row's creation under the empty field. A field nobody has
-  // changed since is still holding what it was made with.
+  // The server logs a row's creation under the empty field. **The hover tip is
+  // for changes only**: a field nobody has changed since carries none, however
+  // its row came to exist. Where it started is the Alt+click panel's last line.
   const made = { field: "", old_value: "", new_value: "Gamma", author: "alice",
     at: new Date().toISOString(), changes: 1 };
   const fresh = new Field("project:4:goal", {}, "Ship it");
-  const blank = new Field("project:4:start_date", {}, "");
-  page.fields = [fresh, blank];
+  page.fields = [fresh];
   loading = probe.loadBlame();
   next(reads).answer({ 4: { "": made } });
   await loading;
-  check("an unchanged field names who made its row",
-    fresh.getAttribute("data-tip") === "alice made this", JSON.stringify(tipOf(fresh)));
-  check("...and the value it was made with",
-    fresh.getAttribute("data-tip-body") === "Set when it was made: Ship it",
+  check("an unchanged field has no hover tip, though its row's creation is logged",
+    fresh.getAttribute("data-tip") === null && fresh.dataset.blame === undefined,
     JSON.stringify(tipOf(fresh)));
-  check("...and an empty one says so",
-    blank.getAttribute("data-tip-body") === "Empty since it was made",
-    JSON.stringify(tipOf(blank)));
+
+  check("the panel's last line names an unchanged field's value as it was made",
+    probe.historyOrigin("goal", made, [], "Ship it") === "Set when it was made: Ship it",
+    probe.historyOrigin("goal", made, [], "Ship it"));
+  check("...and says so when it was made empty",
+    probe.historyOrigin("start_date", made, [], "") === "Empty since it was made");
+  check("...and names a row by what it was created as",
+    probe.historyOrigin("name", made, [], "Gamma") === "Created as “Gamma”");
 
   const dated = [{ field: "start_date", old_value: "2026-12-07", new_value: "2026-12-14" }];
-  check("the history's last line is the value before the oldest change",
+  check("with changes since, it is the value before the oldest change",
     probe.historyOrigin("start_date", made, dated, "2026-12-14") === "Made with 7 Dec 2026",
     probe.historyOrigin("start_date", made, dated, "2026-12-14"));
   check("...and says only \"Made\" when the page may not reach back that far",
     probe.historyOrigin("goal", made, new Array(200).fill(dated[0]), "x") === "Made");
+
+  // The prune keeps `keep_days` of changes; the creation entry always survives.
+  // A row made before that window may have lost its first changes, so its
+  // oldest listed change says nothing about where it started.
+  const now = Date.parse("2026-12-11T12:00:00Z");
+  const old = { ...made, at: "2026-10-01T09:00:00+00:00" };
+  const recent = { ...made, at: "2026-12-01T09:00:00+00:00" };
+  check("a row made before the kept window names no starting value",
+    probe.historyOrigin("start_date", old, dated, "2026-12-14", 30, now) === "Made",
+    probe.historyOrigin("start_date", old, dated, "2026-12-14", 30, now));
+  check("...not even for a field with no change listed",
+    probe.historyOrigin("goal", old, [], "Ship it", 30, now) === "Made");
+  check("...but still names what it was created as, which is never pruned",
+    probe.historyOrigin("name", old, dated, "x", 30, now) === "Created as “Gamma”");
+  check("a row made inside the window still names its starting value",
+    probe.historyOrigin("start_date", recent, dated, "2026-12-14", 30, now)
+      === "Made with 7 Dec 2026");
+  check("with pruning off, any row names its starting value",
+    probe.historyOrigin("start_date", old, dated, "2026-12-14", 0, now)
+      === "Made with 7 Dec 2026");
 
   // --- values in the page's own words ----------------------------------------
 
@@ -295,7 +318,8 @@ run().then(() => {
   if (failures === 0) {
     console.log("blame clean: a tip names its own row, a project with no history "
       + "shows none, a late answer is dropped, a hint is never taken, an unchanged "
-      + "field names who made it, values read as the page writes them");
+      + "field has no tip, the panel names where a field started only when "
+      + "nothing can be missing, values read as the page writes them");
     process.exit(0);
   }
   console.log("");
