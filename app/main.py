@@ -1491,7 +1491,10 @@ def write_settings(body: SettingsIn):
     settings = db.update_settings(fields)
     # Velocity and the V1 tolerance are read by every warning on every tab.
     announce_roadmap()
-    return settings
+    # The page's own fields only. The row also holds the sign-in secret, the
+    # session key and the Issues tokens, and this answer goes to whoever pressed
+    # Save -- the Sign-in page reads its own masked copy from `/api/sso`.
+    return db.settings_for_export(settings)
 
 
 # --- projects ---------------------------------------------------------------
@@ -1665,7 +1668,9 @@ def read_project_plan(project_id: int):
         "milestones": milestones,
         "dependencies": dependencies,
         "warnings": [warning.as_dict() for warning in warnings],
-        "settings": settings,
+        # Stripped for `write_settings`'s reason: every open page reads this.
+        # The rules above were given the whole row; the browser is not.
+        "settings": db.settings_for_export(settings),
     }
 
 

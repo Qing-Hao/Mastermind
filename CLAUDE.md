@@ -109,6 +109,11 @@ of the sign-in configuration is in the database and edited on the page.
 Type checking is pyright, `basic` mode, config in `pyrightconfig.json`.
 `conftest.py` exists only to put the repo root on `sys.path`.
 
+**CI** (`.github/workflows/checks.yml`) runs on every PR, stacked ones included,
+and on `main`: pytest, `pyright app/`, every `scripts/*_check.js`, the amendment
+numbering, and decisions-first. A new `*_check.js` joins it by existing.
+`map_sweep.js` is not in it, because it needs a server over real data.
+
 ## Layout — where work goes
 
 | Path | What lives there |
@@ -143,6 +148,7 @@ Type checking is pyright, `basic` mode, config in `pyrightconfig.json`.
 | `.design/*.dc.html` | The UI as artboards, plus `canvas.json`. Source only; the published canvas beside them is gitignored. |
 | `data/roadmap.db` | The dataset. Gitignored. Backups — `init_db`'s and hand-made ones — go in `data/backups/`, never beside the live file. |
 | `docs/` | Team-facing product docs. `docs/planning/` holds the brief, the backlog and the requester's comments. |
+| `.github/` | CI (`workflows/checks.yml`) and the PR template. The template is the handoff: a PR is read by someone who has forgotten the session. |
 
 **Keep this shape.** Extend an existing module rather than adding a file; propose
 a structure change before adding anything top-level. Test files mirror the module
@@ -360,6 +366,36 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    knows nothing about points. The lines: **nothing reads a Total cell** (no rule,
    warning, chart or readout; a velocity warning is not built and needs its own
    decision), and **no total crosses files**.
+
+## How a change lands
+
+*(Added 2026-12-11. Several sessions run at once, one per idea, and the
+requester comes back to each with its context forgotten. Claude does the review.)*
+
+- **Decisions first.** Anything that adds an amendment, or overturns or narrows a
+  non-negotiable or an earlier amendment, is its own PR: `PROMPT.md` plus the
+  matching `CLAUDE.md` lines, **no code**. It merges before any code relies on
+  it. The code PR cites it and is reviewed as "does this match", not "is this
+  right". CI refuses a PR that changes `PROMPT.md` together with `app/`, `tests/`
+  or `scripts/`. This is the "stop and discuss first" rule above, with the
+  discussion's outcome landing as a commit rather than in a chat.
+- **One idea per PR.** If a description needs "also" or a second `###` for an
+  unrelated feature, it is two PRs. Stack them (each based on the one it needs)
+  rather than bundling them.
+- **Shared numbers are claimed, then re-checked at merge.** These are the
+  amendment number, the export `version` and FR numbers. Parallel branches each
+  take "the next one", and an identical `13 → 14` on both merges *silently*.
+  Each PR lists what it claims (the template asks). Just before merging, re-read
+  `main`, and the PR merging second renumbers. CI catches a repeated amendment,
+  but not a repeated export version.
+- **A fix lands with the test that failed without it**: pytest for the API and
+  rules, a `*_check.js` for the frontend. A regression caught once by hand is
+  caught by CI after that.
+- **The PR description is the handoff.** Fill every section of the template, for
+  a reader with no memory of the session. Lead with what changes existing
+  behaviour, since that is where review time belongs.
+- **Before merging:** CI green on the PR's current head, numbers re-checked
+  against `main`, and the description still true of the final commit.
 
 ## Working style here
 

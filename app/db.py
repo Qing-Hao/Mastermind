@@ -821,7 +821,12 @@ PRIVATE_PREFIXES = ("sso_", "issues_")
 
 
 def settings_for_export(settings):
-    """The settings row minus sign-in and Issues configuration. See `export_all`."""
+    """The settings row minus sign-in and Issues configuration. See `export_all`.
+
+    Also what every page is sent: anything that leaves the server for the main
+    page goes through this, because those prefixes carry the client secret, the
+    session key and the Issues tokens.
+    """
     return {key: value for key, value in settings.items()
             if not key.startswith(PRIVATE_PREFIXES)}
 
