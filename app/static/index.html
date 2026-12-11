@@ -360,18 +360,16 @@
               <label>Kind
                 <!-- Beside Tier deliberately: the two are the same sort of field,
                      a label nothing derives from that the map can filter on. -->
-                <select id="project-kind"
-                  data-tip="What sort of work this is"
-                  data-tip-body="Nothing is derived from it — the map tags the node with it and the portfolio counts it, so a roadmap can say what kind of work is running. Unclassified means nobody has said yet."
-                  data-tip-meta="res · new · enh · feat · fix · mgr">
-                  <option value="">unclassified</option>
-                  <option value="research">research</option>
-                  <option value="new">new build</option>
-                  <option value="enhancement">enhancement</option>
-                  <option value="feature">feature asked for</option>
-                  <option value="fix">fix / refactor</option>
-                  <option value="migration">migration</option>
-                </select>
+                <!-- A text field with the track's picker since amendment 14: the
+                     six baseline kinds are always offered, and any other word the
+                     team types becomes a kind the moment the project is saved. -->
+                <span class="track-picker">
+                  <input id="project-kind" type="text"
+                    placeholder="unclassified"
+                    data-tip="What sort of work this is"
+                    data-tip-body="Pick one or type your own — a new word becomes a kind everyone can pick. Nothing is derived from it: the map tags the node with it and the portfolio counts it. Empty means nobody has said yet."
+                    data-tip-meta="res · new · enh · feat · fix · mgr">
+                </span>
               </label>
               <label>Velocity override
                 <input id="project-velocity" type="number" min="1" placeholder="global">

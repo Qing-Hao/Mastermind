@@ -1213,21 +1213,33 @@ def clean_tier(value):
 
 
 def clean_kind(value):
-    """Same boundary check again, for what sort of work a project is.
+    """Tidy what sort of work a project is into the one spelling it is grouped by.
 
-    The column carries no CHECK -- see its comment -- so this is the only thing
-    standing between a typo and a kind nothing draws. Like tier, it is a label:
-    no rule reads it, no date moves because of it, nothing is summed against it,
-    and '' means nobody has said yet.
+    **Open since 2026-12-08** (PROMPT.md amendment 14). It used to refuse
+    anything outside `db.KINDS`; the team now names its own kinds the way it
+    names tracks, and `db.KINDS` is the baseline the picker always offers rather
+    than the whole vocabulary. So this tidies instead of refusing: whitespace
+    collapsed and the word lower-cased, because the grouping key is the raw
+    string and "Ops" beside "ops" would be two kinds of one thing. A slash is
+    dropped -- that is the track's nesting mark, and a kind does not nest.
+
+    Still only a label: no rule reads it, no date moves because of it, nothing
+    is summed against it, and '' means nobody has said yet. Too long is the one
+    refusal, for `clean_owner`'s reason -- a paragraph is not a kind.
     """
-    if value not in db.KINDS:
-        named = ", ".join(kind for kind in db.KINDS if kind)
+    tidy = " ".join(str(value or "").replace("/", " ").split()).lower()
+    if len(tidy) > KIND_MAX_LENGTH:
         raise HTTPException(
             status_code=422,
-            detail=f"'{value}' is not a valid kind. Use one of: {named}, "
-                   f"or '' for unclassified.",
+            detail=f"A kind is a word or two -- keep it under "
+                   f"{KIND_MAX_LENGTH} characters.",
         )
-    return value
+    return tidy
+
+
+# A word or two, the way the six baseline kinds are. Long enough for
+# "platform work", short enough that a pasted sentence is refused.
+KIND_MAX_LENGTH = 32
 
 
 # Long enough for any name and a role after it; short enough that a paste of a

@@ -126,6 +126,25 @@ const KIND_LEGEND = [
   ["", "nobody has said yet"],
 ];
 
+// **Kinds are open since amendment 14**: the six above are the baseline every
+// picker offers, and any other word the team types is a kind the way a new
+// track is. These three read a kind nobody wrote a label for -- the word itself
+// is the label, and its first four letters are the tag, which `kindTagWidth`
+// measures from the glyphs so an unfamiliar word cannot arrive too narrow.
+const kindLabel = (kind) => KIND_LABEL[kind || ""] ?? kind;
+const kindTag = (kind) => KIND_TAG[kind || ""]
+  ?? String(kind).replace(/\s+/g, "").slice(0, 4);
+// Every kind worth a chip, a readout cell or a key row: the baseline in its
+// order, then whatever else the projects carry, alphabetically, then
+// unclassified last -- the absence of a decision sorts after every decision.
+function kindsInUse(projects) {
+  const baseline = KIND_ORDER.filter(Boolean);
+  const added = [...new Set(projects.map((project) => project.kind || ""))]
+    .filter((kind) => kind && !baseline.includes(kind))
+    .sort((a, b) => a.localeCompare(b));
+  return [...baseline, ...added, ""];
+}
+
 // The rungs the map's Status chips switch, in the ladder's order.
 //
 // **Five of the seven, and the two that are missing are the decision here.**
@@ -311,10 +330,12 @@ let state = {
   // work by default would lose it. Survives re-renders and tab switches but not
   // a reload, same as the timeline mode: it is a way of looking, not a setting.
   mapTiers: new Set(TIER_ORDER),
-  // Which kinds the map draws, on the same terms as the tiers: everything to
-  // start with, kept across re-renders and tab switches, gone on a reload. A
-  // way of looking, not a setting.
-  mapKinds: new Set(KIND_ORDER),
+  // Which kinds the map **hides**, kept across re-renders and tab switches, gone
+  // on a reload. A way of looking, not a setting. Held as the hidden ones rather
+  // than the shown ones (as `mapTiers` is) since kinds went open in amendment
+  // 14: a kind somebody types after the page loaded must start out drawn, and a
+  // set of shown kinds would have hidden it by never having heard of it.
+  mapKindsHidden: new Set(),
   // Which rungs of the ladder the map draws, holding the ones **shown** exactly
   // as `mapTiers` does -- but starting on one rung rather than on all of them.
   // The argument for the exception is on `MAP_STAGE_DEFAULT`, and the reason
@@ -6264,10 +6285,10 @@ function laneOwner(project) {
 function laneFoot(project) {
   const foot = element("div", "lane-foot");
   foot.appendChild(laneOwner(project));
-  const tag = KIND_TAG[project.kind || ""];
+  const tag = kindTag(project.kind);
   if (tag) {
     const mark = element("span", "lane-kind", tag);
-    mark.title = KIND_LABEL[project.kind];
+    mark.title = kindLabel(project.kind);
     foot.appendChild(mark);
   }
   return foot;
@@ -6397,7 +6418,7 @@ function renderWorkMix() {
   box.appendChild(element("div", "tile-cap", "Work mix"));
   const row = element("div", "mix-row");
 
-  for (const kind of KIND_ORDER) {
+  for (const kind of kindsInUse(projects)) {
     const held = projects.filter((project) => (project.kind || "") === kind);
     const cell = element("div", `mix-cell${kind ? "" : " mix-quiet"}`);
     const mark = element("div", "mix-mark");
@@ -6405,10 +6426,10 @@ function renderWorkMix() {
     // the key's empty outline, the one place that shape is used outside the
     // legend -- on a node it draws nothing at all.
     mark.appendChild(element("span",
-      `mix-tag${kind ? "" : " is-none"}`, KIND_TAG[kind] || ""));
+      `mix-tag${kind ? "" : " is-none"}`, kindTag(kind)));
     mark.appendChild(element("span", "mix-num", String(held.length)));
     cell.appendChild(mark);
-    cell.appendChild(element("span", "mix-label", KIND_LABEL[kind]));
+    cell.appendChild(element("span", "mix-label", kindLabel(kind)));
 
     // Where that kind sits on the ladder, as the stage ramp's own colours. No
     // new vocabulary: the same rungs the dots and the nodes wear, read across a
@@ -10745,7 +10766,7 @@ const trackShown = (project) =>
 function mapDrawn(projects) {
   return projects.filter((project) =>
     state.mapTiers.has(project.tier ?? 0)
-    && state.mapKinds.has(project.kind || "")
+    && !state.mapKindsHidden.has(project.kind || "")
     && stageShown(project)
     && trackShown(project));
 }
@@ -10923,13 +10944,14 @@ function renderMapFilters() {
   // vocabulary the nodes are wearing. The full wording is on the tooltip and in
   // the key, which is the split `TIER_MARK` already makes.
   const kinds = openGroup("kind-filter", "Kind");
-  for (const kind of KIND_ORDER) {
+  for (const kind of kindsInUse(projects)) {
     const held = projects.filter(
       (project) => (project.kind || "") === kind).length;
-    const shown = state.mapKinds.has(kind);
-    chip(kinds, `kind-${kind || "none"}`, KIND_TAG[kind] || "unclassified",
-      held, shown, KIND_LABEL[kind], () => {
-        if (shown) state.mapKinds.delete(kind); else state.mapKinds.add(kind);
+    const shown = !state.mapKindsHidden.has(kind);
+    chip(kinds, `kind-${kind ? kind.replace(/\s+/g, "-") : "none"}`,
+      kindTag(kind) || "unclassified", held, shown, kindLabel(kind), () => {
+        if (shown) state.mapKindsHidden.add(kind);
+        else state.mapKindsHidden.delete(kind);
       });
   }
 }
@@ -11033,10 +11055,19 @@ function renderMapLegend() {
   // "no tag" is the thing that needs explaining. Its swatch is the empty
   // outline the chip row uses.
   const kinds = group("Kind");
-  for (const [kind, meaning] of KIND_LEGEND) {
-    const tag = KIND_TAG[kind];
+  // The baseline's own wording, then any kind the team added, which has no
+  // sentence of its own -- the word is all anybody wrote, so that is all the
+  // key can say.
+  const legendKinds = [...KIND_LEGEND];
+  for (const kind of kindsInUse((state.graph && state.graph.projects) || [])) {
+    if (!legendKinds.some(([known]) => known === kind)) {
+      legendKinds.splice(legendKinds.length - 1, 0, [kind, "added by the team"]);
+    }
+  }
+  for (const [kind, meaning] of legendKinds) {
+    const tag = kindTag(kind);
     const item = element("span", "legend-item");
-    item.title = `${KIND_LABEL[kind]} — ${meaning}. Nothing is derived from `
+    item.title = `${kindLabel(kind)} — ${meaning}. Nothing is derived from `
       + "it: it groups and filters, nothing more.";
     const svg = svgElement("svg", {
       class: "legend-swatch", width: tag ? 30 : 26, height: 16,
@@ -11056,7 +11087,7 @@ function renderMapLegend() {
     svg.appendChild(mark);
     item.appendChild(svg);
     item.appendChild(element("span", "legend-name",
-      `${KIND_LABEL[kind]} — ${meaning}`));
+      `${kindLabel(kind)} — ${meaning}`));
     kinds.appendChild(item);
   }
 
@@ -11610,7 +11641,7 @@ function projectNode(project, point, radius, place, branch) {
   // Unclassified draws nothing at all. The absence of a decision is not a fifth
   // kind, and a tag saying so on every node of a dataset that has never used
   // the field would be the loudest thing on the map.
-  const tag = KIND_TAG[project.kind || ""];
+  const tag = kindTag(project.kind);
   if (tag) {
     const width = kindTagWidth(tag);
     // Always under the node; the side is the one the label did not take. A
@@ -11965,13 +11996,13 @@ function roadmapChip(project, column) {
   // takes the node's indigo: they are different sorts of fact -- where the work
   // sits, and what sort of work it is -- and drawing them alike would say they
   // were the same kind of label.
-  const kindTag = KIND_TAG[project.kind || ""];
-  if (subtrack || kindTag) {
+  const tagText = kindTag(project.kind);
+  if (subtrack || tagText) {
     const tags = element("span", "roadmap-tags");
     if (subtrack) tags.appendChild(element("span", "roadmap-subtag", subtrack));
-    if (kindTag) {
-      const mark = element("span", "roadmap-kind", kindTag);
-      mark.title = KIND_LABEL[project.kind];
+    if (tagText) {
+      const mark = element("span", "roadmap-kind", tagText);
+      mark.title = kindLabel(project.kind);
       tags.appendChild(mark);
     }
     body.appendChild(tags);
@@ -12446,10 +12477,10 @@ const trackPickers = [];
 // Unlike `mapGroups` this does *not* fold at MAX_DRAWN_DEPTH: the ceiling is
 // the renderer's, and a field that refused to offer back a value already in the
 // dataset would be the picker inventing a rule the data does not have.
-function trackTree(projects) {
+function trackTree(projects, pathOf = (project) => trackPath(project.track)) {
   const root = { name: null, path: [], count: 0, children: new Map() };
   for (const project of projects) {
-    const path = trackPath(project.track);
+    const path = pathOf(project);
     if (!path.length) continue;
     let at = root;
     path.forEach((name, index) => {
@@ -12496,14 +12527,43 @@ const findLevel = (tree, path) => {
 const canonicalTrack = (raw) =>
   trackPath(raw).join(` ${SUBTRACK_SEPARATOR} `);
 
-function trackPicker(input) {
+// The same picker, flat, for Kind (amendment 14). A kind does not nest, so a
+// slash is dropped rather than read as a level; it is lower-cased because the
+// grouping key is the raw string and "Ops" beside "ops" would be two kinds --
+// `main.clean_kind` does the same on the way in. The six baseline kinds are
+// offered at a count of zero when nothing uses them, which is what keeps them
+// the baseline rather than whatever happens to be in the data today.
+const canonicalKind = (raw) =>
+  String(raw || "").replace(/\//g, " ").split(/\s+/).filter(Boolean)
+    .join(" ").toLowerCase();
+const KIND_PICKER = {
+  noun: "kind",
+  canonical: canonicalKind,
+  tree(projects) {
+    const counts = new Map(KIND_ORDER.filter(Boolean).map((kind) => [kind, 0]));
+    for (const project of projects) {
+      if (project.kind) counts.set(project.kind, (counts.get(project.kind) || 0) + 1);
+    }
+    return kindsInUse(projects).filter(Boolean).map((kind) => ({
+      name: kind, path: [kind], value: kind, count: counts.get(kind) || 0, kids: [],
+    }));
+  },
+};
+const TRACK_PICKER = {
+  noun: "track",
+  canonical: canonicalTrack,
+  tree: (projects) => trackTree(projects),
+};
+
+function trackPicker(input, spec = TRACK_PICKER) {
+  const canonicalTrack = spec.canonical;
   const root = input.parentElement;
   const panel = element("div", "track-panel");
   const crumb = element("div", "track-crumb");
   const rowsBox = element("div", "track-rows");
   const foot = element("div", "track-foot");
   rowsBox.setAttribute("role", "listbox");
-  rowsBox.setAttribute("aria-label", "Tracks");
+  rowsBox.setAttribute("aria-label", spec === TRACK_PICKER ? "Tracks" : "Kinds");
   panel.append(crumb, rowsBox, foot);
   root.appendChild(panel);
   root.dataset.open = "false";
@@ -12538,6 +12598,8 @@ function trackPicker(input) {
   // the field be "inside" a path of any depth; the first-slash version could
   // only ever be inside a top-level track.
   function parseQuery(value) {
+    // A kind does not nest, so a slash in one is only a character.
+    if (spec !== TRACK_PICKER) return { scope: null, term: value.trim() };
     const cut = value.lastIndexOf(SUBTRACK_SEPARATOR);
     if (cut === -1) return { scope: null, term: value.trim() };
     return {
@@ -12597,7 +12659,8 @@ function trackPicker(input) {
       if (!existing) {
         out.push({
           kind: "create", label: typed, value: typed,
-          tag: trackPath(typed).length > 1 ? "new subtrack" : "new track",
+          tag: spec !== TRACK_PICKER ? `new ${spec.noun}`
+            : trackPath(typed).length > 1 ? "new subtrack" : "new track",
         });
       } else if (existing !== typed) {
         const row = out.find((candidate) => candidate.value === existing);
@@ -12790,7 +12853,7 @@ function trackPicker(input) {
 
   return {
     refresh(projects) {
-      tree = trackTree(projects);
+      tree = spec.tree(projects);
       if (root.dataset.open === "true") paint();
     },
   };
@@ -14431,7 +14494,8 @@ function bindEvents() {
   // Built once and refilled by `refreshTrackPickers` whenever the project list
   // is re-read, so a track invented in one field shows up in the other.
   trackPickers.push(trackPicker($("project-track")),
-    trackPicker($("new-direction-track")));
+    trackPicker($("new-direction-track")),
+    trackPicker($("project-kind"), KIND_PICKER));
   ownerPickerControl = ownerPicker($("project-owner"));
 
   // The two drawings of the Map tab. A re-render rather than a reload: the
