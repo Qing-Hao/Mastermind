@@ -1840,7 +1840,7 @@ def test_open_phases_are_listed_once_every_checkpoint_is_reached():
     assert [row["unnamed"] for row in left] == [False, True]
 
 
-# --- commitments: reasons, baselines, actual dates (amendment 14) ------------
+# --- commitments: reasons, baselines, actual dates (amendment 15) ------------
 
 from app.validation import (  # noqa: E402 -- grouped with the tests that use them
     actual_on_close,

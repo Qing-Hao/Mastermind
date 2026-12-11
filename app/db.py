@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS {name} (
     -- vocabulary here is likelier to gain a word than either of those, and
     -- narrowing or widening a CHECK means rebuilding this table -- see
     -- `migrate_stage_check`, which has cost a real dataset once. `KINDS` below
-    -- is the baseline the picker always offers, and since amendment 13 any other
+    -- is the baseline the picker always offers, and since amendment 14 any other
     -- word the team types is a kind too -- `main.clean_kind` tidies it.
     -- **That decision has already paid for itself**: `migration` was added the
     -- day after the field shipped, and it cost one tuple and no migration at
@@ -154,7 +154,7 @@ REST_OF_SCHEMA = """
 -- re-baseline, which carries a reason. `delivered_on` is the day it was actually
 -- finished -- today when the status is set to done, editable after, '' while
 -- open. A readout reads all three; no rule, stage or date does. PROMPT.md
--- amendment 14.
+-- amendment 15.
 CREATE TABLE IF NOT EXISTS phase (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id     INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
@@ -229,7 +229,7 @@ CREATE TABLE IF NOT EXISTS milestone (
     achieved    INTEGER NOT NULL DEFAULT 0 CHECK (achieved IN (0, 1)),
     sort_order  INTEGER NOT NULL DEFAULT 0,
     -- The promised target and the day it was reached: `phase`'s baseline and
-    -- `delivered_on`, for a checkpoint. PROMPT.md amendment 14.
+    -- `delivered_on`, for a checkpoint. PROMPT.md amendment 15.
     baseline_target TEXT NOT NULL DEFAULT '',
     achieved_on     TEXT NOT NULL DEFAULT ''
 );
@@ -383,7 +383,7 @@ CREATE TABLE IF NOT EXISTS item_version (
     author    TEXT NOT NULL DEFAULT '',
     at        TEXT NOT NULL,
     -- Why, in the words of whoever moved it. Required for a date on a committed
-    -- project (PROMPT.md amendment 14) and '' everywhere else. Shown beside the
+    -- project (PROMPT.md amendment 15) and '' everywhere else. Shown beside the
     -- row it explains; nothing derives from it.
     reason    TEXT NOT NULL DEFAULT ''
 );
@@ -505,7 +505,7 @@ ADDED_COLUMNS = [
     # anything, and naming somebody on its behalf would be inventing it.
     ("project", "owner", "TEXT NOT NULL DEFAULT ''"),
     ("phase", "challenge", "TEXT NOT NULL DEFAULT ''"),
-    # Amendment 14. Existing rows arrive with no baseline and no actual date,
+    # Amendment 15. Existing rows arrive with no baseline and no actual date,
     # and **no backfill writes one**: a file written before promises were
     # recorded cannot say what was promised, and stamping today's plan as the
     # promise would invent it. The first date change on a committed project, or
@@ -543,7 +543,7 @@ STAGES = ("idea", "planned", "active", "done")
 # 0 is "untiered", not a fourth tier -- see the column comment.
 TIERS = (0, 1, 2, 3)
 # The **baseline** kinds -- the six every picker offers whether or not a project
-# uses them. Since 2026-12-08 (PROMPT.md amendment 13) the team may type any other
+# uses them. Since 2026-12-08 (PROMPT.md amendment 14) the team may type any other
 # word and it becomes a kind the way a new track does; `main.clean_kind` tidies
 # rather than refuses. '' is "unclassified", not one more kind -- see the column
 # comment. This order is the order the map's chips and the portfolio's readout
@@ -1647,7 +1647,7 @@ def shift_dates(project_id, moves, author="", orders=(), reason="", fill=None):
 
     Each row moved is logged in `item_version` under the same stamp, so the
     hover tip on each date names who shifted it -- and `reason`, which on a
-    committed project says which edit the shift followed (amendment 14). A row
+    committed project says which edit the shift followed (amendment 15). A row
     with no baseline yet gets one from the date it held before the move:
     `fill(kind, before, after)` returns the columns to add, and the caller
     passes `validation.baseline_fill` bound to the project's stage, so the rule
@@ -1915,13 +1915,13 @@ def export_all():
         # Unlike `person` and `item_version` both travel: an owner is planning
         # text the team typed, like a goal, and the export is the plan -- so an
         # export now names who answers for each project. PROMPT.md amendment 10.
-        # 14 added the promise and the delivery (amendment 14): phase
+        # 15 added the promise and the delivery (amendment 15): phase
         # baseline_start / baseline_end / delivered_on, milestone baseline_target
         # / achieved_on. They travel -- they are what was promised and when it
-        # landed, which is the plan's own record. A pre-14 file arrives with no
+        # landed, which is the plan's own record. A pre-15 file arrives with no
         # baseline and no actual date, the honest reading. The reasons do not
         # travel: they live in `item_version`, which never does.
-        "version": 14,
+        "version": 15,
         "exported_at": now_iso(),
         # Sign-in configuration is stripped rather than exported. It describes
         # this deployment's gate, not the dataset -- an issuer and an allowlist
@@ -2090,7 +2090,7 @@ def import_all(payload):
                     phase.get("status", "planned"), phase.get("sort_order", 0),
                     # Anything before 13 raised nothing.
                     phase.get("challenge") or "",
-                    # Anything before 14 promised nothing on record.
+                    # Anything before 15 promised nothing on record.
                     phase.get("baseline_start") or "",
                     phase.get("baseline_end") or "",
                     phase.get("delivered_on") or "",

@@ -1293,7 +1293,7 @@ def test_every_named_kind_is_accepted(client):
 
 
 def test_a_new_kind_is_tidied_and_kept_rather_than_refused(client):
-    """Amendment 13: the team names its own kinds, the way it names tracks.
+    """Amendment 14: the team names its own kinds, the way it names tracks.
 
     Replaces the test that refused 'chore'. The guard that is left is spelling:
     the grouping key is the raw string, so "Platform  Work" and "platform work"
@@ -1392,7 +1392,7 @@ def test_kind_survives_a_round_trip(client):
     })
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 14
+    assert exported["version"] == 15
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
     assert client.post("/api/import", json=exported).status_code == 200
@@ -1495,7 +1495,7 @@ def test_owner_and_challenge_survive_a_round_trip(client):
     client.put(f"/api/phases/{phase['id']}", json={"challenge": "Keys late"})
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 14
+    assert exported["version"] == 15
     assert exported["projects"][0]["owner"] == "Aisha Rahman"
     assert exported["phases"][0]["challenge"] == "Keys late"
 
@@ -1904,7 +1904,7 @@ def test_quarter_goals_survive_the_export_round_trip(client):
         "goal": "One platform.", "target": "Released.", "achieved": True,
     })
     export = client.get("/api/export").json()
-    assert export["version"] == 14
+    assert export["version"] == 15
     assert export["quarter_goals"][0]["period"] == "2026-Q3"
 
     assert client.post("/api/import", json=export).status_code == 200
@@ -1974,7 +1974,7 @@ def test_stage_track_and_department_survive_a_round_trip(client):
     make_direction(client, "Build caching", track="Developer experience")
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 14
+    assert exported["version"] == 15
 
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
@@ -2024,7 +2024,7 @@ def test_a_version_9_export_imports_and_drops_its_drafting_flag(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 14
+    assert exported["version"] == 15
     assert "draft_complete" not in exported["projects"][0]
     assert exported["milestones"] == []
     # A plan that was flagged drafted arrives with nothing to aim at, so the
@@ -2107,7 +2107,7 @@ def test_a_version_4_export_imports_with_every_deliverable_ongoing(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 14
+    assert exported["version"] == 15
     # Even under a phase marked done -- the tick is the user's to set, and a
     # phase status is not evidence about any particular deliverable.
     assert exported["deliverables"][0]["done"] == 0
@@ -6833,7 +6833,7 @@ def test_search_reads_only_the_disposable_sprint_folder(client, sprints):
     assert [hit for hit in search(client, "sprint") if hit["kind"] == "sprint"] == []
 
 
-# --- commitments: reasons, baselines, actual dates (amendment 14) ------------
+# --- commitments: reasons, baselines, actual dates (amendment 15) ------------
 
 
 def test_moving_a_committed_date_without_a_reason_is_refused_and_saves_nothing(client):
@@ -6977,7 +6977,7 @@ def test_promises_and_deliveries_survive_a_round_trip(client):
     client.put(f"/api/phases/{phase['id']}", json={"status": "done",
                                                     "delivered_on": "2026-01-15"})
     exported = client.get("/api/export").json()
-    assert exported["version"] == 14
+    assert exported["version"] == 15
     assert client.post("/api/import", json=exported).status_code == 200
     back = plan_of(client, project["id"])["phases"][0]
     assert (back["baseline_end"], back["delivered_on"]) == ("2026-01-16", "2026-01-15")

@@ -1782,13 +1782,13 @@ def task_tally(rows):
 
 # --- commitments: reasons, baselines, actual dates ---------------------------
 #
-# PROMPT.md amendment 14. Once a project is committed, its dates are a promise,
+# PROMPT.md amendment 15. Once a project is committed, its dates are a promise,
 # and moving one needs a sentence saying why. The baseline is the promise as it
 # stood when made; the actual date is when the thing was finished. Every function
 # here is pure -- the routes read the rows and today and hand them in.
 #
 # **Nothing here moves a date.** The reason check refuses a write that lacks a
-# sentence (non-negotiable 2's third refusal, amendment 14); the baseline fill
+# sentence (non-negotiable 2's third refusal, amendment 15); the baseline fill
 # copies dates that already exist; the actual date is today only when somebody
 # ticks something done today. Non-negotiable 1 is untouched.
 

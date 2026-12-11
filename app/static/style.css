@@ -1575,7 +1575,7 @@ td.presence-held:has(.presence-take:not([hidden])) input { padding-right: 78px; 
   overflow-wrap: anywhere;
 }
 
-/* --- why a promise moved (amendment 14) -------------------------------------
+/* --- why a promise moved (amendment 15) -------------------------------------
    A native <dialog>, so the browser owns the backdrop, the focus trap and Esc.
    Nothing toggles it with `hidden` -- `showModal`/`close` do -- so the
    `display` the open state needs is set only under `[open]`. */
