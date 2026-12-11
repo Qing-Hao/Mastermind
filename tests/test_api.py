@@ -1114,6 +1114,30 @@ def test_closing_every_phase_does_not_finish_a_project(client):
     assert stages_of(client)[0]["Ledger"] == "overdue"
 
 
+def test_a_late_phase_is_counted_beside_the_stage_not_in_it(client):
+    # Phase 1 ran past its end while phase 2 is under way. The rung stays
+    # `active` -- `overdue` waits for the whole runway -- and the count sits
+    # beside it on every payload that draws the rung (decided 2026-12-11).
+    today = date.today()
+    project = make_project(client, start=(today - timedelta(weeks=6)).isoformat())
+    make_phase(client, project["id"], "Design",
+               (today - timedelta(weeks=6)).isoformat(), 4, 40)
+    make_phase(client, project["id"], "Build",
+               (today - timedelta(weeks=2)).isoformat(), 6, 60)
+
+    single = plan_of(client, project["id"])["project"]
+    assert single["derived_stage"] == "active"
+    assert single["phases_late"] == 1
+    listed = next(one for one in client.get("/api/projects").json()
+                  if one["id"] == project["id"])
+    assert (listed["derived_stage"], listed["phases_late"]) == ("active", 1)
+    lane = next(one for one in client.get("/api/portfolio").json()["projects"]
+                if one["id"] == project["id"])
+    assert lane["phases_late"] == 1
+    # The same phase V6 names -- the label and the warning agree.
+    assert [w["rule"] for w in plan_of(client, project["id"])["warnings"]].count("V6") == 1
+
+
 # --- future directions ------------------------------------------------------
 
 

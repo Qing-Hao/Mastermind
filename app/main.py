@@ -57,6 +57,7 @@ from app.validation import (
     overdue_items,
     phase_challenges,
     phase_end_date,
+    phases_late,
     phases_ready_to_close,
     project_effort_points,
     project_progress,
@@ -1526,6 +1527,8 @@ def with_derived_stage(projects, phases, deliverables, milestones, today):
             milestones.get(project["id"], []),
             today,
         )
+        # Beside the rung, never in it: see `phases_late`.
+        project["phases_late"] = phases_late(phases.get(project["id"], []), today)
     return projects
 
 
@@ -1621,6 +1624,8 @@ def read_project_plan(project_id: int):
     project["derived_stage"] = project_stage(
         project, phases, flat_deliverables, milestones, today,
     )
+    # Beside the rung, never in it: see `phases_late`.
+    project["phases_late"] = phases_late(phases, today)
     project["next_steps"] = stage_next_steps(
         project, phases, flat_deliverables, milestones)
     # Read by the tick that reaches the last checkpoint, which offers to close

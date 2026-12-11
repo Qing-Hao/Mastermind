@@ -2879,6 +2879,9 @@ table.deliverables tr.dragging .grip-handle { cursor: grabbing; }
 .lane-stage.stage-active { background: var(--stage-active-fill); border-color: var(--stage-active-line); color: #1b5e20; }
 .lane-stage.stage-overdue { background: var(--stage-overdue-fill); border-color: var(--stage-overdue-line); color: #bf360c; }
 .lane-stage.stage-done { background: var(--stage-done-fill); border-color: var(--stage-done-line); color: #455a64; }
+/* "1 phase late" beside the rung. The overdue line colour, because it says the
+   same thing about the data one level down (V6); never a rung of its own. */
+.late-mark { margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--stage-overdue-line); white-space: nowrap; }
 /* The top-level track, in its rail's hue (set inline from `trackPalette`).
    Bold because those hues are picked for 3:1 on white, not 4.5:1. The part of
    the line allowed to lose characters. */

@@ -2214,6 +2214,8 @@ function renderTopbar() {
   badge.appendChild(element("span", null, project.derived_stage));
   badge.title = "Worked out from the plan and today's date. Only idea, committed"
     + " and closed are yours to set.";
+  const late = lateMark(project);
+  if (late) badge.appendChild(late);
 
   // An undated project says so rather than printing blanks or half a range --
   // the swimlane title's own rule, and `span_*` is `""` on whichever half is
@@ -5556,11 +5558,28 @@ function trackRail(hue) {
 //
 // The rung is a pill in its own stage colours and the track is written in its
 // rail's hue: grey 10.5px text was the first shape, and nobody saw either word.
+// "1 phase late", beside the rung and never instead of it (decided 2026-12-11).
+// A project whose first phase ran past its end while the second is under way
+// reads `active`: the `overdue` rung waits for the whole runway. The count is
+// V6's, worked out on the server by `validation.phases_late`, so this and the
+// warning list cannot disagree. Nothing when nothing is late -- a "0 late" on
+// every healthy project is noise.
+function lateMark(project) {
+  const count = Number(project && project.phases_late) || 0;
+  if (!count) return null;
+  const mark = element("span", "late-mark", `${count} phase${count === 1 ? "" : "s"} late`);
+  mark.title = `${count === 1 ? "A phase is" : `${count} phases are`} past ${count === 1 ? "its" : "their"} end`
+    + " date and not done (V6). Worked out from the plan and today's date; nothing is moved.";
+  return mark;
+}
+
 function laneMeta(project, hue) {
   const meta = element("div", "lane-meta");
   const stage = element("span", `lane-stage stage-${project.derived_stage}`);
   stage.append(projectDot(project), project.derived_stage);
   meta.appendChild(stage);
+  const late = lateMark(project);
+  if (late) meta.appendChild(late);
   const track = trackPath(project.track);
   if (track.length) {
     const word = element("span", "lane-track", track[0]);
