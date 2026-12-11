@@ -1375,7 +1375,7 @@ def test_kind_survives_a_round_trip(client):
     })
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
     assert client.post("/api/import", json=exported).status_code == 200
@@ -1478,7 +1478,7 @@ def test_owner_and_challenge_survive_a_round_trip(client):
     client.put(f"/api/phases/{phase['id']}", json={"challenge": "Keys late"})
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
     assert exported["projects"][0]["owner"] == "Aisha Rahman"
     assert exported["phases"][0]["challenge"] == "Keys late"
 
@@ -1551,6 +1551,184 @@ def test_migrate_adds_owner_and_challenge_to_an_older_file(tmp_path):
         assert db.get_project(project["id"])["owner"] == ""
         phase = db.create_phase(project["id"], "Build", "2026-01-05", 2, 8)
         assert phase["challenge"] == ""
+    finally:
+        db.set_db_path(db.DEFAULT_DB_PATH)
+
+
+# --- project notes and the Goal template (amendment 13) -------------------
+
+
+def test_notes_are_stored_and_start_empty(client):
+    project = make_project(client)
+    assert project["notes"] == ""
+
+    text = "Vendor contract renews in March.\nPilot is one office only."
+    updated = client.put(f"/api/projects/{project['id']}", json={"notes": text}).json()
+    assert updated["notes"] == text
+    created = client.post("/api/projects", json={
+        "name": "Ledger", "start_date": "", "notes": "Read the audit first."}).json()
+    assert created["notes"] == "Read the audit first."
+
+
+def test_notes_and_the_template_change_nothing_a_rule_reads(client):
+    project = make_project(client)
+    make_phase(client, project["id"], "Design", "2026-01-05", 6, 55)
+    before = client.get(f"/api/projects/{project['id']}").json()
+
+    client.put(f"/api/projects/{project['id']}", json={"notes": "Keys late"})
+    client.put("/api/settings", json={"project_template": "## Why\nOne line."})
+    after = client.get(f"/api/projects/{project['id']}").json()
+
+    assert after["warnings"] == before["warnings"]
+    assert after["project"]["goal"] == before["project"]["goal"]
+    assert after["project"]["derived_stage"] == before["project"]["derived_stage"]
+
+
+def test_notes_are_versioned_and_a_stale_write_names_them(client):
+    project = make_project(client)
+    client.put(f"/api/projects/{project['id']}", json={"notes": "First"})
+
+    notes = client.get("/api/blame/project", params={"ids": project["id"]}) \
+        .json()["blame"][str(project["id"])]["notes"]
+    assert (notes["old_value"], notes["new_value"]) == ("", "First")
+
+    response = client.put(f"/api/projects/{project['id']}", json={
+        "notes": "Second", "expect": {"notes": ""},
+    })
+    assert response.status_code == 409
+    assert response.json()["detail"]["error"].startswith("Notes changed")
+
+
+def test_the_project_template_has_a_default_and_can_be_edited(client):
+    settings = client.get(f"/api/projects/{make_project(client)['id']}") \
+        .json()["settings"]
+    assert settings["project_template"] == db.DEFAULT_PROJECT_TEMPLATE
+    assert "## Objective" in settings["project_template"]
+
+    template = "## Goal\nWhy?\n\n## Outcome\nWhat changes?\n"
+    saved = client.put("/api/settings", json={"project_template": template}).json()
+    assert saved["project_template"] == template
+    # Another setting saved later leaves it alone.
+    client.put("/api/settings", json={"sprint_length_days": 10})
+    assert db.get_settings()["project_template"] == template
+
+
+def test_notes_and_the_template_survive_a_round_trip(client):
+    project = client.post("/api/projects", json={
+        "name": "Payments", "start_date": "2026-01-05", "notes": "Ask Finance",
+        "goal": "## Goal\nFaster payouts.",
+    }).json()
+    client.put("/api/settings", json={"project_template": "## Goal\nWhy?\n"})
+
+    exported = client.get("/api/export").json()
+    assert exported["projects"][0]["notes"] == "Ask Finance"
+    assert exported["settings"]["project_template"] == "## Goal\nWhy?\n"
+
+    client.put("/api/settings", json={"project_template": "## Other\n"})
+    client.delete(f"/api/projects/{project['id']}")
+    assert client.post("/api/import", json=exported).status_code == 200
+    restored = client.get(f"/api/projects/{project['id']}").json()
+    assert restored["project"]["notes"] == "Ask Finance"
+    assert restored["project"]["goal"] == "## Goal\nFaster payouts."
+    assert restored["settings"]["project_template"] == "## Goal\nWhy?\n"
+
+
+def test_an_export_without_a_template_keeps_this_deployments_own(client):
+    """A file from before the template must not blank the one in use here."""
+    client.put("/api/settings", json={"project_template": "## Ours\n"})
+    legacy = {
+        "version": 13,
+        "settings": {"default_velocity_points_per_sprint": 20,
+                     "sprint_length_days": 14, "v1_tolerance_pct": 5.0,
+                     "department_name": ""},
+        "projects": [{"id": 1, "name": "Payments", "description": "",
+                      "goal": "Plain goal", "start_date": "2026-01-05",
+                      "velocity_override": None, "stage": "active", "track": "",
+                      "tier": 0, "kind": "", "owner": "",
+                      "created_at": "2026-01-01T00:00:00+00:00",
+                      "updated_at": "2026-01-01T00:00:00+00:00"}],
+        "phases": [], "deliverables": [], "dependencies": [],
+    }
+    assert client.post("/api/import", json=legacy).status_code == 200
+    assert db.get_settings()["project_template"] == "## Ours\n"
+    project = client.get("/api/projects/1").json()["project"]
+    assert (project["notes"], project["goal"]) == ("", "Plain goal")
+
+
+def test_a_stale_template_save_is_refused_and_writes_nothing(client):
+    """Two people editing the template: the second save names the field."""
+    opened = db.get_settings()["project_template"]
+    first = client.put("/api/settings", json={
+        "project_template": "## Goal\n\n## Risks\n",
+        "expect": {"project_template": opened}})
+    assert first.status_code == 200
+    second = client.put("/api/settings", json={
+        "project_template": "## Goal\n\n## Evidence\n",
+        "expect": {"project_template": opened}})
+    assert second.status_code == 409
+    assert "Project template" in second.json()["detail"]["error"]
+    assert db.get_settings()["project_template"] == "## Goal\n\n## Risks\n"
+
+
+def test_a_settings_refusal_never_carries_a_secret(client):
+    """The 409 hands back the current row: only the page's own fields."""
+    db.update_settings({"sso_client_secret": "s3cret"})
+    refused = client.put("/api/settings", json={
+        "project_template": "## X\n",
+        "expect": {"project_template": "not what is stored",
+                   "sso_client_secret": "guess"}})
+    assert refused.status_code == 409
+    body = refused.json()["detail"]
+    assert body["fields"] == ["project_template"]
+    assert "s3cret" not in refused.text
+    assert all(not key.startswith("sso_") for key in body["current"])
+
+
+def test_migrate_adds_notes_and_the_default_template_to_an_older_file(tmp_path):
+    try:
+        db.set_db_path(str(tmp_path / "old.db"))
+        db.init_db()
+        project = db.create_project("Payments", "2026-01-05", goal="Written before")
+        with db.connect() as connection:
+            connection.execute("ALTER TABLE project DROP COLUMN notes")
+            connection.execute("ALTER TABLE settings DROP COLUMN project_template")
+
+        db.init_db()   # migrate runs on every open
+
+        migrated = db.get_project(project["id"])
+        assert (migrated["notes"], migrated["goal"]) == ("", "Written before")
+        assert db.get_settings()["project_template"] == db.DEFAULT_PROJECT_TEMPLATE
+    finally:
+        db.set_db_path(db.DEFAULT_DB_PATH)
+
+
+def test_no_last_column_sits_under_a_comment_with_a_comma(tmp_path):
+    """SQLite 3.45 and older cut a last column's DROP COLUMN at a comma inside the
+    comment above it, and the rewrite fails with "incomplete input". The Docker
+    image ships 3.40, so a migration dropping such a column would fail at
+    startup there. Newer SQLite is immune, which is why this reads the text
+    rather than trying the drop."""
+    try:
+        db.set_db_path(str(tmp_path / "fresh.db"))
+        db.init_db()
+        offenders = []
+        with db.connect() as connection:
+            tables = connection.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'table' "
+                "AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").fetchall()
+            for name, sql in tables:
+                last = connection.execute(f"PRAGMA table_info({name})").fetchall()[-1][1]
+                lines = sql.splitlines()
+                where = max(index for index, line in enumerate(lines)
+                            if re.match(rf"\s*{re.escape(last)}\s", line))
+                above = where - 1
+                while above >= 0 and lines[above].strip().startswith("--"):
+                    if "," in lines[above]:
+                        offenders.append(f"{name}.{last}")
+                        break
+                    above -= 1
+        assert offenders == [], (
+            "move the comment above CREATE TABLE, as `phase` does: " + ", ".join(offenders))
     finally:
         db.set_db_path(db.DEFAULT_DB_PATH)
 
@@ -1887,7 +2065,7 @@ def test_quarter_goals_survive_the_export_round_trip(client):
         "goal": "One platform.", "target": "Released.", "achieved": True,
     })
     export = client.get("/api/export").json()
-    assert export["version"] == 13
+    assert export["version"] == 14
     assert export["quarter_goals"][0]["period"] == "2026-Q3"
 
     assert client.post("/api/import", json=export).status_code == 200
@@ -1957,7 +2135,7 @@ def test_stage_track_and_department_survive_a_round_trip(client):
     make_direction(client, "Build caching", track="Developer experience")
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
 
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
@@ -2007,7 +2185,7 @@ def test_a_version_9_export_imports_and_drops_its_drafting_flag(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
     assert "draft_complete" not in exported["projects"][0]
     assert exported["milestones"] == []
     # A plan that was flagged drafted arrives with nothing to aim at, so the
@@ -2090,7 +2268,7 @@ def test_a_version_4_export_imports_with_every_deliverable_ongoing(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 14
     # Even under a phase marked done -- the tick is the user's to set, and a
     # phase status is not evidence about any particular deliverable.
     assert exported["deliverables"][0]["done"] == 0

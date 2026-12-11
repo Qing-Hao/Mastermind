@@ -130,6 +130,7 @@ numbering, and decisions-first. A new `*_check.js` joins it by existing.
 | `app/static/app.js` | Frontend: shell, four views (Project / Portfolio / Map / Sprint), all charts. ~2,800 lines. |
 | `app/static/editor.js` | The Sprint tab's block editor. Its own file because `app.js` is already large; it reads `state`, `api`, `$` and `element` from there. **Knows nothing about sprints as a concept** — see the gate below. |
 | `app/static/style.css` | One theme. Designed above the first chart rule, data-driven below it — see Working style. |
+| `app/static/releases.json` | The release notes, newest first. The newest entry **is** the version shown beside the logo (`YYYY.MM.N`, date-shaped) — there is no second copy of the number. |
 | `app/static/vendor/` | Third-party JS. Currently one file. Nothing else in the repo is vendored. |
 | `tests/test_validation.py` | Rules, pure. |
 | `tests/test_markdown.py` | The block model, mirroring `app/markdown.py`. The round trip is the gate. |
@@ -142,7 +143,7 @@ numbering, and decisions-first. A new `*_check.js` joins it by existing.
 | `scripts/map_sweep.js` | The map's collision sweep and tree dump. Node, no deps — loads the real `app.js` behind a stub DOM. **The map has no test suite; this is its verification.** It drives the real filters rather than reimplementing them. |
 | `scripts/wire_check.js` | Runs `bindEvents()` behind a stub DOM and names every id the frontend asks for that `index.html` does not define. Node, no deps. |
 | `scripts/css_check.js` | The `[hidden]`-versus-`display` trap, a `var()` with neither definition nor fallback, a rule for an id nothing creates, brace balance. Node, no deps. |
-| `scripts/lock_check.js` | Two people in one sprint file: which node a hold names, what a locked one refuses, what a save owes as cells rather than blocks, a remote cell write merging into a grid being typed in, which edits `Ctrl+Z` can take back without writing over somebody else's, and what a Total row refuses. Loads both frontend files in one scope behind a stub DOM. Node, no deps. |
+| `scripts/lock_check.js` | Two people in one sprint file: which node a hold names, what a locked one refuses, what a save owes as cells rather than blocks, a remote cell write merging into a grid being typed in, which edits `Ctrl+Z` can take back without writing over somebody else's, what a Total row refuses, and a templated goal writing back what it read without losing what is being typed. Loads both frontend files in one scope behind a stub DOM. Node, no deps. |
 | `Dockerfile`, `compose.yaml`, `.env.example` | How it is served to the team. One worker — the connection registry is process memory. Three mounts: `data/`, `sprints/`, `templates/`, each irreplaceable for its own reason — all three are directories, because a save renames over its target and `rename` onto a single-file bind mount is `EBUSY`. |
 | `.design/*.dc.html` | The UI as artboards, plus `canvas.json`. Source only; the published canvas beside them is gitignored. |
 | `data/roadmap.db` | The dataset. Gitignored. Backups — `init_db`'s and hand-made ones — go in `data/backups/`, never beside the live file. |
@@ -403,6 +404,12 @@ requester comes back to each with its context forgotten. Claude does the review.
   untouched, because their colours are data** — the split is marked in
   `style.css` and the test is whether a colour *means* something about the data.
 - Python is `snake_case`; the JS follows JS convention (camelCase).
+- **Every change a user can see gets a line in `app/static/releases.json`**,
+  in user words — under a new `YYYY.MM.N` entry when it ships. A change whose use
+  is not obvious also gets a `?` tip where it lives; one that is new *and* not
+  obvious gets a "New" callout in `NEW_HINTS` (`app.js`), which expires by itself
+  two releases later. What a browser has seen stays in that browser — never a
+  row, because that is "new since you last looked".
 - **Answer questions before changing code — ask for confirmation before editing.**
 - **Once a design is agreed, how far to go alone depends on the blast radius.**
   *(added 2026-12-02, at the requester's instruction.)* If the change only

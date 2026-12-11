@@ -24,6 +24,14 @@
         <path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path>
       </svg>
       <strong>Mastermind</strong>
+      <!-- The version, from the newest entry in `releases.json`. A click opens
+           that file's notes, which stay open until the caret or a click goes
+           somewhere else. The dot is "this browser has not opened the notes for
+           this version" -- kept in the browser, never on the server. -->
+      <button id="app-version" type="button" class="app-version" aria-expanded="false"
+              aria-controls="release-notes" hidden>
+        <span id="app-version-dot" class="app-version-dot" hidden></span><span id="app-version-text"></span>
+      </button>
     </div>
 
     <!-- Same four ids the tab strip carried, so `refreshView` still toggles
@@ -281,90 +289,125 @@
       <!-- Side by side: both are short, and stacked they pushed the timeline off
            the first screen. -->
       <div class="project-top">
+        <!-- Goal on the left; Details with Notes under it on the right. The Goal
+             grows a box per template heading, and the Notes box takes whatever
+             height is left beside it, so neither column leaves a hole under
+             itself (decided 2026-12-10, PROMPT.md amendment 13). -->
         <section>
-          <h2>Goal</h2>
+          <h2 class="goal-head">Goal
+            <span class="goal-help" aria-label="How the goal works"
+              data-tip="One box per heading in the project template"
+              data-tip-body="The headings are the same on every project, and Edit template changes them for all of them. Fill in what you know; an empty box is fine and nothing warns about it. Tab moves to the next box, Enter starts a new line. A heading the template no longer has, or a goal written before the template, stays as an extra box, so nothing written is lost; its buttons move the text into a box when you are ready.">?</span>
+          </h2>
           <p class="hint">Your north star. Re-read it whenever the plan starts drifting.</p>
-          <textarea id="project-goal" rows="4"
-            placeholder="What is this project actually for? What does success look like?"></textarea>
-        </section>
-
-        <section>
-          <h2>Details</h2>
-          <p class="hint">
-            Dates are optional &mdash; estimate in weeks and points first, then set
-            the project start and lay the phases out.
-          </p>
-          <!-- A grid rather than a wrapping row: two columns of fields line up
-               down the card, where a flex row re-flowed into ragged lines every
-               time the window moved. The name lives in the ⋯ menu now. -->
-          <div class="field-grid">
-            <label>Start date <input id="project-start" type="date"></label>
-            <label>Stage
-              <!-- The panel skin rather than a `title`: the sentence is teaching
-                   rather than labelling, and the three words it is teaching
-                   about read as a list rather than as more of the sentence. -->
-              <select id="project-stage"
-                data-tip="The three things only you can say"
-                data-tip-body="Everything between them — drafted, dated, running, late — is worked out from the plan and today's date. Closed means finished with, whether or not the work was completed."
-                data-tip-meta="idea · committed · closed">
-                <option value="idea">idea</option>
-                <option value="planned">committed</option>
-                <option value="done">closed</option>
-              </select>
+          <!-- The stored goal, whole. Hidden: the boxes below are drawn from the
+               template and write back into it, so the save path, the presence
+               key and the 409 all keep working on one field. -->
+          <textarea id="project-goal" hidden></textarea>
+          <div id="project-goal-parts" class="goal-parts"></div>
+          <!-- After the boxes, not in the heading: Tab goes through every box,
+               then here -- the boxes are what a keyboard is there for. -->
+          <div class="goal-template-row">
+            <button id="goal-template-open" type="button" class="btn-ghost goal-template-open">Edit template</button>
+          </div>
+          <div id="goal-template-panel" class="goal-template-panel" hidden>
+            <label class="goal-template-label">Project template
+              <span class="hint">Every project's Goal. Each <code>## heading</code> is a box; the line under it is its hint. The boxes above preview it as you type.</span>
+              <textarea id="goal-template-text" rows="8" spellcheck="false"></textarea>
             </label>
-            <label>Tier
-              <select id="project-tier"
-                data-tip="Priority, 1 highest"
-                data-tip-body="Untiered means nobody has ranked it yet — the map can filter on this.">
-                <option value="0">untiered</option>
-                <option value="1">1</option>
-                <option value="2">2</option>
-                <option value="3">3</option>
-              </select>
-            </label>
-            <label>Kind
-              <!-- Beside Tier deliberately: the two are the same sort of field,
-                   a label nothing derives from that the map can filter on. -->
-              <select id="project-kind"
-                data-tip="What sort of work this is"
-                data-tip-body="Nothing is derived from it — the map tags the node with it and the portfolio counts it, so a roadmap can say what kind of work is running. Unclassified means nobody has said yet."
-                data-tip-meta="res · new · enh · feat · fix · mgr">
-                <option value="">unclassified</option>
-                <option value="research">research</option>
-                <option value="new">new build</option>
-                <option value="enhancement">enhancement</option>
-                <option value="feature">feature asked for</option>
-                <option value="fix">fix / refactor</option>
-                <option value="migration">migration</option>
-              </select>
-            </label>
-            <label>Velocity override
-              <input id="project-velocity" type="number" min="1" placeholder="global">
-            </label>
-            <label>Owner
-              <!-- A name to call, not an assignee: PROMPT.md amendment 10. The
-                   panel is built by `ownerPicker` from the directory's display
-                   names; anyone typed by hand is just as valid. -->
-              <span class="owner-picker">
-                <input id="project-owner" type="text"
-                  autocomplete="off" placeholder="nobody named yet"
-                  data-tip="Who answers for this project"
-                  data-tip-body="A name management can call. Pick from the directory or type anyone — nothing is worked out from it, and nothing is filtered by it.">
-              </span>
-            </label>
-            <label class="field-wide">Track
-              <!-- The panel inside is built by `trackPicker`; this wrapper is only
-                   what positions it. Still a text input: type a track nobody has
-                   used yet and it exists the moment you save. -->
-              <span class="track-picker">
-                <input id="project-track" type="text"
-                  placeholder="e.g. Source Expansion / MCP"
-                  data-tip="Free-text grouping"
-                  data-tip-body="Used to cluster the map view. A slash splits it into track and subtrack.">
-              </span>
-            </label>
+            <div class="goal-template-actions">
+              <button id="goal-template-save" type="button" class="btn-primary">Save for every project</button>
+              <button id="goal-template-cancel" type="button" class="btn-ghost">Cancel</button>
+            </div>
           </div>
         </section>
+
+        <div class="project-side">
+          <section>
+            <h2>Details</h2>
+            <p class="hint">
+              Dates are optional &mdash; estimate in weeks and points first, then set
+              the project start and lay the phases out.
+            </p>
+            <!-- A grid rather than a wrapping row: two columns of fields line up
+                 down the card, where a flex row re-flowed into ragged lines every
+                 time the window moved. The name lives in the ⋯ menu now. -->
+            <div class="field-grid">
+              <label>Start date <input id="project-start" type="date"></label>
+              <label>Stage
+                <!-- The panel skin rather than a `title`: the sentence is teaching
+                     rather than labelling, and the three words it is teaching
+                     about read as a list rather than as more of the sentence. -->
+                <select id="project-stage"
+                  data-tip="The three things only you can say"
+                  data-tip-body="Everything between them — drafted, dated, running, late — is worked out from the plan and today's date. Closed means finished with, whether or not the work was completed."
+                  data-tip-meta="idea · committed · closed">
+                  <option value="idea">idea</option>
+                  <option value="planned">committed</option>
+                  <option value="done">closed</option>
+                </select>
+              </label>
+              <label>Tier
+                <select id="project-tier"
+                  data-tip="Priority, 1 highest"
+                  data-tip-body="Untiered means nobody has ranked it yet — the map can filter on this.">
+                  <option value="0">untiered</option>
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                </select>
+              </label>
+              <label>Kind
+                <!-- Beside Tier deliberately: the two are the same sort of field,
+                     a label nothing derives from that the map can filter on. -->
+                <select id="project-kind"
+                  data-tip="What sort of work this is"
+                  data-tip-body="Nothing is derived from it — the map tags the node with it and the portfolio counts it, so a roadmap can say what kind of work is running. Unclassified means nobody has said yet."
+                  data-tip-meta="res · new · enh · feat · fix · mgr">
+                  <option value="">unclassified</option>
+                  <option value="research">research</option>
+                  <option value="new">new build</option>
+                  <option value="enhancement">enhancement</option>
+                  <option value="feature">feature asked for</option>
+                  <option value="fix">fix / refactor</option>
+                  <option value="migration">migration</option>
+                </select>
+              </label>
+              <label>Velocity override
+                <input id="project-velocity" type="number" min="1" placeholder="global">
+              </label>
+              <label>Owner
+                <!-- A name to call, not an assignee: PROMPT.md amendment 10. The
+                     panel is built by `ownerPicker` from the directory's display
+                     names; anyone typed by hand is just as valid. -->
+                <span class="owner-picker">
+                  <input id="project-owner" type="text"
+                    autocomplete="off" placeholder="nobody named yet"
+                    data-tip="Who answers for this project"
+                    data-tip-body="A name management can call. Pick from the directory or type anyone — nothing is worked out from it, and nothing is filtered by it.">
+                </span>
+              </label>
+              <label class="field-wide">Track
+                <!-- The panel inside is built by `trackPicker`; this wrapper is only
+                     what positions it. Still a text input: type a track nobody has
+                     used yet and it exists the moment you save. -->
+                <span class="track-picker">
+                  <input id="project-track" type="text"
+                    placeholder="e.g. Source Expansion / MCP"
+                    data-tip="Free-text grouping"
+                    data-tip-body="Used to cluster the map view. A slash splits it into track and subtrack.">
+                </span>
+              </label>
+            </div>
+          </section>
+
+          <section>
+            <h2>Notes</h2>
+            <p class="hint">What to keep in mind about this project.</p>
+            <textarea id="project-notes" rows="3"
+              placeholder="Anything someone opening this project should know first."></textarea>
+          </section>
+        </div>
       </div>
 
       <section id="unscheduled-section" hidden>
@@ -1058,6 +1101,15 @@
   <!-- editor.js first: it only defines things, and app.js ends by booting the
        page, so loading it after would mean booting before the Sprint tab
        existed. -->
+  <!-- The release notes the version in the sidebar opens. Out here rather than
+       beside the version: the sidebar is sticky, which makes it a stacking
+       context of its own, and the top bar would draw over anything inside it. -->
+  <div id="release-notes" class="release-notes" role="dialog"
+       aria-label="Release notes" tabindex="-1" hidden>
+    <div id="release-notes-body"></div>
+    <p class="release-notes-foot">Closes when you click elsewhere or press Esc.</p>
+  </div>
+
   <script src="/static/editor.js"></script>
   <script src="/static/app.js"></script>
 </body>
