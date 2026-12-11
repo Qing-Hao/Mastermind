@@ -1810,17 +1810,41 @@ def is_committed(stage):
     return (stage or "") != STAGE_IDEA
 
 
-def reason_needed_for(entity, stage, before, updates):
+# The day a thing was actually finished. Written by the tick as today; a value
+# sent explicitly is somebody saying when it *really* landed, and on a committed
+# project that moves the comparison with the promise -- so it needs a reason
+# like a planned date does (widened 2026-12-11, at the requester's instruction:
+# an unexplained back-date would turn a late delivery into an on-time one).
+ACTUAL_FIELDS = {
+    "phase": ("delivered_on",),
+    "milestone": ("achieved_on",),
+}
+
+
+def reason_needed_for(entity, stage, before, updates, today=None):
     """The date fields of this write that need a reason, in order. Empty if none.
 
     A field needs one when the project is committed, the write changes it, and
     it moves a date somebody could already see: giving an undated row its first
     date is a decision rather than a change, and so is the weeks of a phase that
     has no start. Clearing a date that was set *is* a change.
+
+    An actual date (`ACTUAL_FIELDS`) is stricter, because the empty value is not
+    "not yet decided" but "the tick has not run": any explicit value other than
+    `today` -- what the tick itself would write -- needs a reason, and so does
+    changing or clearing one already recorded. Without `today`, only changes to
+    a recorded value are caught.
     """
     if not is_committed(stage):
         return []
-    needed = []
+    needed, actual = [], []
+    for field in ACTUAL_FIELDS.get(entity, ()):
+        if field not in updates or same_stored_value(before.get(field), updates[field]):
+            continue
+        recorded = str(before.get(field) or "").strip()
+        written = as_optional_date(updates[field])
+        if recorded or (today is not None and written != as_date(today)):
+            actual.append(field)
     for field in DATED_FIELDS.get(entity, ()):
         if field not in updates or same_stored_value(before.get(field), updates[field]):
             continue
@@ -1830,7 +1854,28 @@ def reason_needed_for(entity, stage, before, updates):
         elif not str(before.get(field) or "").strip():
             continue
         needed.append(field)
-    return needed
+    return needed + actual
+
+
+# Leads the reason the server writes on items moved *because* another one was
+# -- the "move the later items too?" banner. The edit they followed carries the
+# real reason; the followers say which edit they followed, under this mark, so a
+# reader that lists slips can count that edit once rather than once per
+# follower. The server writes the mark and strips it from anything typed, so a
+# person cannot pass a reason off as a follow.
+FOLLOWED_MARK = "\u21b3 "
+
+
+def is_followed_reason(reason):
+    return str(reason or "").startswith(FOLLOWED_MARK)
+
+
+def strip_followed_mark(text):
+    """A typed reason with any leading follow mark taken off."""
+    text = str(text or "").strip()
+    while text.startswith(FOLLOWED_MARK.strip()):
+        text = text[len(FOLLOWED_MARK.strip()):].strip()
+    return text
 
 
 def uncommit_needs_reason(stage_before, stage_after):
