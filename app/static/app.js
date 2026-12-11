@@ -3343,6 +3343,14 @@ const PROJECT_FIELDS = {
   "project-owner": "owner",
 };
 
+// A project field's box value in the type its column takes. Tier and velocity
+// are numbers, and an empty velocity means "use the default", which is null.
+function projectFieldValue(key, value) {
+  if (key === "tier") return Number(value);
+  if (key === "velocity_override") return value === "" ? null : Number(value);
+  return value;
+}
+
 function renderProjectFields() {
   const project = state.plan.project;
   for (const [id, key] of Object.entries(PROJECT_FIELDS)) {
@@ -13782,29 +13790,23 @@ function bindEvents() {
     await loadProjects();
   };
 
-  const saveProject = async () => {
-    const velocity = $("project-velocity").value;
-    // The one whole-record write in the app: seven fields go every time any one
-    // of them changes, so this is the write that can overwrite six things
-    // nobody touched. It states what it believed all seven were -- taken from
-    // the loaded row, not from the boxes, which is what makes it an expectation
-    // rather than a copy of the request.
+  // **One field per save, the one that changed** (decided 2026-12-11). This
+  // used to send all nine whenever any one changed, and the server logs every
+  // column whose stored text differs from what arrives -- so a rename also
+  // logged "Stage: active → planned" (the dropdown draws the legacy `active` as
+  // committed and sent it back that way) and a Goal "change" whose only
+  // difference was line endings the textarea normalised, both under the name of
+  // whoever renamed. It also guarded the eight untouched fields and refused a
+  // save when somebody else had moved one of them, which is a refusal about a
+  // field this save never wrote. Now the write and its expectation are the
+  // field you changed and nothing else.
+  const saveProject = async (event) => {
+    const input = event && event.currentTarget;
+    const key = input && PROJECT_FIELDS[input.id];
+    if (!key || !state.currentProjectId) return;
     const loaded = state.plan ? state.plan.project : null;
-    const fields = {
-      name: $("project-name").value,
-      goal: $("project-goal").value,
-      start_date: $("project-start").value,
-      stage: $("project-stage").value,
-      tier: Number($("project-tier").value),
-      kind: $("project-kind").value,
-      track: $("project-track").value,
-      velocity_override: velocity === "" ? null : Number(velocity),
-      owner: $("project-owner").value,
-    };
-    if (loaded) {
-      fields.expect = Object.fromEntries(
-        Object.keys(fields).map((key) => [key, loaded[key]]));
-    }
+    const fields = { [key]: projectFieldValue(key, input.value) };
+    if (loaded) fields.expect = { [key]: loaded[key] };
     try {
       await api(`/api/projects/${state.currentProjectId}`, {
         method: "PUT",
@@ -13815,9 +13817,7 @@ function bindEvents() {
     }
     await loadProjects();
   };
-  for (const id of ["project-name", "project-goal", "project-start",
-                    "project-stage", "project-tier", "project-kind",
-                    "project-track", "project-velocity", "project-owner"]) {
+  for (const id of Object.keys(PROJECT_FIELDS)) {
     $(id).onchange = saveProject;
   }
 
