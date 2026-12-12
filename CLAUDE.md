@@ -176,9 +176,11 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    The "move the later items too?" banner (PROMPT.md amendment 12) is the same
    footing: it lists every date it would write and moves nothing until Move.
 2. **Write-time refusals are for malformed data only, never for scheduling
-   opinions.** There are exactly two: a dependency cycle (409) and a sprint file
-   overlapping one on disk (409). Both refuse to *write* something bad; neither
-   repairs something good.
+   opinions.** There are exactly three: a dependency cycle (409), a sprint file
+   overlapping one on disk (409), and — *added 2026-12-08, PROMPT.md amendment
+   15* — a committed date moved without a reason (422 `needs_reason`). Each
+   refuses to *write* something missing or bad; none repairs something good, and
+   the third accepts any date at all once the sentence is there.
 3. **Weeks and points are entered independently.** Neither derives the other.
 4. **Deliverables are planning units, not tasks.** Name + description + a `done`
    tick. No estimate, no assignee, no dates, no history. Charts may *draw* the
@@ -327,6 +329,12 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    owner** (no filter, grouping, total or "my projects"); **no severity or
    resolved tick**; and **no chart reads who raised a challenge** — amendment 8's
    "no chart reads a version row" holds. Both travel in `/api/export`.
+
+   **Widened 2026-12-08 — a date change carries why.** `item_version.reason`
+   is required for a committed date (amendment 15); `phase` and `milestone` gain
+   a **baseline** that is never overwritten except by an explicit, reasoned
+   reset, and an **actual** date set by the tick. Nothing derives from any of
+   it, and there is **no role** — anybody can do each thing with a reason.
 
    **A readout is not a notification, and the difference is memory.** The overdue
    bell (`GET /api/late`) counts what is past its date, derived on read from the

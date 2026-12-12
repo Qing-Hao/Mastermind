@@ -763,6 +763,76 @@ the text above, **the amendment wins** — the code follows the amendments.
     matters -- **nothing derives from a kind**: no rule, stage, date or default
     reads it, and nothing sums points across it.
 
+15. **A committed date moves only with a reason, against a promise that
+    stays put.** *(Added 2026-12-08. Adds a third write-time refusal to
+    non-negotiable 2; widens amendment 8 by one column; reopens FR-6.)*
+
+    The request, in the requester's words: *"add reasoning of that changing
+    the dates, this can showcase of actual delivery date shall be comply if not
+    you shall need to justify it."* Asked whether the reason should be required
+    or merely asked for, the requester chose **required**. Asked what "comply"
+    compares against, the requester chose **the dates as they stood when the
+    project was committed**. Asked for an admin who alone could take a project
+    back from committed to idea -- to close the loophole of un-committing,
+    re-dating and re-committing -- the requester accepted the role-free answer
+    below instead: *"comes with reason then. No need admin role."*
+
+    **The reason.** On a project whose stored stage is not `idea`, a write that
+    changes a date somebody could already see -- a phase's start or weeks (weeks
+    only on a dated phase), a checkpoint's target, the project's start, or
+    clearing any of them -- is refused with 422 `needs_reason` unless it carries
+    a `reason`. So is taking a committed project back to an idea, the shift
+    banner's Move and its Undo, and the re-baseline. Giving an undated row its
+    first date is a decision, not a change, and needs none. The page asks once,
+    in one dialog owned by `api()`, and resends; cancelling saves nothing. The
+    shift sends its own reason naming the phase it followed -- the edited phase
+    carries the real one, which is what the requester asked for. The reason is
+    `item_version.reason`, shown on the field's hover tip and in its history.
+
+    **Why this is the third refusal, and still not a scheduling opinion.** Any
+    date at all is accepted once the sentence is there. What is refused is a
+    write that is missing something the team decided every such write must
+    carry -- the same footing as the two that already exist, which refuse
+    malformed writes rather than inconvenient dates.
+
+    **The promise.** `phase.baseline_start` / `baseline_end` (the day it was
+    due: its last working day, `validation.phase_due`) and
+    `milestone.baseline_target`. Filled when a project crosses the commit line
+    **in either direction**, and on a committed row's first date change (from
+    the date it held *before* the change) or first dating. **Never overwritten**
+    except by **Reset baseline** (`POST /api/projects/{id}/baseline`), which
+    needs a reason, rewrites every row from the plan as it stands, and logs one
+    `baseline` row on the project. That is the loophole closed without a role:
+    un-committing needs a reason and leaves the promise exactly where it was.
+
+    **The delivery.** `phase.delivered_on` and `milestone.achieved_on`: today
+    when the status is set to done or the checkpoint is ticked, editable after
+    (Monday's tick for Friday's work), cleared when reopened. **No backfill**:
+    rows finished before this arrives say "finished, day not recorded", and
+    rows promised before it have no baseline until they first move.
+
+    **What is read off them.** `slip` (planned due minus promised) and `late`
+    (delivered minus promised), in days, under each phase's end and beside each
+    checkpoint. A readout -- **no rule, stage, warning or date reads any of
+    this**, and non-negotiable 1 is untouched: nothing moves because it is late.
+
+    The lines:
+
+    - **A reason is required, never judged.** No list of acceptable reasons, no
+      category, no approval. Free text only, at the requester's choice.
+    - **No role.** Anybody signed in can move a date with a reason, un-commit
+      with a reason, and reset the baseline with a reason. Who did is on record.
+    - **Amendment 8's bounds otherwise hold.** The reason lives in
+      `item_version`, which still does not travel in `/api/export`; the
+      baselines and actual dates are planning data and **do** travel (version
+      15). Listing reasons beside the slips they explain -- the yearly review
+      this was asked for alongside -- is the first thing to read a version row
+      for something other than its own field's tip, and it is that review's
+      decision to argue, not this one's.
+    - **Known gap:** Undo after a Portfolio drop clears the dates it placed but
+      not the baseline the placement recorded; a re-placement then reads as a
+      slip from the undone drop. Reset baseline clears it.
+
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
 
