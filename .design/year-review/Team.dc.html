@@ -1,0 +1,156 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #18181b; background: #fafafa; }
+    .page { padding: 24px 28px; display: flex; flex-direction: column; gap: 18px; }
+    .top { display: flex; align-items: center; gap: 12px; }
+    .top h1 { margin: 0; font-size: 20px; }
+    .year { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border: 1px solid #d8d8de; border-radius: 6px; background: #fff; font-size: 13px; }
+    .year b { padding: 0 6px; }
+    .year span { color: #71717a; padding: 0 4px; }
+    .btn { font: inherit; font-size: 12.5px; padding: 5px 12px; border-radius: 6px; border: 1px solid #d8d8de; background: #fff; color: #18181b; }
+    .btn.primary { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    .spacer { flex: 1; }
+    .sub { font-size: 12.5px; color: #71717a; margin-top: -10px; }
+    .hidden-note { font-size: 12px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 6px 10px; }
+    .tiles { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+    .tile { background: #fff; border: 1px solid #e6e6ea; border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+    .cap { font-size: 11.5px; color: #71717a; }
+    .num { font-size: 26px; font-weight: 650; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+    .num small { font-size: 13px; font-weight: 500; color: #71717a; margin-left: 4px; }
+    .split { font-size: 12px; color: #3f3f46; }
+    .ok { color: #2e7d32; } .late { color: #d84315; }
+    .card { background: #fff; border: 1px solid #e6e6ea; border-radius: 10px; padding: 14px 16px; }
+    .card h2 { margin: 0 0 8px; font-size: 14.5px; }
+    .card .hint { font-size: 12px; color: #71717a; margin: -4px 0 10px; }
+    .grid2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; }
+    table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+    th { text-align: left; font-size: 11px; font-weight: 600; color: #71717a; text-transform: uppercase; letter-spacing: .04em; padding: 4px 8px; border-bottom: 1px solid #e6e6ea; }
+    td { padding: 6px 8px; border-bottom: 1px solid #f1f1f4; vertical-align: top; }
+    td.n { text-align: right; font-variant-numeric: tabular-nums; }
+    .tag { display: inline-block; font-size: 10.5px; font-weight: 600; padding: 0 6px; border-radius: 999px; background: #eef2ff; color: #4338ca; }
+    .size { font-size: 11px; color: #3f3f46; }
+    .size b { font-weight: 600; }
+    .muted { color: #71717a; }
+    .why { font-style: italic; color: #3f3f46; }
+    .ai { background: #fbfbff; border: 1px solid #c7d2fe; border-radius: 10px; padding: 14px 16px; }
+    .ai h2 { margin: 0; font-size: 14.5px; display: flex; align-items: center; gap: 8px; }
+    .ai .pill { font-size: 10.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: #e0e7ff; color: #4338ca; }
+    .ai ul { margin: 8px 0 6px; padding-left: 18px; font-size: 13px; }
+    .ai li { margin: 3px 0; }
+    .ai .foot { font-size: 11.5px; color: #71717a; }
+    .ai h3 { font-size: 12px; margin: 10px 0 0; color: #4338ca; text-transform: uppercase; letter-spacing: .04em; }
+    .mix { display: flex; gap: 8px; flex-wrap: wrap; }
+    .mix div { border: 1px solid #e6e6ea; border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+    .mix b { font-size: 16px; margin-right: 6px; }
+    .legend { display: flex; gap: 14px; font-size: 12px; color: #3f3f46; margin-bottom: 6px; }
+    .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+    .people a { display: block; padding: 6px 0; border-bottom: 1px solid #f1f1f4; color: #4f46e5; text-decoration: none; font-size: 13px; }
+    .cell { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #f4f4f5; padding: 1px 5px; border-radius: 4px; }
+    .drop { border: 1px solid #e6e6ea; border-radius: 8px; background: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.08); width: 230px; font-size: 12.5px; }
+    .drop div { display: flex; justify-content: space-between; padding: 5px 10px; }
+    .drop .on { background: #eef2ff; }
+    .drop .c { color: #71717a; font-size: 11.5px; }
+    .drop .f { border-top: 1px solid #f1f1f4; color: #71717a; font-size: 11.5px; }
+    .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+  </style>
+</helmet>
+
+<div class="page" style="width:1180px">
+  <div class="top">
+    <h1>Year in review</h1>
+    <span class="cap">Showing</span> <span class="btn">The whole team ▾</span>
+    <span class="year"><span>‹</span><b>2026</b><span>›</span></span>
+    <span class="spacer"></span>
+    <span class="cap">Big from</span> <span class="btn">15</span> <span class="cap">SP · Review credit</span> <span class="btn">1</span>
+    <button class="btn">Save as PDF</button>
+  </div>
+  <div class="sub">The whole team, worked out each time the page opens from the plan and the sprint files. Nothing on this page is stored. Big = 15 SP planned or more (change it in the bar above).</div>
+
+  <div class="tiles">
+    <div class="tile"><span class="cap">Projects delivered</span><span class="num">7</span><span class="split">4 big · 3 small</span></div>
+    <div class="tile"><span class="cap">Phases delivered</span><span class="num">26</span><span class="split"><span class="ok">19 on time</span> · <span class="late">7 late</span> (avg 6d)</span></div>
+    <div class="tile"><span class="cap">Checkpoints reached</span><span class="num">18</span><span class="split"><span class="ok">13 on time</span> · <span class="late">5 late</span></span></div>
+    <div class="tile"><span class="cap">Quarter goals</span><span class="num">3<small>of 4</small></span><span class="split">Q3 not achieved</span></div>
+    <div class="tile"><span class="cap">Product SP done</span><span class="num">412</span><span class="split">sprint rows marked done, PIC only</span></div>
+    <div class="tile"><span class="cap">Ops contribution</span><span class="num">96<small>SP platform</small></span><span class="split">+ 61 h interrupts (38 items)</span></div>
+  </div>
+
+  <div class="card" style="border-color:#fde68a;background:#fffdf5">
+    <h2>Rows to fix (1)</h2>
+    <div class="hint">Done sprint rows that count for nobody until the PIC cell is fixed.</div>
+    <table><tr><th>Sprint</th><th>Task</th><th>PIC cell</th><th>Why</th></tr>
+    <tr><td>Sprint 7</td><td>Index rebuild</td><td><span class="cell">@Bernard 70% @Song Le 70%</span></td><td>Shares add up to 140%, not 100%.</td></tr></table>
+  </div>
+
+  <div class="card">
+    <h2>People at a glance</h2>
+    <div class="hint">Pick a person in "Showing" (or click a name) for their own analysis on this same page.</div>
+    <table>
+      <tr><th>Person</th><th class="n">Owned</th><th class="n">Big / small</th><th class="n">Delivered</th><th class="n">Product SP</th><th class="n">Platform SP</th><th class="n">Reviews</th><th class="n">Interrupts</th></tr>
+      <tr><td>@QingHao</td><td class="n">2</td><td class="n">2 / 0</td><td class="n">2</td><td class="n">118</td><td class="n">21</td><td class="n">24</td><td class="n">19 h · 14</td></tr>
+      <tr><td>@Shahirul</td><td class="n">2</td><td class="n">1 / 1</td><td class="n">1</td><td class="n">104</td><td class="n">12</td><td class="n">21</td><td class="n">16 h · 9</td></tr>
+      <tr><td>@Song Le</td><td class="n">1</td><td class="n">0 / 1</td><td class="n">1</td><td class="n">97</td><td class="n">31</td><td class="n">26</td><td class="n">6.5 h · 4</td></tr>
+      <tr><td>@Bernard</td><td class="n">1</td><td class="n">0 / 1</td><td class="n">1</td><td class="n">93</td><td class="n">33</td><td class="n">38</td><td class="n">8.5 h · 6</td></tr>
+    </table>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>Delivered in 2026</h2>
+      <div class="hint">Delivered = last checkpoint reached, on its <i>reached</i> date, against the promise made when the project was committed.</div>
+      <table>
+        <tr><th>Project</th><th>Kind</th><th>Owner</th><th>Size</th><th>Delivered</th><th>vs promise</th></tr>
+        <tr><td>Payments v2</td><td><span class="tag">feature</span></td><td>Qing Hao</td><td class="size"><b>big</b> · 55 SP</td><td>14 Mar</td><td class="late">9d late</td></tr>
+        <tr><td>Search beta</td><td><span class="tag">new</span></td><td>Shahirul</td><td class="size"><b>big</b> · 40 SP</td><td>2 May</td><td class="ok">on the day</td></tr>
+        <tr><td>Self-hosted Git</td><td><span class="tag">platform work</span></td><td>Bernard</td><td class="size">small · 12 SP</td><td>20 Jun</td><td class="ok">3d early</td></tr>
+        <tr><td>Report export</td><td><span class="tag">enhancement</span></td><td>Song Le</td><td class="size">small · 8 SP</td><td>11 Aug</td><td class="ok">on the day</td></tr>
+        <tr><td>Auth migration</td><td><span class="tag">migration</span></td><td>Qing Hao</td><td class="size"><b>big</b> · 34 SP</td><td>29 Sep</td><td class="late">16d late</td></tr>
+        <tr><td colspan="6" class="muted">+ 2 more · and 4 finished before 8 Dec 2026 with no recorded day, listed apart rather than guessed into a month</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h2>Slips, and why</h2>
+      <div class="hint">Every date moved on a committed project this year, with the reason given at the time.</div>
+      <table>
+        <tr><th>When</th><th>What moved</th><th>By</th></tr>
+        <tr><td>3 Feb</td><td>Payments v2 · Build <span class="late">+7d</span><div class="why">“Vendor keys arrived late; agreed with Aisha”</div></td><td>@QingHao</td></tr>
+        <tr><td>18 Jul</td><td>Auth migration · Cutover <span class="late">+14d</span><div class="why">“Security review found token reuse; fix before cutover”</div></td><td>@Shahirul</td></tr>
+        <tr><td>2 Sep</td><td>Auth migration · <b>baseline reset</b><div class="why">“Scope cut agreed with management: SSO for admins only”</div></td><td>@QingHao</td></tr>
+        <tr><td colspan="3" class="muted">+ 11 more</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>What sort of work</h2>
+    <div class="mix"><div><b>3</b>feature</div><div><b>2</b>new</div><div><b>4</b>enhancement</div><div><b>2</b>platform work</div><div><b>1</b>migration</div><div><b>1</b>research</div><div class="muted"><b>0</b>unclassified</div></div>
+  </div>
+
+  <div class="ai">
+    <h2>AI review suggestions <span class="pill">OpenAI · from the figures on this page</span></h2>
+    <h3>Patterns</h3>
+    <ul>
+      <li>5 of the 7 late phases fell in Q3, and 4 of their reasons name an outside dependency (vendor keys, security review).</li>
+      <li>Interrupt time grew every quarter: 9 h → 12 h → 16 h → 24 h, while product SP done held at about 100 a quarter.</li>
+      <li>Both baseline resets were on big projects, and both followed a scope change rather than an estimate miss.</li>
+    </ul>
+    <h3>Questions worth discussing</h3>
+    <ul>
+      <li>Should Q1 planning leave room for outside dependencies on big projects, given Q3?</li>
+      <li>Is the interrupt growth one source (support) or several?</li>
+    </ul>
+    <div class="foot">Suggestions, not a judgement. Worked out again when the figures change, otherwise reused. With no key set, this box says so and the rest of the page is unaffected.</div>
+  </div>
+</div>
+
+</x-dc>
+</body>
+</html>

@@ -1,6 +1,20 @@
 {
   "releases": [
     {
+      "version": "2026.12.3",
+      "date": "2026-12-13",
+      "changes": [
+        {
+          "title": "Status suggestions in a sprint table",
+          "text": "Typing in a Status cell offers the statuses already used across the sprint files, with how often each is used and a dot for done or open. Pick one to keep everyone's spelling the same."
+        },
+        {
+          "title": "A PIC split is checked as you type",
+          "text": "When a PIC cell shares a task between people (@A 60% @B 40%), it is outlined in amber if the shares do not add up to 100%, and hovering says by how much."
+        }
+      ]
+    },
+    {
       "version": "2026.12.2",
       "date": "2026-12-13",
       "changes": [
