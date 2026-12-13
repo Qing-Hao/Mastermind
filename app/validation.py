@@ -710,6 +710,22 @@ def check_phase_overdue(phase, today):
     )
 
 
+def phases_late(phases, today):
+    """How many of a project's phases V6 finds late. A count, and nothing else.
+
+    The readout beside the stage (decided 2026-12-11): a project whose first
+    phase ran past its end while the second is under way reads `active`, because
+    the `overdue` rung waits for the whole runway -- correct for the rung, and
+    quiet about the thing a reader most wants to know. This says it without
+    moving the ladder: no rung reads it, no rule fires on it, nothing is stored.
+
+    **V6 is asked, never re-derived**, so the label and the warning cannot
+    disagree about a boundary: a phase never started counts once its end has
+    passed, one day late counts, done never does, unscheduled never does.
+    """
+    return sum(1 for phase in phases if check_phase_overdue(phase, today))
+
+
 def check_milestone_overdue(milestone, today):
     """V8: the checkpoint's target date has passed and it is not ticked.
 

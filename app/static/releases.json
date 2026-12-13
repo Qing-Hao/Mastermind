@@ -1,6 +1,40 @@
 {
   "releases": [
     {
+      "version": "2026.12.2",
+      "date": "2026-12-13",
+      "changes": [
+        {
+          "title": "One click in a sprint file",
+          "text": "Clicking a paragraph, heading, list line or table cell puts the caret where you clicked, first time."
+        },
+        {
+          "title": "Select and copy in a sprint file",
+          "text": "Drag over text to select it, across blocks if you like; a click still opens a block. A bar over the selection copies it as Markdown or as plain text, and Ctrl+C pasted into another sprint file keeps its headings, lists and tables. Copy only: a selection across blocks cannot be cut or typed over."
+        },
+        {
+          "title": "Undo after moving between blocks",
+          "text": "Ctrl+Z keeps working after you edit one block and click straight into the next."
+        },
+        {
+          "title": "History tips belong to their project",
+          "text": "Opening a project with no history no longer shows the last project's “changed this” tip. History reads as the page does (7 Dec 2026, committed, 2), and Alt+click ends with what a field started as."
+        },
+        {
+          "title": "A save changes only the field you edited",
+          "text": "Renaming a project no longer records a stage or goal change nobody made, and is not refused because somebody else changed a different field."
+        },
+        {
+          "title": "Sprint file history, one save at a time",
+          "text": "Each earlier version shows what that save changed, not everything since. One copy is kept per file every ten minutes, whoever is saving."
+        },
+        {
+          "title": "“1 phase late”",
+          "text": "Shown beside the stage on the project header and portfolio rows when a phase has run past its end while the project is still under way."
+        }
+      ]
+    },
+    {
       "version": "2026.12.1",
       "date": "2026-12-08",
       "changes": [
