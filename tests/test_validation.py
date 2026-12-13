@@ -23,6 +23,7 @@ from app.validation import (
     days_late,
     last_open_milestone_date,
     overdue_items,
+    phases_late,
     phases_ready_to_close,
     project_effort_points,
     completion_fraction,
@@ -1058,6 +1059,25 @@ def test_v6_skips_an_unscheduled_phase():
     assert check_phase_overdue(phase, AFTER) is None
 
 
+def test_phases_late_counts_what_v6_finds_and_nothing_else():
+    # Phase 1 ran past its end while phase 2 is under way: the project's rung
+    # is still `active`, and this is the count shown beside it.
+    first = {**make_phase(1, "Design", start="2026-01-05", weeks=4), "status": "in_progress"}
+    second = {**make_phase(2, "Build", start="2026-02-02", weeks=12), "status": "planned"}
+    today = date(2026, 3, 1)
+    assert phases_late([first, second], today) == 1
+    # Never started counts the same once its end has passed; done never does;
+    # unscheduled never does -- V6's own boundaries, asked rather than copied.
+    assert phases_late([{**first, "status": "planned"}, second], today) == 1
+    assert phases_late([{**first, "status": "done"}, second], today) == 0
+    assert phases_late([{**first, "start_date": ""}, second], today) == 0
+    # One day past counts; the end day itself does not.
+    end = date(2026, 2, 2)
+    assert phases_late([first], end) == 0
+    assert phases_late([first], date(2026, 2, 3)) == 1
+    assert phases_late([], today) == 0
+
+
 def test_v7_fires_when_a_done_phase_names_nothing():
     phase = {**make_phase(1, "Design"), "status": "done"}
     warning = check_phase_done_without_deliverables(phase, [])
@@ -1838,3 +1858,130 @@ def test_open_phases_are_listed_once_every_checkpoint_is_reached():
     assert [row["id"] for row in left] == [2, 3]
     # Phase 3 names nothing, so closing it would raise V7.
     assert [row["unnamed"] for row in left] == [False, True]
+
+
+# --- commitments: reasons, baselines, actual dates (amendment 15) ------------
+
+from app.validation import (  # noqa: E402 -- grouped with the tests that use them
+    actual_on_close,
+    baseline_fill,
+    crosses_commitment,
+    date_variance,
+    phase_due,
+    reason_needed_for,
+    uncommit_needs_reason,
+)
+
+DATED_PHASE = {"start_date": "2026-01-05", "duration_weeks": 2}
+
+
+def test_an_idea_moves_its_dates_without_a_reason():
+    assert reason_needed_for("phase", "idea", DATED_PHASE,
+                             {"start_date": "2026-02-02"}) == []
+
+
+def test_a_committed_date_change_needs_a_reason():
+    for stage in ("planned", "active", "done"):
+        assert reason_needed_for("phase", stage, DATED_PHASE,
+                                 {"start_date": "2026-02-02"}) == ["start_date"]
+    assert reason_needed_for("phase", "planned", DATED_PHASE,
+                             {"duration_weeks": 3}) == ["duration_weeks"]
+    # Clearing a promised date is a change too.
+    assert reason_needed_for("milestone", "planned", {"target_date": "2026-03-02"},
+                             {"target_date": ""}) == ["target_date"]
+
+
+def test_a_first_date_or_an_unchanged_one_needs_no_reason():
+    undated = {"start_date": "", "duration_weeks": 2}
+    assert reason_needed_for("phase", "planned", undated,
+                             {"start_date": "2026-02-02"}) == []
+    # Weeks on an undated phase move no date anybody could see.
+    assert reason_needed_for("phase", "planned", undated, {"duration_weeks": 5}) == []
+    # 2 and 2.0 are the same value in two shapes.
+    assert reason_needed_for("phase", "planned", DATED_PHASE,
+                             {"duration_weeks": 2.0, "name": "x"}) == []
+
+
+def test_uncommitting_needs_a_reason_and_both_crossings_are_seen():
+    assert uncommit_needs_reason("planned", "idea")
+    assert not uncommit_needs_reason("idea", "planned")
+    assert crosses_commitment("idea", "planned")
+    assert crosses_commitment("active", "idea")
+    assert not crosses_commitment("planned", "active")
+
+
+def test_the_baseline_is_the_promise_before_the_first_change():
+    after = {**DATED_PHASE, "start_date": "2026-02-02"}
+    assert baseline_fill("phase", "planned", DATED_PHASE, after) == {
+        "baseline_start": "2026-01-05", "baseline_end": "2026-01-16"}
+
+
+def test_an_undated_row_is_promised_the_date_it_is_given():
+    before = {"target_date": ""}
+    assert baseline_fill("milestone", "planned", before, {"target_date": "2026-03-02"}) \
+        == {"baseline_target": "2026-03-02"}
+
+
+def test_a_baseline_is_never_overwritten_and_an_idea_promises_nothing():
+    promised = {**DATED_PHASE, "baseline_end": "2026-01-16"}
+    assert baseline_fill("phase", "planned", promised, {**promised, "duration_weeks": 4}) == {}
+    assert baseline_fill("phase", "idea", DATED_PHASE, DATED_PHASE) == {}
+
+
+def test_a_phase_is_due_on_its_last_working_day():
+    # Two weeks from Monday 5 Jan end on Monday 19 Jan, exclusive: due Friday 16.
+    assert phase_due(DATED_PHASE) == date(2026, 1, 16)
+    assert phase_due({"start_date": "", "duration_weeks": 2}) is None
+
+
+def test_closing_writes_today_and_reopening_clears_it():
+    today = date(2026, 3, 4)
+    assert actual_on_close(False, True, "", today) == "2026-03-04"
+    # A corrected date is kept through a re-save of the tick.
+    assert actual_on_close(False, True, "2026-03-01", today) == "2026-03-01"
+    assert actual_on_close(True, False, "2026-03-01", today) == ""
+    assert actual_on_close(True, True, "2026-03-01", today) is None
+
+
+def test_variance_reads_slip_and_lateness_against_the_promise():
+    assert date_variance("2026-01-16", "2026-01-23", "2026-01-20") == {"slip": 7, "late": 4}
+    assert date_variance("2026-01-16", "2026-01-16", "2026-01-14") == {"slip": 0, "late": -2}
+    assert date_variance("", "2026-01-16", "2026-01-14") == {"slip": None, "late": None}
+    assert date_variance("2026-01-16", "2026-01-16", "") == {"slip": 0, "late": None}
+
+
+# --- follow-ups from the review of #8, 2026-12-11 ------------------------------
+
+from app.validation import (  # noqa: E402 -- grouped with the tests that use them
+    FOLLOWED_MARK,
+    is_followed_reason,
+    strip_followed_mark,
+)
+
+TODAY_DAY = date(2026, 12, 11)
+
+
+def test_an_actual_date_other_than_today_needs_a_reason_on_a_committed_project():
+    closed = {"status": "done", "delivered_on": "2026-12-11"}
+    # The tick's own value -- today -- is not a claim anybody has to explain.
+    assert reason_needed_for("phase", "active", {"delivered_on": ""},
+                             {"delivered_on": "2026-12-11"}, TODAY_DAY) == []
+    # Back-dating at the tick, correcting it after, and clearing it all are.
+    assert reason_needed_for("phase", "active", {"delivered_on": ""},
+                             {"delivered_on": "2026-12-01"}, TODAY_DAY) == ["delivered_on"]
+    assert reason_needed_for("phase", "active", closed,
+                             {"delivered_on": "2026-12-01"}, TODAY_DAY) == ["delivered_on"]
+    assert reason_needed_for("milestone", "planned", {"achieved_on": "2026-12-01"},
+                             {"achieved_on": ""}, TODAY_DAY) == ["achieved_on"]
+    # An idea promised nothing, and an unchanged value moved nothing.
+    assert reason_needed_for("phase", "idea", closed,
+                             {"delivered_on": "2026-12-01"}, TODAY_DAY) == []
+    assert reason_needed_for("phase", "active", closed,
+                             {"delivered_on": "2026-12-11"}, TODAY_DAY) == []
+
+
+def test_the_follow_mark_is_the_servers_alone():
+    assert is_followed_reason(f"{FOLLOWED_MARK}Moved with \u201cBuild\u201d")
+    assert not is_followed_reason("Moved with \u201cBuild\u201d")
+    # Typed by a person, it comes off.
+    assert strip_followed_mark(f"  {FOLLOWED_MARK}{FOLLOWED_MARK}Vendor late ") == "Vendor late"

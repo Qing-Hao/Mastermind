@@ -473,10 +473,15 @@ the text above, **the amendment wins** — the code follows the amendments.
 
    **Coalesced on purpose.** The editor autosaves, so one snapshot per write would
    give forty copies of one afternoon — a history nobody can read through is not a
-   history. One snapshot per file per ten minutes per author, and the most recent
-   is always kept. Capped at `MASTERMIND_SPRINT_KEEP` per file (default 50, `0`
-   for unlimited), environment-only for the reason
-   `MASTERMIND_VERSION_KEEP_DAYS` is.
+   history. One snapshot per file per ten minutes, **whoever is saving**, and the
+   most recent is always kept. *(Changed 2026-12-11; it was per author. Two people
+   typing in one file alternate their autosaves, so per author opened a copy on
+   nearly every save, and a minute of editing together filled the cap and pushed
+   out the older history. A version now lists everybody who saved into it, which
+   is all the app can honestly say about whose line was whose inside ten
+   minutes; `sprint_edit` still records each save's author.)* Capped at
+   `MASTERMIND_SPRINT_KEEP` per file (default 50, `0` for unlimited),
+   environment-only for the reason `MASTERMIND_VERSION_KEEP_DAYS` is.
 
    The lines this must not cross:
 

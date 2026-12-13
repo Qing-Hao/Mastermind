@@ -57,6 +57,7 @@ from app.validation import (
     overdue_items,
     phase_challenges,
     phase_end_date,
+    phases_late,
     phases_ready_to_close,
     project_effort_points,
     project_progress,
@@ -82,6 +83,20 @@ from app.validation import (
     track_value,
     validate_plan,
     validate_portfolio,
+    actual_on_close,
+    baseline_fill,
+    baseline_of,
+    crosses_commitment,
+    has_baseline,
+    is_committed,
+    milestone_variance,
+    phase_variance,
+    reason_needed_for,
+    same_stored_value,
+    strip_followed_mark,
+    FOLLOWED_MARK,
+    uncommit_needs_reason,
+    DATED_FIELDS,
 )
 
 # At import rather than in `lifespan`, so anything reading the environment during
@@ -875,6 +890,12 @@ class SettingsIn(BaseModel):
     sprint_length_days: int | None = None
     v1_tolerance_pct: float | None = None
     department_name: str | None = None
+    # The Goal's headings, as markdown. Shapes the page only -- amendment 13.
+    project_template: str | None = None
+    # What the page believed was stored, as on a project. The template is the
+    # one settings field two people are likely to edit at once, so its editor
+    # sends one; the other fields do not, and are unguarded as before.
+    expect: Expectation = None
 
 
 class IssueRepoIn(BaseModel):
@@ -912,6 +933,8 @@ class ProjectIn(BaseModel):
     kind: str = ""
     # '' is nobody named yet. A name to call, never an assignee -- amendment 10.
     owner: str = ""
+    # What to keep in mind about the project. Free text -- amendment 13.
+    notes: str = ""
 
 
 class ProjectPatch(BaseModel):
@@ -925,7 +948,11 @@ class ProjectPatch(BaseModel):
     tier: int | None = None
     kind: str | None = None
     owner: str | None = None
+    notes: str | None = None
     expect: Expectation = None
+    # Why, when this write moves a committed date or takes the project back to
+    # an idea. Required then, ignored by nothing: amendment 15.
+    reason: str | None = None
 
 
 class TrackInsert(BaseModel):
@@ -963,7 +990,11 @@ class PhasePatch(BaseModel):
     status: str | None = None
     sort_order: int | None = None
     challenge: str | None = None
+    # The day it was actually finished. Set to today by the status write that
+    # closes the phase; sent explicitly only to correct it. Amendment 15.
+    delivered_on: str | None = None
     expect: Expectation = None
+    reason: str | None = None
 
 
 class ShiftItem(BaseModel):
@@ -990,6 +1021,17 @@ class ShiftIn(BaseModel):
     # this call returned. Mutually useful with `replace` only in theory; Undo
     # never sends both.
     order: list[ShiftOrder] = []
+    # On a committed project the shift moves promised dates, so it carries a
+    # reason. The banner sends `follows`, the phase whose edit it follows: when
+    # that edit was itself saved with a reason, the server writes the followers'
+    # reason (`followed_reason`) and nobody is asked twice. Otherwise -- and for
+    # Undo, which sends no `follows` -- `reason` is required (amendment 15).
+    follows: int | None = None
+    reason: str | None = None
+
+
+class Rebaseline(BaseModel):
+    reason: str = ""
 
 
 class DeliverableIn(BaseModel):
@@ -1024,7 +1066,10 @@ class MilestonePatch(BaseModel):
     target_date: str | None = None
     achieved: bool | None = None
     sort_order: int | None = None
+    # The day it was reached; set to today by the tick, sent only to correct it.
+    achieved_on: str | None = None
     expect: Expectation = None
+    reason: str | None = None
 
 
 class QuarterGoalPatch(BaseModel):
@@ -1152,7 +1197,15 @@ def with_end_date(phase):
         # customer reads (`validation.last_weekday_before`). Display only.
         "last_weekday": last.isoformat() if last else UNSCHEDULED,
         "scheduled": end is not None,
+        # Against the promise: `slip` how far the due day has moved, `late` how
+        # far the delivery landed from it. Display only -- amendment 15.
+        "variance": phase_variance(phase),
     }
+
+
+def with_variance(milestone):
+    """A checkpoint with its distance from the promise attached. Never stored."""
+    return {**milestone, "variance": milestone_variance(milestone)}
 
 
 def clean_date(value):
@@ -1204,21 +1257,33 @@ def clean_tier(value):
 
 
 def clean_kind(value):
-    """Same boundary check again, for what sort of work a project is.
+    """Tidy what sort of work a project is into the one spelling it is grouped by.
 
-    The column carries no CHECK -- see its comment -- so this is the only thing
-    standing between a typo and a kind nothing draws. Like tier, it is a label:
-    no rule reads it, no date moves because of it, nothing is summed against it,
-    and '' means nobody has said yet.
+    **Open since 2026-12-08** (PROMPT.md amendment 14). It used to refuse
+    anything outside `db.KINDS`; the team now names its own kinds the way it
+    names tracks, and `db.KINDS` is the baseline the picker always offers rather
+    than the whole vocabulary. So this tidies instead of refusing: whitespace
+    collapsed and the word lower-cased, because the grouping key is the raw
+    string and "Ops" beside "ops" would be two kinds of one thing. A slash is
+    dropped -- that is the track's nesting mark, and a kind does not nest.
+
+    Still only a label: no rule reads it, no date moves because of it, nothing
+    is summed against it, and '' means nobody has said yet. Too long is the one
+    refusal, for `clean_owner`'s reason -- a paragraph is not a kind.
     """
-    if value not in db.KINDS:
-        named = ", ".join(kind for kind in db.KINDS if kind)
+    tidy = " ".join(str(value or "").replace("/", " ").split()).lower()
+    if len(tidy) > KIND_MAX_LENGTH:
         raise HTTPException(
             status_code=422,
-            detail=f"'{value}' is not a valid kind. Use one of: {named}, "
-                   f"or '' for unclassified.",
+            detail=f"A kind is a word or two -- keep it under "
+                   f"{KIND_MAX_LENGTH} characters.",
         )
-    return value
+    return tidy
+
+
+# A word or two, the way the six baseline kinds are. Long enough for
+# "platform work", short enough that a pasted sentence is refused.
+KIND_MAX_LENGTH = 32
 
 
 # Long enough for any name and a role after it; short enough that a paste of a
@@ -1240,6 +1305,90 @@ def clean_owner(value):
 def clean_challenge(value):
     """Trim a phase's challenge; whitespace alone is no challenge at all."""
     return (value or "").strip()
+
+
+# --- reasons for moving a promise (PROMPT.md amendment 15) -------------------
+
+# A sentence or a short paragraph. Long enough to say what happened and who
+# agreed; short enough that it reads on a hover tip.
+REASON_MAX_LENGTH = 500
+
+
+def clean_reason(value):
+    """A reason as stored: trimmed, inner whitespace kept, length-checked."""
+    # The follow mark is the server's to write (see `followed_reason`); typed,
+    # it would pass a reason off as a follow, so it is taken off.
+    text = strip_followed_mark(value)
+    if len(text) > REASON_MAX_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Keep the reason under {REASON_MAX_LENGTH} characters -- it is "
+                   f"read on a hover tip.",
+        )
+    return text
+
+
+def require_reason(fields, reason):
+    """Refuse a write that moves a committed date without saying why.
+
+    **Non-negotiable 2's third refusal**, added deliberately by amendment 15:
+    the requester chose a required reason over an optional one. It refuses a
+    write that is missing a sentence, never one whose dates are inconvenient --
+    any date at all is accepted once the reason is there. `needs_reason` is what
+    the page keys on to ask and resend; `fields` names what moved.
+    """
+    if fields and not reason:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "This project is committed, so changing its dates needs "
+                         "a reason. Nothing was saved.",
+                "needs_reason": True,
+                "fields": fields,
+            },
+        )
+
+
+def moves_a_date(entity, before, fields):
+    """Does this write change any of the entity's date-bearing fields?"""
+    return any(field in fields and not same_stored_value(before.get(field), fields[field])
+               for field in DATED_FIELDS.get(entity, ()))
+
+
+def fill_empty_baselines(project_id, author="", reason=""):
+    """Record the promise for every dated row of a project that has none yet.
+
+    Run when a project crosses the commit line in either direction -- see
+    `validation.crosses_commitment` for why both. Rows that already have a
+    baseline keep it: this is never a reset.
+    """
+    rows = [("phase", one) for one in db.list_phases(project_id)]
+    rows += [("milestone", one) for one in db.list_milestones(project_id)]
+    baselines = [(kind, row["id"], baseline_of(kind, row)) for kind, row in rows
+                 if not has_baseline(kind, row) and any(baseline_of(kind, row).values())]
+    return db.set_baselines(project_id, baselines, author=author, reason=reason)
+
+
+def followed_reason(project_id, phase_id):
+    """The reason for items moved after `phase_id`'s edit, or '' if it gave none.
+
+    Only when the phase is this project's and the newest change to its dates
+    was saved with a reason: then that edit explains the move, and the
+    followers say which edit they followed, under `FOLLOWED_MARK`. Anything
+    else -- no phase, a first dating that needed no reason -- returns '' and
+    the caller asks for one.
+    """
+    if not phase_id:
+        return ""
+    phase = db.get_phase(phase_id)
+    if not phase or phase["project_id"] != project_id:
+        return ""
+    newest = max((row for field, row in db.blame("phase", [phase_id]).get(phase_id, {}).items()
+                  if field in ("start_date", "duration_weeks")),
+                 key=lambda row: row["at"], default=None)
+    if not newest or not str(newest.get("reason") or "").strip():
+        return ""
+    return f"{FOLLOWED_MARK}Moved with \u201c{phase['name']}\u201d"
 
 
 def require_project(project_id):
@@ -1266,6 +1415,8 @@ FIELD_LABELS = {
     "effort_points": "Effort points",
     "goal": "Goal",
     "name": "Name",
+    "notes": "Notes",
+    "project_template": "Project template",
     "sort_order": "Order",
     "stage": "Stage",
     "start_date": "Start date",
@@ -1467,10 +1618,23 @@ def with_project_span(projects, phases_by_project, deliverables_by_project):
 
 @app.put("/api/settings")
 def write_settings(body: SettingsIn):
-    settings = db.update_settings(body.model_dump(exclude_unset=True, exclude_none=True))
+    fields = body.model_dump(exclude_unset=True, exclude_none=True)
+    expected = fields.pop("expect", None)
+    if expected:
+        # Only this page's own fields can be expected, and only they go back in
+        # the 409: the settings row also holds the sign-in secrets, and a refusal
+        # carrying the whole row would hand them to anyone who asked.
+        own = set(SettingsIn.model_fields) - {"expect"}
+        current = {key: value for key, value in db.get_settings().items() if key in own}
+        require_unchanged(current, {key: value for key, value in expected.items()
+                                    if key in own}, "page")
+    settings = db.update_settings(fields)
     # Velocity and the V1 tolerance are read by every warning on every tab.
     announce_roadmap()
-    return settings
+    # The page's own fields only. The row also holds the sign-in secret, the
+    # session key and the Issues tokens, and this answer goes to whoever pressed
+    # Save -- the Sign-in page reads its own masked copy from `/api/sso`.
+    return db.settings_for_export(settings)
 
 
 # --- projects ---------------------------------------------------------------
@@ -1526,6 +1690,8 @@ def with_derived_stage(projects, phases, deliverables, milestones, today):
             milestones.get(project["id"], []),
             today,
         )
+        # Beside the rung, never in it: see `phases_late`.
+        project["phases_late"] = phases_late(phases.get(project["id"], []), today)
     return projects
 
 
@@ -1571,6 +1737,7 @@ def add_project(request: Request, body: ProjectIn):
         tier=clean_tier(body.tier),
         kind=clean_kind(body.kind),
         owner=clean_owner(body.owner),
+        notes=body.notes,
     )
     announce_roadmap()
     return project
@@ -1621,6 +1788,8 @@ def read_project_plan(project_id: int):
     project["derived_stage"] = project_stage(
         project, phases, flat_deliverables, milestones, today,
     )
+    # Beside the rung, never in it: see `phases_late`.
+    project["phases_late"] = phases_late(phases, today)
     project["next_steps"] = stage_next_steps(
         project, phases, flat_deliverables, milestones)
     # Read by the tick that reaches the last checkpoint, which offers to close
@@ -1640,10 +1809,12 @@ def read_project_plan(project_id: int):
     return {
         "project": project,
         "phases": enriched,
-        "milestones": milestones,
+        "milestones": [with_variance(one) for one in milestones],
         "dependencies": dependencies,
         "warnings": [warning.as_dict() for warning in warnings],
-        "settings": settings,
+        # Stripped for `write_settings`'s reason: every open page reads this.
+        # The rules above were given the whole row; the browser is not.
+        "settings": db.settings_for_export(settings),
     }
 
 
@@ -2012,16 +2183,25 @@ def snapshot_sprint_file(path, author="", force=False):
     not a reason to refuse somebody's work. An absent file has no older self to
     keep, which is the case on create.
 
-    Coalesced -- a save by the same author inside `SPRINT_COALESCE_SECONDS` folds
-    into the copy already taken, so the editor's autosaves do not each become a
-    version. `force` is for a restore, which is a deliberate act and must never
-    fold into the autosave that happened to precede it.
+    Coalesced -- a save inside `SPRINT_COALESCE_SECONDS` of the last copy folds
+    into it, so the editor's autosaves do not each become a version. `force` is
+    for a restore, which is a deliberate act and must never fold into the
+    autosave that happened to precede it.
+
+    **By file, whoever is saving** (changed 2026-12-11). The window used to be
+    per author, and two people typing in one file alternate their autosaves --
+    so nearly every save opened a new copy, and a minute of editing together
+    filled the cap and pushed out the whole older history. One copy per file per
+    window bounds it at six an hour whoever is typing; the version then lists
+    everybody who saved into it, which is all the app can honestly say about
+    whose line was whose inside ten minutes. `author` stays in the signature:
+    the log row beside this copy is what records it.
     """
     if not os.path.exists(path):
         return ""
     directory = os.path.dirname(path)
     recent = None if force else db.last_sprint_edit(os.path.basename(path))
-    if recent and recent.get("snapshot") and (recent.get("author") or "") == (author or ""):
+    if recent and recent.get("snapshot"):
         # **Aged from the copy, not from the last save.** Measuring the window
         # from the previous row meant every save reset the clock, so somebody
         # editing steadily for an hour never got a second version -- which reads,
@@ -3685,9 +3865,17 @@ def apply_shift(request: Request, project_id: int, body: ShiftIn):
     `days` negated, each item's new date as its `expect`, and `order` built
     from the `reordered` this call returned (each row's `from`).
     """
-    require_project(project_id)
+    project = require_project(project_id)
     if (not body.items or body.days == 0) and not body.order:
         return {"moved": 0, "reordered": []}
+    reason = clean_reason(body.reason)
+    # Every item here is dated (an undated one is refused below), so on a
+    # committed project every one of them is a promise moving.
+    if body.days and body.items and is_committed(project["stage"]):
+        followed = followed_reason(project_id, body.follows)
+        if followed:
+            reason = followed
+        require_reason(["shift"], reason)
     moves = []
     for item in body.items if body.days else []:
         expected = clean_date(item.expect)
@@ -3704,8 +3892,11 @@ def apply_shift(request: Request, project_id: int, body: ShiftIn):
     orders = [(row["kind"], row["id"], row["to"]) for row in reordered]
     orders += [(row.kind, row.id, row.sort_order) for row in body.order]
 
-    stale = db.shift_dates(project_id, moves, author=signed_in_name(request),
-                           orders=orders)
+    stale = db.shift_dates(
+        project_id, moves, author=signed_in_name(request), orders=orders,
+        reason=reason,
+        fill=lambda kind, before, after: baseline_fill(
+            kind, project["stage"], before, after))
     if stale:
         raise HTTPException(
             status_code=409,
@@ -3719,24 +3910,59 @@ def apply_shift(request: Request, project_id: int, body: ShiftIn):
     return {"moved": len(moves), "reordered": reordered}
 
 
+@app.post("/api/projects/{project_id}/baseline")
+def rebaseline_project(request: Request, project_id: int, body: Rebaseline):
+    """Replace the promise with the plan as it stands. Always needs a reason.
+
+    The deliberate reset for an agreed replan -- scope cut, priorities changed
+    by whoever can change them. Every phase and checkpoint takes its current
+    dates as its baseline (an undated one is cleared), each row logged with the
+    reason, and the project logs one `baseline` row of its own so its history
+    says that the promise was reset, when, by whom and why. Amendment 15.
+    """
+    require_project(project_id)
+    reason = clean_reason(body.reason)
+    require_reason(["baseline"], reason)
+    author = signed_in_name(request)
+    rows = [("phase", one) for one in db.list_phases(project_id)]
+    rows += [("milestone", one) for one in db.list_milestones(project_id)]
+    reset = db.set_baselines(
+        project_id, [(kind, row["id"], baseline_of(kind, row)) for kind, row in rows],
+        author=author, reason=reason)
+    db.log_project_event(project_id, "baseline", "reset", author=author, reason=reason)
+    announce_roadmap()
+    return {"reset": reset}
+
+
 @app.put("/api/projects/{project_id}")
 def edit_project(request: Request, project_id: int, body: ProjectPatch):
     project = require_project(project_id)
     fields = body.model_dump(exclude_unset=True)
     require_unchanged(project, fields.pop("expect", None), "project")
+    reason = clean_reason(fields.pop("reason", None))
     if "start_date" in fields:
         fields["start_date"] = clean_date(fields["start_date"])
     # Promoting a future direction is this same edit with stage='planned': the
     # row keeps its id, goal and anything else already written against it.
     if "stage" in fields:
         fields["stage"] = clean_stage(fields["stage"])
+    # Amendment 15: a committed start date moves only with a reason, and so
+    # does the project itself going back to an idea -- that is the door the
+    # sticky baseline exists to close, so it is not left unexplained either.
+    needed = reason_needed_for("project", project["stage"], project, fields)
+    if "stage" in fields and uncommit_needs_reason(project["stage"], fields["stage"]):
+        needed.append("stage")
+    require_reason(needed, reason)
     if "tier" in fields:
         fields["tier"] = clean_tier(fields["tier"])
     if "kind" in fields:
         fields["kind"] = clean_kind(fields["kind"])
     if "owner" in fields:
         fields["owner"] = clean_owner(fields["owner"])
-    updated = db.update_project(project_id, fields, author=signed_in_name(request))
+    author = signed_in_name(request)
+    updated = db.update_project(project_id, fields, author=author, reason=reason)
+    if "stage" in fields and crosses_commitment(project["stage"], fields["stage"]):
+        fill_empty_baselines(project_id, author=author, reason=reason)
     announce_roadmap()
     return updated
 
@@ -3753,9 +3979,10 @@ def remove_project(project_id: int):
 
 @app.post("/api/projects/{project_id}/phases", status_code=201)
 def add_phase(request: Request, project_id: int, body: PhaseIn):
-    require_project(project_id)
+    project = require_project(project_id)
+    author = signed_in_name(request)
     phase = db.create_phase(
-        author=signed_in_name(request),
+        author=author,
         project_id=project_id,
         name=body.name,
         start_date=clean_date(body.start_date),
@@ -3765,6 +3992,15 @@ def add_phase(request: Request, project_id: int, body: PhaseIn):
         status=body.status,
         challenge=clean_challenge(body.challenge),
     )
+    # A phase dated at birth on a committed project is a promise made now.
+    first = baseline_fill("phase", project["stage"], {}, phase) if phase else {}
+    # One created already done was finished today, as far as anybody has said.
+    if phase:
+        actual = actual_on_close(False, phase["status"] == "done", "", date.today())
+        if actual:
+            first["delivered_on"] = actual
+    if phase and first:
+        phase = db.update_phase(phase["id"], first, author=author)
     announce_roadmap()
     return with_end_date(phase)
 
@@ -3774,12 +4010,27 @@ def edit_phase(request: Request, phase_id: int, body: PhasePatch):
     phase = require_phase(phase_id)
     fields = body.model_dump(exclude_unset=True)
     require_unchanged(phase, fields.pop("expect", None), "phase")
+    reason = clean_reason(fields.pop("reason", None))
     if "start_date" in fields:
         fields["start_date"] = clean_date(fields["start_date"])
     if "challenge" in fields:
         fields["challenge"] = clean_challenge(fields["challenge"])
+    if "delivered_on" in fields:
+        fields["delivered_on"] = clean_date(fields["delivered_on"])
+    stage = require_project(phase["project_id"])["stage"]
+    require_reason(reason_needed_for("phase", stage, phase, fields, date.today()), reason)
+    if moves_a_date("phase", phase, fields):
+        fields.update(baseline_fill("phase", stage, phase, {**phase, **fields}))
+    # Closing writes the day it closed; reopening clears it. An explicit
+    # `delivered_on` in the same write wins -- that is a correction.
+    if "status" in fields and "delivered_on" not in fields:
+        actual = actual_on_close(phase["status"] == "done", fields["status"] == "done",
+                                 phase.get("delivered_on"), date.today())
+        if actual is not None:
+            fields["delivered_on"] = actual
     updated = with_end_date(
-        db.update_phase(phase_id, fields, author=signed_in_name(request)))
+        db.update_phase(phase_id, fields, author=signed_in_name(request),
+                        reason=reason))
     announce_roadmap()
     return updated
 
@@ -3907,17 +4158,25 @@ def read_milestones(project_id: int):
 
 @app.post("/api/projects/{project_id}/milestones", status_code=201)
 def add_milestone(request: Request, project_id: int, body: MilestoneIn):
-    require_project(project_id)
+    project = require_project(project_id)
+    author = signed_in_name(request)
     milestone = db.create_milestone(
-        author=signed_in_name(request),
+        author=author,
         project_id=project_id,
         name=body.name,
         description=body.description,
         target_date=clean_date(body.target_date),
         achieved=body.achieved,
     )
+    first = baseline_fill("milestone", project["stage"], {}, milestone) if milestone else {}
+    if milestone:
+        actual = actual_on_close(False, bool(milestone["achieved"]), "", date.today())
+        if actual:
+            first["achieved_on"] = actual
+    if milestone and first:
+        milestone = db.update_milestone(milestone["id"], first, author=author)
     announce_roadmap()
-    return milestone
+    return with_variance(milestone)
 
 
 @app.put("/api/milestones/{milestone_id}")
@@ -3931,12 +4190,25 @@ def edit_milestone(request: Request, milestone_id: int, body: MilestonePatch):
     milestone = require_milestone(milestone_id)
     fields = body.model_dump(exclude_unset=True)
     require_unchanged(milestone, fields.pop("expect", None), "checkpoint")
+    reason = clean_reason(fields.pop("reason", None))
     if "target_date" in fields:
         fields["target_date"] = clean_date(fields["target_date"])
+    if "achieved_on" in fields:
+        fields["achieved_on"] = clean_date(fields["achieved_on"])
+    stage = require_project(milestone["project_id"])["stage"]
+    require_reason(reason_needed_for("milestone", stage, milestone, fields, date.today()), reason)
+    if moves_a_date("milestone", milestone, fields):
+        fields.update(baseline_fill("milestone", stage, milestone,
+                                    {**milestone, **fields}))
+    if "achieved" in fields and "achieved_on" not in fields:
+        actual = actual_on_close(bool(milestone["achieved"]), bool(fields["achieved"]),
+                                 milestone.get("achieved_on"), date.today())
+        if actual is not None:
+            fields["achieved_on"] = actual
     updated = db.update_milestone(milestone_id, fields,
-                                  author=signed_in_name(request))
+                                  author=signed_in_name(request), reason=reason)
     announce_roadmap()
-    return updated
+    return with_variance(updated)
 
 
 @app.delete("/api/milestones/{milestone_id}", status_code=204)
@@ -4053,6 +4325,19 @@ def read_sprint_history(number: int):
             "versions": grouped_saves(rows)}
 
 
+def next_snapshot(path, name):
+    """The copy taken after `name`, or '' when `name` is the newest.
+
+    Name order is age order -- see `snapshot_name` -- and the cap only ever drops
+    the oldest, so a kept copy's successor is always kept too.
+    """
+    names = snapshots_of(os.path.dirname(path), path)
+    if name not in names:
+        return ""
+    at = names.index(name)
+    return names[at + 1] if at + 1 < len(names) else ""
+
+
 def found_snapshot(path, name):
     """The snapshot file `name` belongs to `path`, or a 404.
 
@@ -4078,8 +4363,19 @@ def read_sprint_snapshot(number: int, name: str):
     was = read_sprint_file(found_snapshot(path, name))
     now = read_sprint_file(path)
     rows = diff_lines(was, now)
+    # **What this version's own saves changed** (added 2026-12-11). A copy is
+    # the file as it stood *before* the saves listed under it, so their work is
+    # the difference between it and the next copy -- or the file now, for the
+    # newest. Comparing every copy against now made the newest edits show up in
+    # every entry, and put none of a person's own work under their name.
+    # `diff` keeps its meaning: what putting this copy back would change.
+    after_name = next_snapshot(path, name)
+    after = read_sprint_file(found_snapshot(path, after_name)) if after_name else now
+    change = diff_lines(was, after)
     return {"number": number, "name": name, "text": was,
-            "diff": rows, "tally": diff_tally(rows)}
+            "diff": rows, "tally": diff_tally(rows),
+            "change": change, "change_tally": diff_tally(change),
+            "next": after_name}
 
 
 @app.post("/api/sprints/{number}/restore")
@@ -4141,6 +4437,12 @@ def read_versions(entity: str, entity_id: int, field: str = ""):
         "entity_id": entity_id,
         "field": field,
         "rows": db.list_versions(entity, entity_id, field),
+        # How far back these rows can be trusted to reach. The prune drops
+        # everything older bar the newest row per field, so for a row made
+        # before the window the oldest change shown may not be the first one --
+        # and the panel must not name a starting value it cannot vouch for.
+        # 0 means nothing is ever pruned.
+        "keep_days": db.version_keep_days(),
     }
 
 

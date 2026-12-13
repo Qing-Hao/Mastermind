@@ -165,6 +165,71 @@
 }
 .brand strong { font-size: 15px; letter-spacing: -0.02em; color: var(--ink); }
 
+/* The version beside the name, and the notes it opens. Both are toggled with
+   `hidden`, so neither class sets `display`; the collapsed rail hides the
+   version with a guard beside it for the same reason. */
+.app-version {
+  margin-left: auto;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.app-version:hover, .app-version[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
+.app-version-dot {
+  width: 6px; height: 6px; margin: 0 5px 1px 0; border-radius: 999px;
+  background: var(--accent); vertical-align: middle;
+  display: inline-block;
+}
+.app-version-dot[hidden] { display: none; }
+.app.sidebar-collapsed .app-version { visibility: hidden; position: absolute; }
+/* Fixed, and placed by `openReleaseNotes` under the version: the sidebar is its
+   own scroller and would clip anything wider than itself. */
+.release-notes {
+  position: fixed;
+  /* Over the sticky top bar and every menu: it is the one thing open. */
+  z-index: 1000;
+  width: 380px;
+  max-width: calc(100vw - 24px);
+  max-height: 70vh;
+  overflow: auto;
+  padding: 14px 16px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+  color: var(--ink);
+}
+.release-notes:focus { outline: none; }
+.release-notes h3 { font-size: 14px; margin: 0 0 6px; }
+.release-notes h3 small { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
+.release-notes ul { margin: 0 0 12px; padding-left: 18px; font-size: 13px; }
+.release-notes li { margin: 3px 0; }
+.release-notes-how {
+  margin-left: 4px; padding: 0 6px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent); font-size: 10.5px; font-weight: 600;
+}
+.release-notes-foot { margin: 0; padding-top: 8px; border-top: 1px solid var(--line-soft); font-size: 11.5px; color: var(--muted); }
+
+/* "New" beside a feature the first time this browser meets it. Built and removed
+   by `drawNewHint`, never toggled with `hidden`. */
+.new-hint {
+  display: flex; gap: 10px; align-items: flex-start;
+  margin: 10px 0 4px; padding: 9px 12px;
+  border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft);
+  font-size: 12.5px; color: var(--ink);
+}
+.new-hint-tag {
+  flex: none; margin-top: 1px; padding: 1px 7px; border-radius: 999px;
+  background: var(--accent); color: #fff;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+}
+.new-hint-text { flex: 1; }
+
 .nav-group { display: flex; flex-direction: column; gap: 2px; }
 .nav-item {
   display: flex;
@@ -1568,6 +1633,63 @@ td.presence-held:has(.presence-take:not([hidden])) input { padding-right: 78px; 
   font-variant-numeric: tabular-nums;
 }
 .history-empty { font-size: 12.5px; color: var(--ink-3); }
+.history-why {
+  font-size: 12px;
+  color: var(--ink);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+/* --- why a promise moved (amendment 15) -------------------------------------
+   A native <dialog>, so the browser owns the backdrop, the focus trap and Esc.
+   Nothing toggles it with `hidden` -- `showModal`/`close` do -- so the
+   `display` the open state needs is set only under `[open]`. */
+.reason-dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 18px 20px 16px;
+  border: 1px solid var(--field);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.22);
+}
+.reason-dialog::backdrop { background: rgba(15, 23, 42, 0.38); }
+.reason-title { margin: 0 0 6px; font-size: 15px; }
+.reason-what, .reason-note { margin: 0 0 10px; font-size: 12.5px; color: var(--muted); }
+.reason-note { margin: 8px 0 12px; }
+.reason-text {
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 9px;
+  border: 1px solid var(--field);
+  border-radius: var(--radius);
+  resize: vertical;
+}
+.reason-text:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
+.reason-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* The promise and the delivery under a phase's end or beside a checkpoint.
+   Late is drawn in the overdue rung's colour because it *means* the same
+   thing: this landed after the day it was promised. */
+.promise-line {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.promise-line.is-late, .promise-verdict.is-late { color: var(--stage-overdue-line); }
+.promise-verdict { font-variant-numeric: tabular-nums; }
+.promise-date {
+  font: inherit;
+  font-size: 11.5px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+}
+.promise-date:hover, .promise-date:focus { border-color: var(--field); background: var(--surface); }
 .history-actions { display: flex; gap: 6px; margin-top: 4px; }
 .history-restore { font-size: 11.5px; padding: 2px 8px; }
 
@@ -2380,8 +2502,61 @@ tr.is-sliding { position: relative; }
 .adder-row { margin: 12px 0 0; }
 .adder-buttons { margin: 12px 0 0; }
 
-/* --- goal --- */
-#project-goal { width: 100%; padding: 10px; line-height: 1.5; resize: vertical; }
+/* --- notes and goal --- */
+/* Details with Notes under it, in the grid's right column beside the Goal. The
+   column stretches to the Goal's height and Notes takes what is left, so the
+   right side never ends in a hole. Neither is toggled with `hidden`, so the
+   `display` here is safe. */
+.project-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.project-side > section { margin-bottom: 0; display: flex; flex-direction: column; }
+.project-side > section:last-child { flex: 1; }
+#project-notes { flex: 1; min-height: 90px; width: 100%; padding: 10px; line-height: 1.5; resize: vertical; }
+
+/* One box per template heading. `#project-goal` itself is hidden and holds the
+   stored text; it gets no `display`, for the `[hidden]` reason. */
+.goal-head { display: flex; align-items: center; gap: 8px; }
+.goal-help {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border: 1px solid var(--faint); border-radius: 999px;
+  color: var(--muted); font-size: 10.5px; font-weight: 700; cursor: help;
+}
+.goal-help:hover { border-color: var(--accent); color: var(--accent); }
+.goal-template-row { margin-top: 8px; text-align: right; }
+.goal-template-open { font-size: 12.5px; }
+.goal-parts { margin-top: 12px; }
+.goal-part + .goal-part { margin-top: 12px; }
+.goal-part-label { display: block; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.goal-part-hint { font-size: 12px; color: var(--muted); margin: 0 0 5px; }
+.goal-part-box { width: 100%; padding: 8px 10px; line-height: 1.5; resize: vertical; }
+/* Text the template no longer asks for: an old goal, or a renamed heading. Kept
+   in a box of its own until somebody moves it, so nothing written is lost. */
+.goal-part-extra { border: 1px dashed var(--field); border-radius: 8px; padding: 10px 12px; }
+.goal-part-extra .goal-part-label { color: #b45309; }
+/* Under an extra box: one button per template box to move its text into.
+   Built per render, never toggled with `hidden`. */
+/* Under a box whose save was refused: the text is this person's draft, not
+   what is stored. Built per render, never toggled with `hidden`. */
+.goal-part-unsaved {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  margin-top: 6px; font-size: 12px; color: #b45309;
+}
+.goal-part-move {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+  margin-top: 8px; font-size: 12px; color: var(--muted);
+}
+/* Toggled with `hidden`, so its own rule never sets `display`. */
+.goal-template-panel {
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-soft);
+}
+.goal-template-label { font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.goal-template-label .hint { display: block; font-weight: 400; margin: 2px 0 6px; }
+#goal-template-text {
+  width: 100%; padding: 8px 10px; line-height: 1.5; resize: vertical;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12.5px;
+  font-weight: 400; color: var(--ink);
+}
+.goal-template-actions { margin-top: 8px; }
+.goal-template-actions button + button { margin-left: 6px; }
 .hint { color: var(--muted); font-size: 12.5px; margin: 6px 0 0; }
 /* A hint sitting directly under its heading is the heading's subtitle, so it
    takes the space between it and the content rather than trailing the content
@@ -2879,6 +3054,9 @@ table.deliverables tr.dragging .grip-handle { cursor: grabbing; }
 .lane-stage.stage-active { background: var(--stage-active-fill); border-color: var(--stage-active-line); color: #1b5e20; }
 .lane-stage.stage-overdue { background: var(--stage-overdue-fill); border-color: var(--stage-overdue-line); color: #bf360c; }
 .lane-stage.stage-done { background: var(--stage-done-fill); border-color: var(--stage-done-line); color: #455a64; }
+/* "1 phase late" beside the rung. The overdue line colour, because it says the
+   same thing about the data one level down (V6); never a rung of its own. */
+.late-mark { margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--stage-overdue-line); white-space: nowrap; }
 /* The top-level track, in its rail's hue (set inline from `trackPalette`).
    Bold because those hues are picked for 3:1 on white, not 4.5:1. The part of
    the line allowed to lose characters. */
@@ -4012,6 +4190,9 @@ table.deliverables tr.dragging .grip-handle { cursor: grabbing; }
   font: 10px/1 ui-monospace, SFMono-Regular, Consolas, monospace;
   color: var(--faint);
   letter-spacing: 0.03em;
+  /* Furniture, not content: without this a copy across blocks carried "h", "p",
+     "list" in between the text (FR-28). */
+  user-select: none;
 }
 .sprint-rail .grip-handle {
   border: 0;
@@ -4070,6 +4251,30 @@ table.deliverables tr.dragging .grip-handle { cursor: grabbing; }
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.16);
 }
 .sprint-menu[hidden] { display: none; }
+/* The two ways to copy a selection in the sprint document (FR-28). Toggled with
+   `hidden`, so the guard sits beside the `display`. */
+.sprint-copybar {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+.sprint-copybar[hidden] { display: none; }
+.sprint-copybar-item {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font-size: 12.5px;
+  color: inherit;
+  cursor: pointer;
+}
+.sprint-copybar-item:hover { background: var(--accent-soft); color: var(--accent-hover); }
 .sprint-menu-item {
   display: flex;
   align-items: baseline;
