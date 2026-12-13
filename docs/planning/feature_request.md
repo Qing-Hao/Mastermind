@@ -102,22 +102,31 @@ put FR-13 above FR-12, and both are built and gone from this table.
 
 | # | Request | Complexity | Frequency | Impact | Priority |
 |---|---|---|---|---|---|
+| FR-30 | Sprint tab: `Ctrl+Z` takes back a word, not a whole block visit | Medium–large | Every edit | High | **P1** — asked for; design needs a yes |
+| FR-29 | Sprint tab: a drag that starts in an open block carries on past its edge | Medium | Unknown | Low–medium | **P3** — held until it proves necessary |
 | FR-1 | Say that sprint task points and phase `effort_points` are one currency | Prose only | — | High | **P1** |
 | FR-19 | V1 fires on all 40 phases, so it says nothing | Setting or prose | High | High | **P2** — one decision, no code |
 | FR-3 | Overlap check across projects (**not** a points sum) | Small–medium | Low | Medium | **P3** — sprint 4 |
 | FR-2 | Portfolio-wide warnings, not just V2 | Small | High | — | **Won't build** — built, then removed |
 | FR-4 | Capacity roster — people and their available days | Medium (new table) | Fortnightly | Medium | **P3** — paper until sprint 4 |
 | FR-5 | Velocity learns from delivered history | Medium | Rare | Medium | **P3** — needs 3 baselines |
-| FR-6 | Slippage memory — has this date moved before? | Large | Low | High | **P3** — deferred deliberately |
 | FR-7 | Owners on phases | Small | — | Negative | **Won't build** — the project half was built as amendment 10 |
 | FR-26 | Per-block blame inside a sprint file | Large (file format) | — | Medium | **Won't build as asked** — block indices shift |
 | FR-24 | Ask the realm, on every request, whether an account is still valid | Medium | Every request | Low here | **Won't build** — known limitation, decided 2026-09-09 |
 
-**Nothing left in this table is code.** FR-19 and FR-1 are a number and a
+**FR-30 and FR-29 are the exceptions, and the only code in this table** *(added
+2026-12-06)*. Both came from using the Sprint tab. FR-30 sits above FR-1 because
+frequency does the ranking: it is touched on every edit. Their siblings are built
+and deleted from here -- FR-27 (a click puts the caret where you clicked), FR-28
+(a drag selects instead of opening, and a selection copies as markdown or as
+text), and the bug behind "I cannot undo any more": a page's own save, echoed
+back late, was read as a stranger's and re-read the file, emptying the stack.
+
+**Apart from those two, nothing in this table is code.** FR-19 and FR-1 are a number and a
 paragraph, and **FR-19 goes first**: FR-1 writes down that SP and `effort_points`
 are one currency, and that is worth stating about numbers that mean something.
-Everything else is P3 — blocked on evidence (FR-3, FR-4, FR-5), deferred on
-purpose (FR-6).
+Everything else is P3 — blocked on evidence (FR-3, FR-4, FR-5). *(FR-6,
+slippage memory, was built on 2026-12-08 as PROMPT.md amendment 15.)*
 
 **FR-23's other half is built.** It arrived on 2026-08-24 as one request and was
 split in two, because the two halves are different kinds of question: a gesture
@@ -150,11 +159,12 @@ were both taken and both built.
 FR-23 ──> a decision  the brief, not the code — and then a store
 ```
 
-- **FR-23 blocks on the brief, then on a store**, and shares that store with
-  FR-6. Neither should invent its own.
+- **FR-23 blocks on the brief, then on a store.** FR-6 was the other half of
+  that store and is built (amendment 15: `item_version.reason`, the baseline
+  columns) -- FR-23 should read what is there before inventing its own.
 
 - **Everything built is on `main`, and nothing left here opens a file.** FR-1 is
-  prose, FR-19 is a number and a conversation, FR-3/FR-4/FR-5/FR-6/FR-23 are all
+  prose, FR-19 is a number and a conversation, FR-3/FR-4/FR-5/FR-23 are all
   waiting on evidence or on an answer. So the merge-order reasoning that used to
   live here is spent.
 - **FR-2 was built and reverted the same day**, so its footprint is back to
@@ -229,6 +239,81 @@ other branch renders into is rebased onto them, not the other way round.**
   servers at the one file.
 - **One port per tree.** `--port 8000`, `8001`, `8002`. Two `--reload` servers on
   one port fail in a way that looks like a code error.
+
+---
+
+## FR-30 · `Ctrl+Z` takes back a word, not a whole block visit — **P1**
+
+*From the requester, 2026-12-06: "I would prefer like Notion, word by word. At
+least it is easier to manage and expected."*
+
+**What it does today.** A boundary is a *gesture*: arriving in a block or a cell.
+So one `Ctrl+Z` inside a paragraph you are typing in throws away everything typed
+since you arrived ("Took back what you typed in this block"), and after you leave
+it takes back the whole visit. That was deliberate -- see the comment above
+`SPRINT_UNDO_LIMIT` -- and this request reverses it, which is why it is a design
+question rather than a fix.
+
+**Found while measuring it** (headless Chromium, alone in the file):
+
+- **Two quick visits merge into one step.** Edit A, then click straight into B:
+  A's step is sealed before A's save has landed, finds nothing changed, and is
+  dropped, so A's edit rides in B's step and one `Ctrl+Z` takes back both. The
+  same happens to text typed before an `Enter` that starts a new block.
+- **Undoing an `Enter`-made block leaves two blank lines** after the block it was
+  split from. The text is right; the file gains whitespace. Present on `main`.
+
+**How Notion does it**, for reference: steps are runs of typing, ended by a pause
+or a change of kind (typing to deleting, a paste, a format); history carries on
+across blocks, and an undo puts the caret back where the change was.
+
+**Options**
+
+- **A. Word steps inside an open block, visit steps after it closes.** While a
+  block or cell is open, take a checkpoint (its markdown and caret) at each word
+  boundary, after a pause, and on paste, format or delete; `Ctrl+Z` inside steps
+  back one checkpoint. Once you leave, the visit is one step, as now.
+  *Pro:* contained; the open surface already reads and writes markdown with a
+  caret (`inlineSurface` and `writeInlineSurface`). *Con:* not quite Notion: after
+  you leave, the next `Ctrl+Z` is still the whole visit.
+- **B. A, plus word steps after leaving.** A committed visit keeps its checkpoints,
+  and `Ctrl+Z` reopens the block at the change and steps back one checkpoint at a
+  time, like Notion. *Pro:* the behaviour asked for. *Con:* undo now *opens* a
+  block, so it claims a hold; checkpoints must survive the commit's re-split (one
+  visit can become three blocks); and redo has to step forward the same way.
+- **C. The browser's own undo inside a block, the app's between blocks.** Let the
+  native `Ctrl+Z` act while a surface has focus. *Con:* the native stack dies with
+  every re-render, and this editor re-renders often. The comment on
+  `sprintUndoKey` already records why that was refused.
+
+**Recommendation: B, built as A first.** A alone fixes the moment people feel
+most -- "I want the last few words back" -- and it is the base B stands on. The
+merge and blank-line findings above get fixed along the way, because both sit in
+the code A changes.
+
+**Open questions for the requester before B:** should an undo after you left a
+block reopen it with the caret at the change (Notion), or change it in place
+while it stays closed? And does a word mean a word, or a pause in typing?
+
+---
+
+## FR-29 · A drag that starts in an open block carries on past its edge — **P3**
+
+*The third piece of FR-28, held on 2026-12-06 at the requester's instruction:
+"hold piece 3 and see later whether it is necessary." FR-28's other two pieces
+are built and deleted from here.*
+
+An open block is a `contenteditable`, and a selection that starts inside one
+cannot leave it. With FR-28 built, the way round is to start the drag from a
+block that is not open, and one click in the margin closes the open one first.
+
+**If it is built:** a drag that starts inside an open block and crosses its edge
+commits it (exactly as a blur does) and carries on as a document selection from
+the same anchor. The commit is asynchronous and re-renders, so the anchor has to
+be found again after the render; that is where the risk is.
+
+**Evidence to wait for:** the requester, or anyone on the team, reaching for it
+after FR-28 has been in use for a while.
 
 ---
 
@@ -497,31 +582,6 @@ disagreement; the user resolves it. Same shape as V1 itself, which cross-checks
 weeks against points and repairs neither.
 
 **Verdict: after three real baselines exist.** Depends on FR-1.
-
----
-
-## FR-6 · Slippage memory — **P3**
-
-**What:** Record that a date moved, so "has this slipped before?" is answerable.
-
-**Why it matters.** The tool can tell you a phase is late (V6). It cannot tell
-you it is late *for the third time*, because dates are overwritten in place and
-nothing remembers. Whether a plan is drifting — and how fast — is the question a
-roadmap is supposed to answer and this one currently cannot.
-
-**Cost:** large, and it is a genuine architecture change: a change-log table, a
-write path on every date edit, an export bump, and a view. It also brushes up
-against "no activity feeds" in the non-goals, though a date-change log is
-narrower than a feed.
-
-**Verdict: deferred, and named here so it is deferred deliberately.** This is
-the item that would move the tool from *recording a plan* to *telling you
-something you did not already know*. It used to say "revisit once FR-2 makes late
-work visible at all" — **FR-2 is won't-build, so that precondition is gone and
-this one is deferred on its own merits.** V6 is still visible per project, which
-is where the requester wants warnings to live; whether "has this slipped before?"
-is worth a change-log table is a question you answer by missing the answer often
-enough to notice.
 
 ---
 
