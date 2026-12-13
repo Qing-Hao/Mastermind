@@ -134,7 +134,7 @@ def test_extending_a_project_never_reschedules_its_dependents(client):
     link(client, payments, ledger)
     assert not any(w["rule"] == "V2" for w in plan_of(client, ledger["id"])["warnings"])
 
-    client.put(f"/api/phases/{design['id']}", json={"duration_weeks": 12})
+    client.put(f"/api/phases/{design['id']}", json={"duration_weeks": 12, "reason": "test: date moved"})
 
     phases = {p["id"]: p for p in plan_of(client, ledger["id"])["phases"]}
     assert phases[build["id"]]["start_date"] == "2026-02-02"
@@ -313,7 +313,7 @@ def test_a_garbage_date_is_rejected_rather_than_stored(client):
 def test_clearing_a_date_returns_a_phase_to_unscheduled(client):
     project = make_project(client)
     phase = make_phase(client, project["id"], "Dev", "2026-01-05", 2, 20)
-    updated = client.put(f"/api/phases/{phase['id']}", json={"start_date": ""}).json()
+    updated = client.put(f"/api/phases/{phase['id']}", json={"start_date": "", "reason": "test: date moved"}).json()
     assert updated["start_date"] == ""
     assert updated["end_date"] == ""
 
@@ -424,7 +424,7 @@ def test_shift_moves_exactly_the_items_sent_and_undo_puts_them_back(client):
     url = f"/api/projects/{project['id']}/shift"
     items = [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"},
              {"kind": "milestone", "id": milestone["id"], "expect": "2026-12-21"}]
-    assert client.post(url, json={"days": 7, "items": items}).json()["moved"] == 2
+    assert client.post(url, json={"days": 7, "items": items, "reason": "test: date moved"}).json()["moved"] == 2
     plan = plan_of(client, project["id"])
     assert [p["start_date"] for p in plan["phases"]] == ["2026-11-16", "2026-12-07"]
     assert plan["milestones"][0]["target_date"] == "2026-12-28"
@@ -434,7 +434,7 @@ def test_shift_moves_exactly_the_items_sent_and_undo_puts_them_back(client):
 
     back = [{"kind": "phase", "id": build["id"], "expect": "2026-12-07"},
             {"kind": "milestone", "id": milestone["id"], "expect": "2026-12-28"}]
-    assert client.post(url, json={"days": -7, "items": back}).json()["moved"] == 2
+    assert client.post(url, json={"days": -7, "items": back, "reason": "test: date moved"}).json()["moved"] == 2
     plan = plan_of(client, project["id"])
     assert plan["phases"][1]["start_date"] == "2026-11-30"
     assert plan["milestones"][0]["target_date"] == "2026-12-21"
@@ -475,14 +475,14 @@ def test_shift_re_place_reorders_and_undo_puts_the_order_back(client):
     items = [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"},
              {"kind": "milestone", "id": launch["id"], "expect": "2026-12-21"},
              {"kind": "milestone", "id": sign["id"], "expect": "2026-11-30"}]
-    answer = client.post(url, json={"days": 7, "items": items, "replace": True}).json()
+    answer = client.post(url, json={"days": 7, "items": items, "replace": True, "reason": "test: date moved"}).json()
     assert table_order(client, project["id"]) == ["Design", "Build", "Sign-off", "Launch"]
 
     back = [{"kind": i["kind"], "id": i["id"],
              "expect": shift_date(i["expect"], 7)} for i in items]
     order = [{"kind": r["kind"], "id": r["id"], "sort_order": r["from"]}
              for r in answer["reordered"]]
-    client.post(url, json={"days": -7, "items": back, "order": order})
+    client.post(url, json={"days": -7, "items": back, "order": order, "reason": "test: date moved"})
     assert table_order(client, project["id"]) == ["Design", "Build", "Launch", "Sign-off"]
     assert plan_of(client, project["id"])["phases"][1]["start_date"] == "2026-11-30"
 
@@ -490,17 +490,17 @@ def test_shift_re_place_reorders_and_undo_puts_the_order_back(client):
 def test_shift_without_re_place_keeps_the_dragged_order(client):
     project, design, build, launch, sign = gate_setup(client)
     items = [{"kind": "milestone", "id": sign["id"], "expect": "2026-11-30"}]
-    client.post(f"/api/projects/{project['id']}/shift", json={"days": 7, "items": items})
+    client.post(f"/api/projects/{project['id']}/shift", json={"days": 7, "items": items, "reason": "test: date moved"})
     assert table_order(client, project["id"]) == ["Design", "Build", "Launch", "Sign-off"]
 
 
 def test_shift_refuses_the_whole_batch_if_one_date_moved_meanwhile(client):
     project, design, build, milestone = shift_setup(client)
-    client.put(f"/api/milestones/{milestone['id']}", json={"target_date": "2026-12-24"})
+    client.put(f"/api/milestones/{milestone['id']}", json={"target_date": "2026-12-24", "reason": "test: date moved"})
     items = [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"},
              {"kind": "milestone", "id": milestone["id"], "expect": "2026-12-21"}]
     response = client.post(f"/api/projects/{project['id']}/shift",
-                           json={"days": 7, "items": items})
+                           json={"days": 7, "items": items, "reason": "test: date moved"})
     assert response.status_code == 409
     assert response.json()["detail"]["stale"] == [
         {"kind": "milestone", "id": milestone["id"], "current": "2026-12-24"}]
@@ -512,7 +512,7 @@ def test_shift_refuses_a_row_from_another_project(client):
     project, design, build, milestone = shift_setup(client)
     other = make_project(client, name="Other")
     response = client.post(f"/api/projects/{other['id']}/shift", json={
-        "days": 7, "items": [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"}]})
+        "days": 7, "items": [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"}], "reason": "test: date moved"})
     assert response.status_code == 409
     assert plan_of(client, project["id"])["phases"][1]["start_date"] == "2026-11-30"
 
@@ -630,8 +630,8 @@ def test_undoing_a_placement_returns_the_project_to_the_tray(client):
     placed = client.post(f"/api/projects/{project['id']}/layout").json()
 
     for phase_id in placed["placements"]:
-        client.put(f"/api/phases/{phase_id}", json={"start_date": ""})
-    client.put(f"/api/projects/{project['id']}", json={"start_date": ""})
+        client.put(f"/api/phases/{phase_id}", json={"start_date": "", "reason": "test: date moved"})
+    client.put(f"/api/projects/{project['id']}", json={"start_date": "", "reason": "test: date moved"})
 
     portfolio = client.get("/api/portfolio").json()
     tray = portfolio["unscheduled"]
@@ -953,7 +953,7 @@ def test_portfolio_omits_an_undated_milestone(client):
 def test_portfolio_omits_an_idea_s_milestones(client):
     """An idea has no swimlane, so its checkpoints have no lane to draw in."""
     idea = make_project(client, "Someday", start="2026-01-05")
-    client.put(f"/api/projects/{idea['id']}", json={"name": "Someday", "stage": "idea"})
+    client.put(f"/api/projects/{idea['id']}", json={"name": "Someday", "stage": "idea", "reason": "test: date moved"})
     client.post(f"/api/projects/{idea['id']}/milestones",
                 json={"name": "Private beta", "target_date": "2026-02-02"})
 
@@ -1316,18 +1316,35 @@ def test_every_named_kind_is_accepted(client):
         == set(db.KINDS)
 
 
-def test_an_unknown_kind_is_rejected_rather_than_stored(client):
-    response = client.post("/api/projects", json={"name": "Odd", "kind": "chore"})
-    assert response.status_code == 422
-    assert "chore" in response.json()["detail"]
+def test_a_new_kind_is_tidied_and_kept_rather_than_refused(client):
+    """Amendment 14: the team names its own kinds, the way it names tracks.
+
+    Replaces the test that refused 'chore'. The guard that is left is spelling:
+    the grouping key is the raw string, so "Platform  Work" and "platform work"
+    must land as one kind, and a slash -- the track's nesting mark -- is dropped.
+    """
+    created = client.post("/api/projects", json={
+        "name": "Odd", "start_date": "2026-01-05", "kind": "  Platform   Work "})
+    assert created.status_code == 201
+    assert created.json()["kind"] == "platform work"
 
     project = client.post("/api/projects", json={
         "name": "Payments", "start_date": "2026-01-05", "kind": "feature",
     }).json()
     assert client.put(f"/api/projects/{project['id']}",
-                      json={"kind": "refactor"}).status_code == 422
+                      json={"kind": "Ops/Support"}).status_code == 200
     assert client.get(f"/api/projects/{project['id']}").json()["project"]["kind"] \
-        == "feature"
+        == "ops support"
+
+    # A paragraph is still not a kind.
+    assert client.put(f"/api/projects/{project['id']}",
+                      json={"kind": "x" * 40}).status_code == 422
+
+    # And a kind nobody planned for survives the round trip.
+    exported = client.get("/api/export").json()
+    assert client.post("/api/import", json=exported).status_code == 200
+    assert {one["kind"] for one in client.get("/api/projects").json()} \
+        == {"platform work", "ops support"}
 
 
 def test_kind_changes_nothing_a_rule_reads(client):
@@ -1399,7 +1416,7 @@ def test_kind_survives_a_round_trip(client):
     })
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 15
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
     assert client.post("/api/import", json=exported).status_code == 200
@@ -1502,7 +1519,7 @@ def test_owner_and_challenge_survive_a_round_trip(client):
     client.put(f"/api/phases/{phase['id']}", json={"challenge": "Keys late"})
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 15
     assert exported["projects"][0]["owner"] == "Aisha Rahman"
     assert exported["phases"][0]["challenge"] == "Keys late"
 
@@ -1575,6 +1592,184 @@ def test_migrate_adds_owner_and_challenge_to_an_older_file(tmp_path):
         assert db.get_project(project["id"])["owner"] == ""
         phase = db.create_phase(project["id"], "Build", "2026-01-05", 2, 8)
         assert phase["challenge"] == ""
+    finally:
+        db.set_db_path(db.DEFAULT_DB_PATH)
+
+
+# --- project notes and the Goal template (amendment 13) -------------------
+
+
+def test_notes_are_stored_and_start_empty(client):
+    project = make_project(client)
+    assert project["notes"] == ""
+
+    text = "Vendor contract renews in March.\nPilot is one office only."
+    updated = client.put(f"/api/projects/{project['id']}", json={"notes": text}).json()
+    assert updated["notes"] == text
+    created = client.post("/api/projects", json={
+        "name": "Ledger", "start_date": "", "notes": "Read the audit first."}).json()
+    assert created["notes"] == "Read the audit first."
+
+
+def test_notes_and_the_template_change_nothing_a_rule_reads(client):
+    project = make_project(client)
+    make_phase(client, project["id"], "Design", "2026-01-05", 6, 55)
+    before = client.get(f"/api/projects/{project['id']}").json()
+
+    client.put(f"/api/projects/{project['id']}", json={"notes": "Keys late"})
+    client.put("/api/settings", json={"project_template": "## Why\nOne line."})
+    after = client.get(f"/api/projects/{project['id']}").json()
+
+    assert after["warnings"] == before["warnings"]
+    assert after["project"]["goal"] == before["project"]["goal"]
+    assert after["project"]["derived_stage"] == before["project"]["derived_stage"]
+
+
+def test_notes_are_versioned_and_a_stale_write_names_them(client):
+    project = make_project(client)
+    client.put(f"/api/projects/{project['id']}", json={"notes": "First"})
+
+    notes = client.get("/api/blame/project", params={"ids": project["id"]}) \
+        .json()["blame"][str(project["id"])]["notes"]
+    assert (notes["old_value"], notes["new_value"]) == ("", "First")
+
+    response = client.put(f"/api/projects/{project['id']}", json={
+        "notes": "Second", "expect": {"notes": ""},
+    })
+    assert response.status_code == 409
+    assert response.json()["detail"]["error"].startswith("Notes changed")
+
+
+def test_the_project_template_has_a_default_and_can_be_edited(client):
+    settings = client.get(f"/api/projects/{make_project(client)['id']}") \
+        .json()["settings"]
+    assert settings["project_template"] == db.DEFAULT_PROJECT_TEMPLATE
+    assert "## Objective" in settings["project_template"]
+
+    template = "## Goal\nWhy?\n\n## Outcome\nWhat changes?\n"
+    saved = client.put("/api/settings", json={"project_template": template}).json()
+    assert saved["project_template"] == template
+    # Another setting saved later leaves it alone.
+    client.put("/api/settings", json={"sprint_length_days": 10})
+    assert db.get_settings()["project_template"] == template
+
+
+def test_notes_and_the_template_survive_a_round_trip(client):
+    project = client.post("/api/projects", json={
+        "name": "Payments", "start_date": "2026-01-05", "notes": "Ask Finance",
+        "goal": "## Goal\nFaster payouts.",
+    }).json()
+    client.put("/api/settings", json={"project_template": "## Goal\nWhy?\n"})
+
+    exported = client.get("/api/export").json()
+    assert exported["projects"][0]["notes"] == "Ask Finance"
+    assert exported["settings"]["project_template"] == "## Goal\nWhy?\n"
+
+    client.put("/api/settings", json={"project_template": "## Other\n"})
+    client.delete(f"/api/projects/{project['id']}")
+    assert client.post("/api/import", json=exported).status_code == 200
+    restored = client.get(f"/api/projects/{project['id']}").json()
+    assert restored["project"]["notes"] == "Ask Finance"
+    assert restored["project"]["goal"] == "## Goal\nFaster payouts."
+    assert restored["settings"]["project_template"] == "## Goal\nWhy?\n"
+
+
+def test_an_export_without_a_template_keeps_this_deployments_own(client):
+    """A file from before the template must not blank the one in use here."""
+    client.put("/api/settings", json={"project_template": "## Ours\n"})
+    legacy = {
+        "version": 13,
+        "settings": {"default_velocity_points_per_sprint": 20,
+                     "sprint_length_days": 14, "v1_tolerance_pct": 5.0,
+                     "department_name": ""},
+        "projects": [{"id": 1, "name": "Payments", "description": "",
+                      "goal": "Plain goal", "start_date": "2026-01-05",
+                      "velocity_override": None, "stage": "active", "track": "",
+                      "tier": 0, "kind": "", "owner": "",
+                      "created_at": "2026-01-01T00:00:00+00:00",
+                      "updated_at": "2026-01-01T00:00:00+00:00"}],
+        "phases": [], "deliverables": [], "dependencies": [],
+    }
+    assert client.post("/api/import", json=legacy).status_code == 200
+    assert db.get_settings()["project_template"] == "## Ours\n"
+    project = client.get("/api/projects/1").json()["project"]
+    assert (project["notes"], project["goal"]) == ("", "Plain goal")
+
+
+def test_a_stale_template_save_is_refused_and_writes_nothing(client):
+    """Two people editing the template: the second save names the field."""
+    opened = db.get_settings()["project_template"]
+    first = client.put("/api/settings", json={
+        "project_template": "## Goal\n\n## Risks\n",
+        "expect": {"project_template": opened}})
+    assert first.status_code == 200
+    second = client.put("/api/settings", json={
+        "project_template": "## Goal\n\n## Evidence\n",
+        "expect": {"project_template": opened}})
+    assert second.status_code == 409
+    assert "Project template" in second.json()["detail"]["error"]
+    assert db.get_settings()["project_template"] == "## Goal\n\n## Risks\n"
+
+
+def test_a_settings_refusal_never_carries_a_secret(client):
+    """The 409 hands back the current row: only the page's own fields."""
+    db.update_settings({"sso_client_secret": "s3cret"})
+    refused = client.put("/api/settings", json={
+        "project_template": "## X\n",
+        "expect": {"project_template": "not what is stored",
+                   "sso_client_secret": "guess"}})
+    assert refused.status_code == 409
+    body = refused.json()["detail"]
+    assert body["fields"] == ["project_template"]
+    assert "s3cret" not in refused.text
+    assert all(not key.startswith("sso_") for key in body["current"])
+
+
+def test_migrate_adds_notes_and_the_default_template_to_an_older_file(tmp_path):
+    try:
+        db.set_db_path(str(tmp_path / "old.db"))
+        db.init_db()
+        project = db.create_project("Payments", "2026-01-05", goal="Written before")
+        with db.connect() as connection:
+            connection.execute("ALTER TABLE project DROP COLUMN notes")
+            connection.execute("ALTER TABLE settings DROP COLUMN project_template")
+
+        db.init_db()   # migrate runs on every open
+
+        migrated = db.get_project(project["id"])
+        assert (migrated["notes"], migrated["goal"]) == ("", "Written before")
+        assert db.get_settings()["project_template"] == db.DEFAULT_PROJECT_TEMPLATE
+    finally:
+        db.set_db_path(db.DEFAULT_DB_PATH)
+
+
+def test_no_last_column_sits_under_a_comment_with_a_comma(tmp_path):
+    """SQLite 3.45 and older cut a last column's DROP COLUMN at a comma inside the
+    comment above it, and the rewrite fails with "incomplete input". The Docker
+    image ships 3.40, so a migration dropping such a column would fail at
+    startup there. Newer SQLite is immune, which is why this reads the text
+    rather than trying the drop."""
+    try:
+        db.set_db_path(str(tmp_path / "fresh.db"))
+        db.init_db()
+        offenders = []
+        with db.connect() as connection:
+            tables = connection.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'table' "
+                "AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").fetchall()
+            for name, sql in tables:
+                last = connection.execute(f"PRAGMA table_info({name})").fetchall()[-1][1]
+                lines = sql.splitlines()
+                where = max(index for index, line in enumerate(lines)
+                            if re.match(rf"\s*{re.escape(last)}\s", line))
+                above = where - 1
+                while above >= 0 and lines[above].strip().startswith("--"):
+                    if "," in lines[above]:
+                        offenders.append(f"{name}.{last}")
+                        break
+                    above -= 1
+        assert offenders == [], (
+            "move the comment above CREATE TABLE, as `phase` does: " + ", ".join(offenders))
     finally:
         db.set_db_path(db.DEFAULT_DB_PATH)
 
@@ -1911,7 +2106,7 @@ def test_quarter_goals_survive_the_export_round_trip(client):
         "goal": "One platform.", "target": "Released.", "achieved": True,
     })
     export = client.get("/api/export").json()
-    assert export["version"] == 13
+    assert export["version"] == 15
     assert export["quarter_goals"][0]["period"] == "2026-Q3"
 
     assert client.post("/api/import", json=export).status_code == 200
@@ -1981,7 +2176,7 @@ def test_stage_track_and_department_survive_a_round_trip(client):
     make_direction(client, "Build caching", track="Developer experience")
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 15
 
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
@@ -2031,7 +2226,7 @@ def test_a_version_9_export_imports_and_drops_its_drafting_flag(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 15
     assert "draft_complete" not in exported["projects"][0]
     assert exported["milestones"] == []
     # A plan that was flagged drafted arrives with nothing to aim at, so the
@@ -2114,7 +2309,7 @@ def test_a_version_4_export_imports_with_every_deliverable_ongoing(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 13
+    assert exported["version"] == 15
     # Even under a phase marked done -- the tick is the user's to set, and a
     # phase status is not evidence about any particular deliverable.
     assert exported["deliverables"][0]["done"] == 0
@@ -3413,7 +3608,7 @@ def test_a_tick_and_a_date_compare_across_the_shapes_json_uses(client):
     assert client.put(f"/api/deliverables/{deliverable['id']}", json={
         "name": "Wireframes v2", "expect": {"done": True}}).status_code == 200
     assert client.put(f"/api/phases/{phase['id']}", json={
-        "start_date": "2026-02-02", "expect": {"duration_weeks": 4}}).status_code == 200
+        "start_date": "2026-02-02", "expect": {"duration_weeks": 4}, "reason": "test: date moved"}).status_code == 200
 
 
 def test_a_write_that_states_no_expectation_is_not_guarded(client):
@@ -3829,7 +4024,7 @@ def test_presence_never_refuses_a_write(client):
         time.sleep(0.05)
         # Somebody else writes the very cell that socket is sitting in.
         assert client.put(f"/api/phases/{phase['id']}",
-                          json={"duration_weeks": 3}).status_code == 200
+                          json={"duration_weeks": 3, "reason": "test: date moved"}).status_code == 200
 
 
 def test_the_name_comes_from_keycloak_once_the_gate_is_armed(client, realm):
@@ -5811,6 +6006,39 @@ def test_the_export_carries_no_sign_in_column_at_all(client, realm):
     assert "a-stored-signing-key" not in json.dumps(payload)
 
 
+SECRETS = ("0123456789abcdef0123456789abQ4f2", "a-stored-signing-key", "ghp_s3cretT0ken")
+
+
+def store_secrets(client):
+    """A client secret, a session key and an Issues token, all in the row."""
+    client.put("/api/sso", json={"client_secret": SECRETS[0], "session_key": SECRETS[1]})
+    db.update_settings({"issues_repos": json.dumps(
+        [{"host": "github", "repo": "acme/app", "token": SECRETS[2]}])})
+    assert all(secret in json.dumps(db.get_settings()) for secret in SECRETS)
+
+
+def test_saving_settings_answers_with_no_secret(client, realm):
+    """Every page's Save gets this answer back; the Sign-in page has `/api/sso`."""
+    store_secrets(client)
+    answer = client.put("/api/settings", json={"department_name": "Delivery"})
+    assert answer.status_code == 200
+    assert answer.json()["department_name"] == "Delivery"
+    assert not [key for key in answer.json() if key.startswith(("sso_", "issues_"))]
+    assert not any(secret in answer.text for secret in SECRETS)
+
+
+def test_a_project_page_carries_no_secret(client, realm):
+    """The plan payload every open page loads holds the settings the rules read."""
+    store_secrets(client)
+    project = client.post("/api/projects", json={"name": "Payments",
+                                                 "start_date": "2026-01-05"}).json()
+    plan = client.get(f"/api/projects/{project['id']}")
+    assert plan.json()["settings"]["default_velocity_points_per_sprint"] == 20
+    assert not [key for key in plan.json()["settings"]
+                if key.startswith(("sso_", "issues_"))]
+    assert not any(secret in plan.text for secret in SECRETS)
+
+
 def test_the_page_cannot_arm_the_gate_by_writing_a_field(client, realm):
     client.put("/api/sso", json={"enabled": True, "sso_enabled": 1})
     assert client.get("/api/sso").json()["enabled"] is False
@@ -6899,3 +7127,216 @@ def test_search_reads_only_the_disposable_sprint_folder(client, sprints):
     # `sprints` points SPRINTS_DIR at tmp_path; nothing staged there, nothing found.
     assert main.SPRINTS_DIR == str(sprints)
     assert [hit for hit in search(client, "sprint") if hit["kind"] == "sprint"] == []
+
+
+# --- commitments: reasons, baselines, actual dates (amendment 15) ------------
+
+
+def test_moving_a_committed_date_without_a_reason_is_refused_and_saves_nothing(client):
+    project = make_project(client)  # 'active': committed
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+
+    refused = client.put(f"/api/phases/{phase['id']}", json={"start_date": "2026-02-02"})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["needs_reason"] is True
+    assert refused.json()["detail"]["fields"] == ["start_date"]
+    assert plan_of(client, project["id"])["phases"][0]["start_date"] == "2026-01-05"
+
+    # A blank reason is no reason.
+    assert client.put(f"/api/phases/{phase['id']}", json={
+        "start_date": "2026-02-02", "reason": "   "}).status_code == 422
+
+
+def test_the_reason_is_logged_on_the_change_and_shown_on_its_tip(client):
+    project = make_project(client)
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+    assert client.put(f"/api/phases/{phase['id']}", json={
+        "start_date": "2026-02-02", "reason": "Vendor keys late"}).status_code == 200
+
+    rows = client.get(f"/api/versions/phase/{phase['id']}",
+                      params={"field": "start_date"}).json()["rows"]
+    assert rows[0]["reason"] == "Vendor keys late"
+    blame = client.get("/api/blame/phase", params={"ids": phase["id"]}).json()
+    assert blame["blame"][str(phase["id"])]["start_date"]["reason"] == "Vendor keys late"
+
+
+def test_an_idea_and_a_first_date_need_no_reason(client):
+    idea = client.post("/api/projects", json={
+        "name": "Someday", "start_date": "2026-01-05", "stage": "idea"}).json()
+    phase = make_phase(client, idea["id"], "Spike", "2026-01-05", 1, 5)
+    assert client.put(f"/api/phases/{phase['id']}",
+                      json={"start_date": "2026-03-02"}).status_code == 200
+
+    project = make_project(client)
+    undated = make_phase(client, project["id"], "Later", "", 2, 10)
+    assert client.put(f"/api/phases/{undated['id']}",
+                      json={"start_date": "2026-03-02"}).status_code == 200
+
+
+def test_the_first_change_records_the_promise_it_moved_away_from(client):
+    project = make_project(client)
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+    # Dated at birth on a committed project: that is the promise.
+    assert phase["baseline_end"] == "2026-01-16"
+
+    client.put(f"/api/phases/{phase['id']}", json={
+        "duration_weeks": 3, "reason": "Scope grew"})
+    moved = plan_of(client, project["id"])["phases"][0]
+    assert moved["baseline_end"] == "2026-01-16"
+    assert moved["variance"]["slip"] == 7
+
+
+def test_uncommitting_needs_a_reason_and_cannot_launder_a_slip(client):
+    """The loophole the requester named: commit, uncommit, re-date, recommit."""
+    project = client.post("/api/projects", json={
+        "name": "Payments", "start_date": "2026-01-05", "stage": "idea"}).json()
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+    assert phase["baseline_end"] == ""  # an idea promises nothing
+
+    client.put(f"/api/projects/{project['id']}", json={"stage": "planned"})
+    assert plan_of(client, project["id"])["phases"][0]["baseline_end"] == "2026-01-16"
+
+    assert client.put(f"/api/projects/{project['id']}",
+                      json={"stage": "idea"}).status_code == 422
+    assert client.put(f"/api/projects/{project['id']}", json={
+        "stage": "idea", "reason": "Paused by management"}).status_code == 200
+    # As an idea, the date moves freely...
+    assert client.put(f"/api/phases/{phase['id']}",
+                      json={"start_date": "2026-03-02"}).status_code == 200
+    client.put(f"/api/projects/{project['id']}", json={"stage": "planned"})
+    # ...but the promise is still the first one.
+    again = plan_of(client, project["id"])["phases"][0]
+    assert again["baseline_end"] == "2026-01-16"
+    assert again["variance"]["slip"] > 0
+
+
+def test_closing_a_phase_records_the_day_and_reopening_clears_it(client):
+    project = make_project(client)
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+    closed = client.put(f"/api/phases/{phase['id']}", json={"status": "done"}).json()
+    assert closed["delivered_on"] == date.today().isoformat()
+
+    # Correcting the recorded day moves the comparison with the promise, so on
+    # a committed project it needs a reason like a planned date does.
+    refused = client.put(f"/api/phases/{phase['id']}", json={"delivered_on": "2026-01-20"})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["fields"] == ["delivered_on"]
+    corrected = client.put(f"/api/phases/{phase['id']}", json={
+        "delivered_on": "2026-01-20", "reason": "Ticked late; it shipped on the 20th"}).json()
+    assert corrected["variance"]["late"] == 4  # due Fri 16 Jan, done Tue 20th
+
+    reopened = client.put(f"/api/phases/{phase['id']}", json={"status": "in_progress"})
+    assert reopened.json()["delivered_on"] == ""
+
+
+def test_reaching_a_checkpoint_records_the_day(client):
+    project = make_project(client)
+    milestone = client.post(f"/api/projects/{project['id']}/milestones", json={
+        "name": "Launch", "target_date": "2026-03-02"}).json()
+    assert milestone["baseline_target"] == "2026-03-02"
+    reached = client.put(f"/api/milestones/{milestone['id']}",
+                         json={"achieved": True}).json()
+    assert reached["achieved_on"] == date.today().isoformat()
+    early = client.put(f"/api/milestones/{milestone['id']}", json={
+        "achieved_on": "2026-02-27", "reason": "Reached on the 27th; ticked today"}).json()
+    assert early["variance"]["late"] == -3
+
+
+def test_a_shift_needs_a_reason_and_keeps_each_promise(client):
+    project, design, build, milestone = shift_setup(client)
+    url = f"/api/projects/{project['id']}/shift"
+    items = [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"}]
+    assert client.post(url, json={"days": 7, "items": items}).status_code == 422
+    client.post(url, json={"days": 7, "items": items, "reason": "Moved with Design"})
+    moved = plan_of(client, project["id"])["phases"][1]
+    assert moved["start_date"] == "2026-12-07"
+    assert moved["baseline_start"] == "2026-11-30"
+    rows = client.get(f"/api/versions/phase/{build['id']}",
+                      params={"field": "start_date"}).json()["rows"]
+    assert rows[0]["reason"] == "Moved with Design"
+
+
+def test_rebaseline_resets_the_promise_only_with_a_reason(client):
+    project = make_project(client)
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+    client.put(f"/api/phases/{phase['id']}", json={"duration_weeks": 4, "reason": "Scope"})
+    url = f"/api/projects/{project['id']}/baseline"
+
+    assert client.post(url, json={}).status_code == 422
+    assert client.post(url, json={"reason": "Replan agreed 3 Feb"}).json()["reset"] == 1
+    rebased = plan_of(client, project["id"])["phases"][0]
+    assert rebased["baseline_end"] == "2026-01-30"
+    assert rebased["variance"]["slip"] == 0
+    rows = client.get(f"/api/versions/project/{project['id']}",
+                      params={"field": "baseline"}).json()["rows"]
+    assert rows[0]["reason"] == "Replan agreed 3 Feb"
+
+
+def test_promises_and_deliveries_survive_a_round_trip(client):
+    project = make_project(client)
+    phase = make_phase(client, project["id"], "Build", "2026-01-05", 2, 20)
+    client.put(f"/api/phases/{phase['id']}", json={
+        "status": "done", "delivered_on": "2026-01-15", "reason": "Finished on the 15th"})
+    exported = client.get("/api/export").json()
+    assert exported["version"] == 15
+    assert client.post("/api/import", json=exported).status_code == 200
+    back = plan_of(client, project["id"])["phases"][0]
+    assert (back["baseline_end"], back["delivered_on"]) == ("2026-01-16", "2026-01-15")
+
+
+# --- follow-ups from the review of #8, 2026-12-11 ------------------------------
+
+def test_items_that_follow_a_reasoned_edit_say_so_without_asking_again(client):
+    project, design, build, milestone = shift_setup(client)
+    assert client.put(f"/api/phases/{design['id']}", json={
+        "duration_weeks": 3, "reason": "Scope grew"}).status_code == 200
+    items = [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"},
+             {"kind": "milestone", "id": milestone["id"], "expect": "2026-12-21"}]
+    assert client.post(f"/api/projects/{project['id']}/shift", json={
+        "days": 7, "items": items, "follows": design["id"]}).status_code == 200
+    tip = client.get(f"/api/versions/phase/{build['id']}",
+                     params={"field": "start_date"}).json()["rows"][0]
+    assert tip["reason"] == "\u21b3 Moved with \u201cDesign\u201d"
+
+
+def test_follows_without_a_reasoned_edit_still_needs_a_reason(client):
+    project, design, build, _ = shift_setup(client)
+    response = client.post(f"/api/projects/{project['id']}/shift", json={
+        "days": 7, "follows": design["id"],
+        "items": [{"kind": "phase", "id": build["id"], "expect": "2026-11-30"}]})
+    assert response.status_code == 422
+    assert response.json()["detail"]["needs_reason"] is True
+
+
+def test_a_typed_follow_mark_is_taken_off(client):
+    project, design, _, _ = shift_setup(client)
+    assert client.put(f"/api/phases/{design['id']}", json={
+        "start_date": "2026-11-23", "reason": "\u21b3 Moved with \u201cNothing\u201d"}
+    ).status_code == 200
+    tip = client.get(f"/api/versions/phase/{design['id']}",
+                     params={"field": "start_date"}).json()["rows"][0]
+    assert tip["reason"] == "Moved with \u201cNothing\u201d"
+
+
+def test_a_phase_or_checkpoint_created_closed_records_today(client):
+    project = make_project(client)
+    phase = client.post(f"/api/projects/{project['id']}/phases", json={
+        "name": "Spike", "start_date": "2026-01-05", "status": "done"}).json()
+    assert phase["delivered_on"] == date.today().isoformat()
+    milestone = client.post(f"/api/projects/{project['id']}/milestones", json={
+        "name": "Kick-off", "target_date": "2026-01-05", "achieved": True}).json()
+    assert milestone["achieved_on"] == date.today().isoformat()
+
+
+def test_ticking_today_needs_no_reason_but_back_dating_does(client):
+    project = make_project(client)
+    first = client.post(f"/api/projects/{project['id']}/milestones",
+                        json={"name": "Beta", "target_date": "2026-03-02"}).json()
+    assert client.put(f"/api/milestones/{first['id']}", json={
+        "achieved": True, "achieved_on": date.today().isoformat()}).status_code == 200
+    second = client.post(f"/api/projects/{project['id']}/milestones",
+                         json={"name": "GA", "target_date": "2026-03-02"}).json()
+    refused = client.put(f"/api/milestones/{second['id']}",
+                         json={"achieved": True, "achieved_on": "2026-03-02"})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["fields"] == ["achieved_on"]

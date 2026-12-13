@@ -126,6 +126,25 @@ const KIND_LEGEND = [
   ["", "nobody has said yet"],
 ];
 
+// **Kinds are open since amendment 14**: the six above are the baseline every
+// picker offers, and any other word the team types is a kind the way a new
+// track is. These three read a kind nobody wrote a label for -- the word itself
+// is the label, and its first four letters are the tag, which `kindTagWidth`
+// measures from the glyphs so an unfamiliar word cannot arrive too narrow.
+const kindLabel = (kind) => KIND_LABEL[kind || ""] ?? kind;
+const kindTag = (kind) => KIND_TAG[kind || ""]
+  ?? String(kind).replace(/\s+/g, "").slice(0, 4);
+// Every kind worth a chip, a readout cell or a key row: the baseline in its
+// order, then whatever else the projects carry, alphabetically, then
+// unclassified last -- the absence of a decision sorts after every decision.
+function kindsInUse(projects) {
+  const baseline = KIND_ORDER.filter(Boolean);
+  const added = [...new Set(projects.map((project) => project.kind || ""))]
+    .filter((kind) => kind && !baseline.includes(kind))
+    .sort((a, b) => a.localeCompare(b));
+  return [...baseline, ...added, ""];
+}
+
 // The rungs the map's Status chips switch, in the ladder's order.
 //
 // **Five of the seven, and the two that are missing are the decision here.**
@@ -248,6 +267,14 @@ let state = {
   },
   currentProjectId: null,
   plan: null,
+  // The Goal's boxes as last drawn, so a box's change can rewrite the whole
+  // goal from all of them. See `renderGoalParts`.
+  goalBoxes: [],
+  // A refused Goal save's typed boxes, put back by the next draw. See
+  // `keepGoalDraft`.
+  goalDraft: null,
+  // `releases.json`, newest first. See `loadReleases`.
+  releases: [],
   portfolio: null,
   graph: null,
   settings: null,
@@ -303,10 +330,12 @@ let state = {
   // work by default would lose it. Survives re-renders and tab switches but not
   // a reload, same as the timeline mode: it is a way of looking, not a setting.
   mapTiers: new Set(TIER_ORDER),
-  // Which kinds the map draws, on the same terms as the tiers: everything to
-  // start with, kept across re-renders and tab switches, gone on a reload. A
-  // way of looking, not a setting.
-  mapKinds: new Set(KIND_ORDER),
+  // Which kinds the map **hides**, kept across re-renders and tab switches, gone
+  // on a reload. A way of looking, not a setting. Held as the hidden ones rather
+  // than the shown ones (as `mapTiers` is) since kinds went open in amendment
+  // 14: a kind somebody types after the page loaded must start out drawn, and a
+  // set of shown kinds would have hidden it by never having heard of it.
+  mapKindsHidden: new Set(),
   // Which rungs of the ladder the map draws, holding the ones **shown** exactly
   // as `mapTiers` does -- but starting on one rung rather than on all of them.
   // The argument for the exception is on `MAP_STAGE_DEFAULT`, and the reason
@@ -530,6 +559,88 @@ function goToSignIn() {
   location.href = "/auth/signin?next=" + encodeURIComponent(here);
 }
 
+// --- asking why a promise moved (amendment 15) ---------------------------------
+//
+// One dialog for every write the server refuses for want of a reason. Built on
+// first use rather than in index.html, because it belongs to `api()` and not to
+// any one view. Resolves with the reason, or null when cancelled.
+const REASON_WHAT = {
+  start_date: "the start date",
+  duration_weeks: "the weeks (and so the end date)",
+  target_date: "the target date",
+  stage: "taking a committed project back to an idea",
+  shift: "moving the later items",
+  baseline: "resetting the baseline",
+  delivered_on: "the day it was delivered",
+  achieved_on: "the day it was reached",
+};
+let reasonDialog = null;
+
+function askReason(fields) {
+  if (!reasonDialog) {
+    const dialog = element("dialog", "reason-dialog");
+    const form = element("form");
+    form.method = "dialog";
+    const title = element("h3", "reason-title", "Why is this changing?");
+    const what = element("p", "reason-what");
+    const box = element("textarea", "reason-text");
+    box.rows = 3;
+    box.maxLength = 500;
+    box.placeholder = "e.g. Vendor keys arrived late; agreed with Aisha on 3 Feb";
+    const note = element("p", "reason-note",
+      "Saved beside the change and shown on its hover — the plan keeps the promise it moved away from.");
+    const buttons = element("div", "reason-buttons");
+    const cancel = element("button", "btn-ghost", "Cancel");
+    cancel.type = "button";
+    const save = element("button", "btn-primary", "Save with reason");
+    save.type = "submit";
+    buttons.append(cancel, save);
+    form.append(title, what, box, note, buttons);
+    dialog.appendChild(form);
+    document.body.appendChild(dialog);
+    reasonDialog = { dialog, what, box, save, cancel, settle: null, pending: null };
+    box.oninput = () => { save.disabled = !box.value.trim(); };
+    box.onkeydown = (event) => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && box.value.trim()) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (!box.value.trim()) return;
+      dialog.close();
+      reasonDialog.settle(box.value.trim());
+    };
+    cancel.onclick = () => {
+      dialog.close();
+      reasonDialog.settle(null);
+    };
+    // Esc closes a modal dialog on its own; this makes it a cancel.
+    dialog.oncancel = () => reasonDialog.settle(null);
+  }
+  // A second write refused while the dialog is still open -- two quick edits,
+  // or one edit firing `change` twice -- waits for the same answer rather than
+  // replacing the first one's, which would leave that write hanging forever.
+  if (reasonDialog.pending) return reasonDialog.pending;
+  const named = fields.map((field) => REASON_WHAT[field] || field);
+  reasonDialog.what.textContent = named.length
+    ? `This project is committed. You are changing ${named.join(" and ")}.`
+    : "This project is committed.";
+  reasonDialog.box.value = "";
+  reasonDialog.save.disabled = true;
+  reasonDialog.pending = new Promise((resolve) => {
+    reasonDialog.settle = (value) => {
+      if (!reasonDialog.pending) return;
+      reasonDialog.pending = null;
+      resolve(value);
+    };
+    reasonDialog.dialog.showModal();
+    reasonDialog.box.focus();
+  });
+  return reasonDialog.pending;
+}
+
 async function api(path, options = {}) {
   const method = (options.method || "GET").toUpperCase();
   const response = await fetch(path, {
@@ -550,6 +661,24 @@ async function api(path, options = {}) {
     // editor's 409 carries the file's mtime beside its message. So the Error
     // keeps both -- `message` for the callers that only show it, `status` and
     // `detail` for the one that has to act on which failure this was.
+    // Amendment 15: a committed date moves only with a reason. The server says
+    // so with `needs_reason`; this asks once and sends the same write again
+    // with the reason on it, so every control that can move a date -- the
+    // table, a bar dragged on the Portfolio, the project form -- asks the same
+    // way without knowing it has to. Cancelling reads as a 409: nothing was
+    // written, and every caller already answers that by re-reading the truth.
+    if (response.status === 422 && detail && detail.needs_reason
+        && options.body && !options.reasonAsked) {
+      const reason = await askReason(detail.fields || []);
+      if (reason) {
+        const body = { ...JSON.parse(options.body), reason };
+        return api(path, { ...options, body: JSON.stringify(body), reasonAsked: true });
+      }
+      const refused = new Error("Not saved — a committed date moves only with a reason.");
+      refused.status = 409;
+      refused.detail = detail;
+      throw refused;
+    }
     const error = new Error(
       typeof detail === "string" ? detail : detail.error || response.statusText);
     error.status = response.status;
@@ -1794,6 +1923,167 @@ async function loadProjectList() {
   // The track suggestions come off the same read, so naming a new track is
   // enough to make it offerable everywhere -- nothing stores the list.
   refreshTrackPickers();
+}
+
+// --- what's new ----------------------------------------------------------------
+//
+// Three pieces, and each answers a different question (decided 2026-12-08):
+//
+//   - **The version beside the logo** -- "is this the new build?". It is the
+//     newest entry in `releases.json`, so the notes and the number cannot
+//     disagree. Date-shaped, `YYYY.MM.N`.
+//   - **The release notes it opens** -- "what changed?". A popup that stays open
+//     until a click or the caret goes elsewhere, or Esc.
+//   - **A "New" callout beside a feature** -- "what is this?", the first time
+//     this browser meets it. One per page at a time, and it goes by itself once
+//     two newer releases have shipped, whether or not anybody pressed Got it.
+//
+// **What has been seen lives in this browser and nowhere else.** The server never
+// learns who read what -- that would be "new since you last looked", a row keyed
+// by a person, which non-negotiable 7 refuses. The cost is that a new browser
+// shows the dot and the callouts again, and that is the right cost.
+//
+// Which a change gets (CLAUDE.md, Working style): every visible change a line in
+// `releases.json`; a non-obvious one a `?`; a new and non-obvious one a hint here.
+
+const RELEASE_SEEN_KEY = "roadmap.release-seen";
+const HINTS_SEEN_KEY = "roadmap.hints-seen";
+// A hint shows while its release is among this many newest: its own and the one
+// after it. The second newer release pushes it out -- "two releases later".
+const HINT_RELEASES = 2;
+
+// `version` is the release that introduced it. `anchor` is the element the
+// callout goes in front of; the hint draws only while that element is on screen.
+const NEW_HINTS = [
+  {
+    id: "goal-template",
+    version: "2026.12.1",
+    anchor: "#project-goal-parts",
+    text: "The goal now has a box for each part. The headings come from the "
+      + "project template, and Edit template below the boxes changes them for "
+      + "every project.",
+  },
+];
+
+function readStored(key, fallback) {
+  // Guarded both ways, like the sidebar: storage that is switched off throws,
+  // and the cost of that is a dot that does not remember, never a page that fails.
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : JSON.parse(raw);
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function writeStored(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (_) { /* see readStored */ }
+}
+
+async function loadReleases() {
+  try {
+    const response = await fetch("/static/releases.json", { cache: "no-cache" });
+    state.releases = (await response.json()).releases || [];
+  } catch (_) {
+    state.releases = [];
+  }
+  const newest = state.releases[0];
+  if (!newest) return;
+  $("app-version-text").textContent = newest.version;
+  $("app-version").title = `Mastermind ${newest.version} · what's new`;
+  $("app-version-dot").hidden = readStored(RELEASE_SEEN_KEY, "") === newest.version;
+  $("app-version").hidden = false;
+  drawNewHint();
+}
+
+function renderReleaseNotes() {
+  const body = $("release-notes-body");
+  body.replaceChildren();
+  for (const release of state.releases) {
+    const head = element("h3", null, release.version);
+    if (release.date) head.appendChild(element("small", null, longDate(release.date)));
+    body.appendChild(head);
+    const list = element("ul");
+    for (const change of release.changes || []) {
+      const item = element("li");
+      item.appendChild(element("strong", null, change.title));
+      item.appendChild(document.createTextNode(`: ${change.text}`));
+      if (change.how) item.appendChild(element("span", "release-notes-how", "how-to on the page"));
+      list.appendChild(item);
+    }
+    body.appendChild(list);
+  }
+}
+
+function openReleaseNotes() {
+  const notes = $("release-notes");
+  renderReleaseNotes();
+  const at = $("app-version").getBoundingClientRect();
+  notes.style.top = `${Math.round(at.bottom + 6)}px`;
+  notes.style.left = `${Math.round(Math.max(12, at.left - 8))}px`;
+  notes.hidden = false;
+  $("app-version").setAttribute("aria-expanded", "true");
+  const newest = state.releases[0];
+  if (newest) writeStored(RELEASE_SEEN_KEY, newest.version);
+  $("app-version-dot").hidden = true;
+}
+
+function closeReleaseNotes(returnFocus = false) {
+  if ($("release-notes").hidden) return;
+  $("release-notes").hidden = true;
+  $("app-version").setAttribute("aria-expanded", "false");
+  if (returnFocus) $("app-version").focus();
+}
+
+function bindReleaseNotes() {
+  $("app-version").onclick = () => {
+    if ($("release-notes").hidden) openReleaseNotes();
+    else closeReleaseNotes();
+  };
+  // Not a hover tip: it stays while you read it, and goes when you go elsewhere.
+  const inside = (node) => node
+    && ($("release-notes").contains(node) || $("app-version").contains(node));
+  document.addEventListener("mousedown", (event) => {
+    if (!inside(event.target)) closeReleaseNotes();
+  });
+  document.addEventListener("focusin", (event) => {
+    if (!inside(event.target)) closeReleaseNotes();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("release-notes").hidden) closeReleaseNotes(true);
+  });
+}
+
+// At most one callout on the page: the first hint still current, not yet
+// dismissed in this browser, whose anchor is drawn and visible. Called after a
+// render, because a render is what puts the anchor there.
+function drawNewHint() {
+  for (const old of document.querySelectorAll(".new-hint")) old.remove();
+  const releases = state.releases || [];
+  const current = new Set(releases.slice(0, HINT_RELEASES).map((one) => one.version));
+  const seen = new Set(readStored(HINTS_SEEN_KEY, []));
+  for (const hint of NEW_HINTS) {
+    if (!current.has(hint.version) || seen.has(hint.id)) continue;
+    const anchor = document.querySelector(hint.anchor);
+    if (!anchor || !anchor.isConnected || anchor.offsetParent === null) continue;
+    const box = element("div", "new-hint");
+    box.appendChild(element("span", "new-hint-tag", "New"));
+    box.appendChild(element("span", "new-hint-text", hint.text));
+    const done = element("button", "btn-ghost", "Got it");
+    done.type = "button";
+    // Out of the Tab order, so Tab still walks from one box to the next.
+    done.tabIndex = -1;
+    done.onclick = () => {
+      writeStored(HINTS_SEEN_KEY, [...seen, hint.id]);
+      box.remove();
+      drawNewHint();
+    };
+    box.appendChild(done);
+    anchor.before(box);
+    return;
+  }
 }
 
 // Whether the sidebar is folded to its icon rail. **In `localStorage`, not in
@@ -3286,6 +3576,7 @@ function renderProjectView() {
   // than re-read, so panning the window costs nothing: `loadPlan` is what asks
   // the server again, because a write is what changes the answer.
   drawBlame();
+  drawNewHint();
   restoreHeldField(held);
 }
 
@@ -3329,13 +3620,398 @@ function renderUnscheduled() {
   }
 }
 
+// --- the Goal, drawn from the project template ------------------------------
+//
+// PROMPT.md amendment 13. The template is markdown: each `## ` heading is a box,
+// and the text under it is that box's hint. The goal is still **one stored
+// string** -- the boxes are written back into it as `## Heading` sections, the
+// way a Forgejo issue form writes markdown -- so export, change history, the
+// 409 and presence all keep working on one field. Nothing here is required and
+// nothing derives from the result.
+//
+// Pure functions first, so `node` can check them without a page.
+
+// `## Heading` and nothing deeper: a `###` inside a box is the writer's own.
+const GOAL_HEADING = /^##(?!#)[ \t]+(.+?)[ \t]*$/;
+
+// The template's boxes, in order: `{ label, hint }`. Text before the first
+// heading is the template's own commentary and draws nothing.
+function templateSections(text) {
+  const sections = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const heading = GOAL_HEADING.exec(line);
+    if (heading) sections.push({ label: heading[1], hint: [] });
+    else if (sections.length) sections[sections.length - 1].hint.push(line);
+  }
+  return sections.map(({ label, hint }) => ({
+    label, hint: hint.join(" ").replace(/\s+/g, " ").trim(),
+  }));
+}
+
+// A stored goal split the same way: whatever sits above the first heading --
+// every goal written before the template -- is `earlier`. A heading with
+// nothing under it is still a section, so writing the goal back keeps it.
+function goalSections(text) {
+  const earlier = [];
+  const sections = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const heading = GOAL_HEADING.exec(line);
+    if (heading) sections.push({ label: heading[1], lines: [] });
+    else (sections.length ? sections[sections.length - 1].lines : earlier).push(line);
+  }
+  return {
+    earlier: earlier.join("\n").trim(),
+    sections: sections.map(({ label, lines }) => ({ label, body: lines.join("\n").trim() })),
+  };
+}
+
+const goalLabelKey = (label) => label.trim().toLowerCase();
+
+// The boxes to draw for one goal under one template. A template with no headings
+// is the old single box, holding the goal whole. Otherwise: the text above any
+// heading first, as "Earlier goal"; then one box per template heading, matched
+// by name; then any heading the goal has and the template does not, with its
+// text. **Nothing is moved, renamed or split on anybody's behalf** -- a box the
+// template no longer asks for stays until someone empties it. A box matched to a
+// template heading keeps the stored spelling (`heading`) for writing back, so
+// `## goal` is not quietly rewritten as `## Goal`; a foreign heading with nothing
+// under it is `kept` -- not drawn, since there is nothing to read, but written
+// back as it was.
+function goalBoxes(templateText, goalText) {
+  const template = templateSections(templateText);
+  if (!template.length) {
+    return [{ key: "text", label: "", hint: "", body: String(goalText || ""), plain: true }];
+  }
+  const { earlier, sections } = goalSections(goalText);
+  const unused = sections.slice();
+  const boxes = [];
+  const keys = new Set();
+  const keyFor = (label) => {
+    const base = goalLabelKey(label).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+      .slice(0, 32) || "part";
+    let key = base;
+    for (let n = 2; keys.has(key); n += 1) key = `${base}-${n}`;
+    keys.add(key);
+    return key;
+  };
+  if (earlier) {
+    boxes.push({ key: keyFor("earlier"), label: "Earlier goal", hint: "", body: earlier,
+      extra: true, earlier: true });
+  }
+  for (const { label, hint } of template) {
+    const at = unused.findIndex((one) => goalLabelKey(one.label) === goalLabelKey(label));
+    const stored = at >= 0 ? unused.splice(at, 1)[0] : null;
+    boxes.push({ key: keyFor(label), label, hint, body: stored ? stored.body : "",
+      heading: stored ? stored.label : label });
+  }
+  for (const { label, body } of unused) {
+    boxes.push(body
+      ? { key: keyFor(label), label, hint: "", body, extra: true }
+      : { key: keyFor(label), label, hint: "", body: "", kept: true });
+  }
+  return boxes;
+}
+
+// The boxes written back as one string. An empty box writes nothing, which is
+// what lets a template change without stamping empty headings into every goal --
+// except a `kept` heading, which was empty before anybody here touched it.
+function composeGoal(boxes) {
+  if (boxes.length === 1 && boxes[0].plain) return boxes[0].body;
+  const parts = [];
+  for (const box of boxes) {
+    if (box.kept) {
+      parts.push(`## ${box.label}`);
+      continue;
+    }
+    const body = String(box.body || "").trim();
+    if (!body) continue;
+    parts.push(box.earlier ? body : `## ${box.heading || box.label}\n${body}`);
+  }
+  return parts.join("\n\n");
+}
+
+// The goal for a tooltip: `Label: text` per section rather than raw `##`.
+function goalForTip(text) {
+  const { earlier, sections } = goalSections(text);
+  if (!sections.length) return String(text || "").trim();
+  return [
+    earlier,
+    ...sections.filter((one) => one.body)
+      .map((one) => `${one.label}: ${one.body.replace(/\s*\n\s*/g, " ")}`),
+  ].filter(Boolean).join("\n");
+}
+
+// One box's change, written back through the hidden field, so the save is the
+// same whole-record write with the same expectation as every other field.
+// Bound to blur as well as change, and a no-op when the goal would not change:
+// a box redrawn with carried-over typing (see `renderGoalParts`) has a value the
+// browser never saw typed, so leaving it fires no `change` of its own.
+function goalPartChanged(box, input) {
+  return () => {
+    box.body = input.value;
+    const goal = composeGoal(state.goalBoxes);
+    if (goal === $("project-goal").value) return;
+    $("project-goal").value = goal;
+    $("project-goal").dispatchEvent(new Event("change"));
+  };
+}
+
+// What the person was typing into the box about to be redrawn, put into the box
+// that replaces it. Its twin by key, if the new boxes still have one; otherwise
+// a box of its own, the way any heading the template no longer has is kept.
+// Without this, a template saved elsewhere -- or an extra box emptied elsewhere --
+// redraws every box and drops unsaved typing on the floor.
+function carryGoalTyping(boxes, carry, previous) {
+  if (!carry) return boxes;
+  const twin = boxes.find((box) => !box.kept && box.key === carry.key);
+  if (twin) {
+    if (twin.body !== carry.value) Object.assign(twin, { body: carry.value, carried: true });
+    return boxes;
+  }
+  if (!carry.value.trim()) return boxes;
+  if (boxes.length === 1 && boxes[0].plain) {
+    // The template lost its headings under the caret: the single box shows the
+    // goal whole, so the goal it shows is the one being typed.
+    const before = previous.map((box) => (box.key === carry.key
+      ? { ...box, body: carry.value } : box));
+    Object.assign(boxes[0], { body: composeGoal(before), carried: true });
+    return boxes;
+  }
+  const earlier = carry.earlier || carry.plain;
+  const box = { key: carry.key, label: earlier ? "Earlier goal" : carry.label, hint: "",
+    body: carry.value, extra: true, earlier, carried: true };
+  if (earlier) boxes.unshift(box);
+  else boxes.push(box);
+  return boxes;
+}
+
+// Rows for a box: one per wrapped line of what it holds, between two and eight.
+function goalBoxRows(text) {
+  const lines = String(text || "").split("\n")
+    .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 70)), 0);
+  return Math.min(8, Math.max(2, lines));
+}
+
+// Move an extra box's text into a template box: appended below whatever the
+// target already says, never over it, and the extra box empties and goes. **A
+// write somebody presses for, never one made on their behalf** -- the same
+// footing as promotion (non-negotiable 5). Nothing is split: the whole text
+// moves, and anything that belongs elsewhere is the writer's to cut and paste.
+function moveGoalText(fromKey, toKey) {
+  const boxes = state.goalBoxes;
+  const from = boxes.find((box) => box.key === fromKey);
+  const to = boxes.find((box) => box.key === toKey);
+  if (!from || !to) return;
+  const drawn = document.querySelector(`.goal-part-box[data-goal-key="${CSS.escape(fromKey)}"]`);
+  const text = String(drawn ? drawn.value : from.body).trim();
+  if (!text) return;
+  const kept = String(to.body || "").trim();
+  to.body = kept ? `${kept}\n\n${text}` : text;
+  from.body = "";
+  $("project-goal").value = composeGoal(boxes);
+  $("project-goal").dispatchEvent(new Event("change"));
+}
+
+// The row of buttons under an extra box. Keys, not box objects, so a redraw
+// that keeps the same boxes does not leave the buttons pointing at old ones.
+function goalMoveRow(fromKey, boxes) {
+  const row = element("div", "goal-part-move");
+  row.appendChild(element("span", null, "Move this text into"));
+  for (const target of boxes) {
+    if (target.extra || target.kept || target.plain) continue;
+    const button = element("button", "btn-ghost", target.label);
+    button.type = "button";
+    button.onclick = () => moveGoalText(fromKey, target.key);
+    row.appendChild(button);
+  }
+  return row;
+}
+
+// **A refused Goal save keeps what was typed** (review of PR 7, option B). The
+// 409 contract elsewhere is "nothing written, the reload shows theirs"; for the
+// Goal the reload also puts back each box this person had changed, marked as not
+// saved. It is never saved for them and never merged: leaving a Goal box writes
+// it over theirs knowingly, and Keep theirs drops it. The one hold on the whole
+// Goal makes this rare -- it needs a race, or a Take.
+function keepGoalDraft(failure, loaded) {
+  if (!failure || failure.status !== 409 || !loaded) return;
+  const stale = (failure.detail && failure.detail.fields) || [];
+  if (!stale.includes("goal")) return;
+  const template = (state.settings && state.settings.project_template) || "";
+  const before = new Map(goalBoxes(template, loaded.goal || "")
+    .map((box) => [box.key, String(box.body || "").trim()]));
+  const draft = state.goalBoxes
+    .filter((box) => !box.kept && String(box.body || "").trim() !== (before.get(box.key) || ""))
+    .map((box) => ({ key: box.key, label: box.label, earlier: Boolean(box.earlier),
+      plain: Boolean(box.plain), value: String(box.body || "") }));
+  state.goalDraft = draft.length ? { projectId: loaded.id, boxes: draft } : null;
+}
+
+// Put a kept draft into the boxes just drawn from the stored goal: a twin by
+// key, or a box of its own when the stored goal no longer has that heading.
+function applyGoalDraft(boxes, projectId) {
+  const draft = state.goalDraft;
+  if (!draft || draft.projectId !== projectId) return false;
+  state.goalDraft = null;
+  for (const one of draft.boxes) {
+    const twin = boxes.find((box) => !box.kept && box.key === one.key);
+    if (twin) {
+      Object.assign(twin, { theirs: twin.body, body: one.value, unsaved: true });
+    } else if (one.value.trim()) {
+      const earlier = one.earlier || one.plain;
+      const box = { key: one.key, label: earlier ? "Earlier goal" : one.label, hint: "",
+        body: one.value, extra: true, earlier, unsaved: true, theirs: "" };
+      if (earlier) boxes.unshift(box);
+      else boxes.push(box);
+    }
+  }
+  return true;
+}
+
+// The line under a box holding a refused draft, and its way back to theirs. The
+// box is looked up by key on click, not held: a redraw that keeps the same boxes
+// replaces the box objects under a note that stays on screen.
+function goalUnsavedNote(key, input) {
+  const note = element("div", "goal-part-unsaved");
+  note.appendChild(element("span", null,
+    "Not saved: the goal changed before yours landed. Leave the box to save "
+    + "yours over it."));
+  const theirs = element("button", "btn-ghost", "Keep theirs");
+  theirs.type = "button";
+  theirs.onclick = () => {
+    const box = state.goalBoxes.find((one) => one.key === key);
+    const stored = box ? box.theirs || "" : "";
+    if (box) Object.assign(box, { body: stored, unsaved: false });
+    input.value = stored;
+    delete input.dataset.unsaved;
+    note.remove();
+  };
+  note.appendChild(theirs);
+  return note;
+}
+
+// Draw the boxes into `#project-goal-parts` from the hidden `#project-goal`.
+// `templateText` is passed only by the template editor's live preview.
+function renderGoalParts(templateText) {
+  const project = state.plan && state.plan.project;
+  const host = $("project-goal-parts");
+  if (!project || !host) return;
+  // A redraw while the template is being edited keeps previewing the draft,
+  // rather than snapping back to the saved template under the person typing.
+  const editing = $("goal-template-panel") && !$("goal-template-panel").hidden;
+  const template = templateText
+    ?? (editing ? $("goal-template-text").value : null)
+    ?? ((state.settings && state.settings.project_template) || "");
+  const boxes = goalBoxes(template, $("project-goal").value);
+  // A refused save's draft forces a full draw, so each box it lands in gets its
+  // "Not saved" line.
+  const drafted = applyGoalDraft(boxes, project.id);
+  // **The box being typed in never loses what is typed in it.** Every save of
+  // any field on this card reloads the plan, and Tab from one box to the next
+  // is exactly when that reload lands. When the boxes are the same boxes, only
+  // the others take the stored text; the focused one keeps what is being typed.
+  // When they are not -- the template was saved, or an extra box emptied, by
+  // anyone -- the typing is carried into the redrawn box, and `restoreHeldField`
+  // puts the caret back in it.
+  const drawn = [...host.querySelectorAll(".goal-part-box")];
+  const shown = boxes.filter((box) => !box.kept);
+  const same = !drafted && drawn.length === shown.length
+    && shown.every((box, at) => drawn[at].dataset.goalKey === box.key
+      && drawn[at].dataset.goalExtra === String(Boolean(box.extra)));
+  if (same) {
+    shown.forEach((box, at) => {
+      // A refused draft outlives the redraws after it -- the reload its 409
+      // started is often followed by one that was held back while it was typed
+      // -- until it lands or Keep theirs drops it.
+      const node = drawn[at];
+      if (node.dataset.unsaved === "true") {
+        if (node.value.trim() === String(box.body || "").trim()) {
+          delete node.dataset.unsaved;
+          const note = node.parentElement && node.parentElement.querySelector(".goal-part-unsaved");
+          if (note) note.remove();
+        } else {
+          Object.assign(box, { theirs: box.body, body: node.value, unsaved: true });
+          node.onchange = node.onblur = goalPartChanged(box, node);
+          return;
+        }
+      }
+      if (node === document.activeElement) box.body = node.value;
+      else node.value = box.body;
+      drawn[at].onchange = drawn[at].onblur = goalPartChanged(box, drawn[at]);
+    });
+    state.goalBoxes = boxes;
+    return;
+  }
+  const focused = drawn.find((node) => node === document.activeElement);
+  const carry = focused && {
+    key: focused.dataset.goalKey,
+    label: focused.dataset.goalLabel || "",
+    earlier: focused.dataset.goalEarlier === "true",
+    plain: focused.dataset.goalPlain === "true",
+    value: focused.value,
+  };
+  carryGoalTyping(boxes, carry, state.goalBoxes);
+  // Before the old boxes go: a blur fired by removing the focused one then
+  // composes from these boxes, finds the goal unchanged, and writes nothing.
+  state.goalBoxes = boxes;
+  host.replaceChildren();
+  for (const box of boxes.filter((one) => !one.kept)) {
+    const part = element("div", box.extra ? "goal-part goal-part-extra" : "goal-part");
+    if (box.label) {
+      part.appendChild(element("span", "goal-part-label",
+        box.extra ? `${box.label} · not in the template` : box.label));
+    }
+    if (box.hint) part.appendChild(element("p", "goal-part-hint", box.hint));
+    const input = element("textarea", "goal-part-box");
+    // Tall enough to show what is already written: an old goal is usually a
+    // paragraph, and two rows cut it off mid-sentence.
+    input.rows = box.plain ? 4 : goalBoxRows(box.body);
+    input.value = box.body;
+    // The hint is already the line above the box, so the box itself stays
+    // empty rather than saying it twice.
+    if (box.plain) input.placeholder = "What is this project actually for? What does success look like?";
+    input.setAttribute("aria-label", box.label || "Goal");
+    // Not a presence key: the hold is the container's, the whole Goal. This only
+    // tells `restoreHeldField` which box to put the caret back in after a redraw.
+    input.dataset.focusKey = presenceKey("project", project.id, `goal:${box.key}`);
+    input.dataset.goalKey = box.key;
+    input.dataset.goalExtra = String(Boolean(box.extra));
+    input.dataset.goalLabel = box.label;
+    input.dataset.goalEarlier = String(Boolean(box.earlier));
+    input.dataset.goalPlain = String(Boolean(box.plain));
+    input.onchange = input.onblur = goalPartChanged(box, input);
+    part.appendChild(input);
+    if (box.unsaved) {
+      input.dataset.unsaved = "true";
+      part.appendChild(goalUnsavedNote(box.key, input));
+    }
+    if (box.extra) part.appendChild(goalMoveRow(box.key, boxes));
+    host.appendChild(part);
+    // Carried typing whose caret did not come back with it -- `restoreHeldField`
+    // runs after this, at the end of the render -- has no blur left to save it,
+    // so it saves now, as leaving the box would have.
+    if (box.carried) {
+      queueMicrotask(() => {
+        if (input.isConnected && document.activeElement !== input) input.onblur();
+      });
+    }
+  }
+}
+
 // The seven fields of the project itself. Unlike a phase or a deliverable they
 // are not built by `fieldCell`, so presence has to be stamped here -- without it
 // a caret in the Goal box announces the view and no field, and two people rewrote
 // the same paragraph with nothing on screen to say so.
+//
+// **The Goal is one hold, on the boxes' container**, not one per box. Every
+// project save writes the whole goal and expects all of it, so two people in two
+// boxes was a 409 for whoever saved second (review of PR 7). A caret in any box
+// finds this key as its nearest `[data-presence]`, so the Goal is held whole;
+// the hidden `#project-goal` carries none, or it would be the node a hold drew on.
 const PROJECT_FIELDS = {
   "project-name": "name",
-  "project-goal": "goal",
+  "project-goal-parts": "goal",
+  "project-notes": "notes",
   "project-start": "start_date",
   "project-stage": "stage",
   "project-tier": "tier",
@@ -3344,6 +4020,13 @@ const PROJECT_FIELDS = {
   "project-velocity": "velocity_override",
   "project-owner": "owner",
 };
+
+// The boxes a project save is read from, each with the one column it writes.
+// The same as `PROJECT_FIELDS` except the Goal: presence is held on the boxes'
+// container, but the save reads the hidden `#project-goal` the boxes compose
+// into, which is the node that fires `change`.
+const PROJECT_SAVES = Object.fromEntries(Object.entries(PROJECT_FIELDS)
+  .map(([id, key]) => [id === "project-goal-parts" ? "project-goal" : id, key]));
 
 // A project field's box value in the type its column takes. Tier and velocity
 // are numbers, and an empty velocity means "use the default", which is null.
@@ -3359,6 +4042,8 @@ function renderProjectFields() {
     $(id).dataset.presence = presenceKey("project", project.id, key);
   }
   $("project-goal").value = project.goal || "";
+  $("project-notes").value = project.notes || "";
+  renderGoalParts();
   $("project-name").value = project.name;
   $("project-start").value = project.start_date;
   // 'active' is a legacy spelling of committed and no longer has an option of
@@ -3455,6 +4140,7 @@ function milestoneRow(milestone) {
 
   const spanCell = element("td", "muted", "checkpoint");
   spanCell.colSpan = 4;
+  promiseLines(spanCell, milestone, "milestone");
   line.appendChild(spanCell);
 
   const actionCell = element("td");
@@ -3483,6 +4169,8 @@ function milestoneRow(milestone) {
 function renderPromote(count) {
   const button = $("promote-project");
   const isIdea = state.plan.project.stage === "idea";
+  // An idea has promised nothing, so there is nothing to reset.
+  $("rebaseline-project").hidden = isIdea;
 
   button.hidden = !isIdea;
   if (!isIdea) return;
@@ -4508,7 +5196,10 @@ function phaseRow(phase, warned) {
 
   row.appendChild(statusCell(phase));
 
-  row.appendChild(element("td", "muted phase-ends", phase.end_date ? longDate(phase.end_date) : "unscheduled"));
+  const ends = element("td", "muted phase-ends",
+    phase.end_date ? longDate(phase.end_date) : "unscheduled");
+  promiseLines(ends, phase, "phase");
+  row.appendChild(ends);
 
   const actionCell = element("td");
   // The same ✕ the checkpoint row beside it has always used, rather than the word
@@ -4527,6 +5218,73 @@ function phaseRow(phase, warned) {
   row.appendChild(actionCell);
 
   return { line: row, grip, extra: isOpen ? deliverableRow(phase) : null };
+}
+
+// --- the promise and the delivery (amendment 15) ------------------------------
+//
+// Under a phase's end, or beside a checkpoint: the promised day when the plan
+// has moved off it, and the day it was actually finished once it is. Read off
+// the row's `variance`, which the server derives; nothing here decides lateness.
+// The delivered day is a date field, because "today" is only the default --
+// somebody ticking a phase done on Monday for work that landed on Friday says so.
+const signedDays = (days) => days === 0 ? "on the day"
+  : `${Math.abs(days)}d ${days > 0 ? "late" : "early"}`;
+
+function promiseLines(cell, row, kind) {
+  const variance = row.variance || {};
+  const promised = kind === "phase" ? row.baseline_end : row.baseline_target;
+  if (promised && variance.slip) {
+    const moved = element("div", `promise-line${variance.slip > 0 ? " is-late" : ""}`,
+      `promised ${longDate(promised)} (${variance.slip > 0 ? "+" : ""}${variance.slip}d)`);
+    moved.title = "The date this was due when the project was committed. "
+      + "Hover the dates for who moved them and why.";
+    cell.appendChild(moved);
+  }
+  const closed = kind === "phase" ? row.status === "done" : Boolean(row.achieved);
+  if (!closed) return;
+  const field = kind === "phase" ? "delivered_on" : "achieved_on";
+  // Two lines rather than one, so the date control does not widen the column:
+  // "delivered · 4d late" over the date itself.
+  const line = element("div", "promise-line promise-actual");
+  const label = element("div", null, kind === "phase" ? "delivered" : "reached");
+  line.appendChild(label);
+  const input = element("input", "promise-date");
+  input.type = "date";
+  input.value = row[field] || "";
+  input.title = "The day it was actually finished. Set when it was ticked; correct it here.";
+  input.dataset.presence = presenceKey(kind, row.id, field);
+  input.onchange = async () => {
+    const path = kind === "phase" ? `/api/phases/${row.id}` : `/api/milestones/${row.id}`;
+    try {
+      await api(path, {
+        method: "PUT",
+        body: JSON.stringify({ [field]: input.value, expect: { [field]: row[field] } }),
+      });
+    } catch (failure) {
+      reportStaleWrite(failure);
+    }
+    await loadPlan();
+  };
+  if (variance.late !== null && variance.late !== undefined) {
+    label.appendChild(document.createTextNode(" · "));
+    label.appendChild(element("span",
+      `promise-verdict${variance.late > 0 ? " is-late" : ""}`, signedDays(variance.late)));
+  }
+  line.appendChild(input);
+  cell.appendChild(line);
+}
+
+async function rebaselineProject() {
+  const project = state.plan && state.plan.project;
+  if (!project) return;
+  const reason = await askReason(["baseline"]);
+  if (!reason) return;
+  await api(`/api/projects/${project.id}/baseline`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+  showToast("Baseline reset to the plan as it stands.");
+  await loadPlan();
 }
 
 // What the three statuses are called on screen, and the only place they are
@@ -5166,6 +5924,10 @@ async function applyShift() {
         days: offer.days,
         replace,
         items: chosen.map((item) => ({ kind: item.kind, id: item.id, expect: item.from })),
+        // The edited phase carries the real explanation (amendment 15). The
+        // server writes the followers' reason from it, marked as a follow --
+        // and asks, as any refused write does, when that edit gave no reason.
+        follows: offer.phaseId,
       }),
     });
   } catch (failure) {
@@ -5204,6 +5966,7 @@ async function undoShift() {
         days: -days,
         items: items.map((item) => ({ kind: item.kind, id: item.id, expect: item.to })),
         order: reordered.map((row) => ({ kind: row.kind, id: row.id, sort_order: row.from })),
+        reason: `Undid the move that followed “${offer.phaseName || "the edited phase"}”`,
       }),
     });
   } catch (failure) {
@@ -5734,10 +6497,10 @@ function laneOwner(project) {
 function laneFoot(project) {
   const foot = element("div", "lane-foot");
   foot.appendChild(laneOwner(project));
-  const tag = KIND_TAG[project.kind || ""];
+  const tag = kindTag(project.kind);
   if (tag) {
     const mark = element("span", "lane-kind", tag);
-    mark.title = KIND_LABEL[project.kind];
+    mark.title = kindLabel(project.kind);
     foot.appendChild(mark);
   }
   return foot;
@@ -5867,7 +6630,7 @@ function renderWorkMix() {
   box.appendChild(element("div", "tile-cap", "Work mix"));
   const row = element("div", "mix-row");
 
-  for (const kind of KIND_ORDER) {
+  for (const kind of kindsInUse(projects)) {
     const held = projects.filter((project) => (project.kind || "") === kind);
     const cell = element("div", `mix-cell${kind ? "" : " mix-quiet"}`);
     const mark = element("div", "mix-mark");
@@ -5875,10 +6638,10 @@ function renderWorkMix() {
     // the key's empty outline, the one place that shape is used outside the
     // legend -- on a node it draws nothing at all.
     mark.appendChild(element("span",
-      `mix-tag${kind ? "" : " is-none"}`, KIND_TAG[kind] || ""));
+      `mix-tag${kind ? "" : " is-none"}`, kindTag(kind)));
     mark.appendChild(element("span", "mix-num", String(held.length)));
     cell.appendChild(mark);
-    cell.appendChild(element("span", "mix-label", KIND_LABEL[kind]));
+    cell.appendChild(element("span", "mix-label", kindLabel(kind)));
 
     // Where that kind sits on the ladder, as the stage ramp's own colours. No
     // new vocabulary: the same rungs the dots and the nodes wear, read across a
@@ -6509,6 +7272,9 @@ async function undoPlacement() {
         body: JSON.stringify({
           start_date: "",
           expect: { start_date: (last.placements || {})[phaseId] },
+          // Amendment 15: clearing a committed date needs a reason, and this
+          // one is the Undo that was pressed.
+          reason: "Undid a placement on the Portfolio",
         }),
       });
     }
@@ -6517,6 +7283,7 @@ async function undoPlacement() {
       body: JSON.stringify({
         start_date: last.previousStart,
         expect: { start_date: last.startDate },
+        reason: "Undid a placement on the Portfolio",
       }),
     });
   } catch (failure) {
@@ -10215,7 +10982,7 @@ const trackShown = (project) =>
 function mapDrawn(projects) {
   return projects.filter((project) =>
     state.mapTiers.has(project.tier ?? 0)
-    && state.mapKinds.has(project.kind || "")
+    && !state.mapKindsHidden.has(project.kind || "")
     && stageShown(project)
     && trackShown(project));
 }
@@ -10393,13 +11160,14 @@ function renderMapFilters() {
   // vocabulary the nodes are wearing. The full wording is on the tooltip and in
   // the key, which is the split `TIER_MARK` already makes.
   const kinds = openGroup("kind-filter", "Kind");
-  for (const kind of KIND_ORDER) {
+  for (const kind of kindsInUse(projects)) {
     const held = projects.filter(
       (project) => (project.kind || "") === kind).length;
-    const shown = state.mapKinds.has(kind);
-    chip(kinds, `kind-${kind || "none"}`, KIND_TAG[kind] || "unclassified",
-      held, shown, KIND_LABEL[kind], () => {
-        if (shown) state.mapKinds.delete(kind); else state.mapKinds.add(kind);
+    const shown = !state.mapKindsHidden.has(kind);
+    chip(kinds, `kind-${kind ? kind.replace(/\s+/g, "-") : "none"}`,
+      kindTag(kind) || "unclassified", held, shown, kindLabel(kind), () => {
+        if (shown) state.mapKindsHidden.add(kind);
+        else state.mapKindsHidden.delete(kind);
       });
   }
 }
@@ -10503,10 +11271,19 @@ function renderMapLegend() {
   // "no tag" is the thing that needs explaining. Its swatch is the empty
   // outline the chip row uses.
   const kinds = group("Kind");
-  for (const [kind, meaning] of KIND_LEGEND) {
-    const tag = KIND_TAG[kind];
+  // The baseline's own wording, then any kind the team added, which has no
+  // sentence of its own -- the word is all anybody wrote, so that is all the
+  // key can say.
+  const legendKinds = [...KIND_LEGEND];
+  for (const kind of kindsInUse((state.graph && state.graph.projects) || [])) {
+    if (!legendKinds.some(([known]) => known === kind)) {
+      legendKinds.splice(legendKinds.length - 1, 0, [kind, "added by the team"]);
+    }
+  }
+  for (const [kind, meaning] of legendKinds) {
+    const tag = kindTag(kind);
     const item = element("span", "legend-item");
-    item.title = `${KIND_LABEL[kind]} — ${meaning}. Nothing is derived from `
+    item.title = `${kindLabel(kind)} — ${meaning}. Nothing is derived from `
       + "it: it groups and filters, nothing more.";
     const svg = svgElement("svg", {
       class: "legend-swatch", width: tag ? 30 : 26, height: 16,
@@ -10526,7 +11303,7 @@ function renderMapLegend() {
     svg.appendChild(mark);
     item.appendChild(svg);
     item.appendChild(element("span", "legend-name",
-      `${KIND_LABEL[kind]} — ${meaning}`));
+      `${kindLabel(kind)} — ${meaning}`));
     kinds.appendChild(item);
   }
 
@@ -11080,7 +11857,7 @@ function projectNode(project, point, radius, place, branch) {
   // Unclassified draws nothing at all. The absence of a decision is not a fifth
   // kind, and a tag saying so on every node of a dataset that has never used
   // the field would be the loudest thing on the map.
-  const tag = KIND_TAG[project.kind || ""];
+  const tag = kindTag(project.kind);
   if (tag) {
     const width = kindTagWidth(tag);
     // Always under the node; the side is the one the label did not take. A
@@ -11228,7 +12005,7 @@ function projectNode(project, point, radius, place, branch) {
     project.completion === null || project.completion === undefined ? null
       : `${percentText(project.completion)} complete — each phase an equal `
         + `share, filled by the deliverables under it.`,
-    project.goal || null,
+    goalForTip(project.goal) || null,
     owner ? `Owner: ${owner}` : null,
     raised.length
       ? `${raised.length} challenge${raised.length === 1 ? "" : "s"} raised:\n`
@@ -11435,13 +12212,13 @@ function roadmapChip(project, column) {
   // takes the node's indigo: they are different sorts of fact -- where the work
   // sits, and what sort of work it is -- and drawing them alike would say they
   // were the same kind of label.
-  const kindTag = KIND_TAG[project.kind || ""];
-  if (subtrack || kindTag) {
+  const tagText = kindTag(project.kind);
+  if (subtrack || tagText) {
     const tags = element("span", "roadmap-tags");
     if (subtrack) tags.appendChild(element("span", "roadmap-subtag", subtrack));
-    if (kindTag) {
-      const mark = element("span", "roadmap-kind", kindTag);
-      mark.title = KIND_LABEL[project.kind];
+    if (tagText) {
+      const mark = element("span", "roadmap-kind", tagText);
+      mark.title = kindLabel(project.kind);
       tags.appendChild(mark);
     }
     body.appendChild(tags);
@@ -11916,10 +12693,10 @@ const trackPickers = [];
 // Unlike `mapGroups` this does *not* fold at MAX_DRAWN_DEPTH: the ceiling is
 // the renderer's, and a field that refused to offer back a value already in the
 // dataset would be the picker inventing a rule the data does not have.
-function trackTree(projects) {
+function trackTree(projects, pathOf = (project) => trackPath(project.track)) {
   const root = { name: null, path: [], count: 0, children: new Map() };
   for (const project of projects) {
-    const path = trackPath(project.track);
+    const path = pathOf(project);
     if (!path.length) continue;
     let at = root;
     path.forEach((name, index) => {
@@ -11966,14 +12743,43 @@ const findLevel = (tree, path) => {
 const canonicalTrack = (raw) =>
   trackPath(raw).join(` ${SUBTRACK_SEPARATOR} `);
 
-function trackPicker(input) {
+// The same picker, flat, for Kind (amendment 14). A kind does not nest, so a
+// slash is dropped rather than read as a level; it is lower-cased because the
+// grouping key is the raw string and "Ops" beside "ops" would be two kinds --
+// `main.clean_kind` does the same on the way in. The six baseline kinds are
+// offered at a count of zero when nothing uses them, which is what keeps them
+// the baseline rather than whatever happens to be in the data today.
+const canonicalKind = (raw) =>
+  String(raw || "").replace(/\//g, " ").split(/\s+/).filter(Boolean)
+    .join(" ").toLowerCase();
+const KIND_PICKER = {
+  noun: "kind",
+  canonical: canonicalKind,
+  tree(projects) {
+    const counts = new Map(KIND_ORDER.filter(Boolean).map((kind) => [kind, 0]));
+    for (const project of projects) {
+      if (project.kind) counts.set(project.kind, (counts.get(project.kind) || 0) + 1);
+    }
+    return kindsInUse(projects).filter(Boolean).map((kind) => ({
+      name: kind, path: [kind], value: kind, count: counts.get(kind) || 0, kids: [],
+    }));
+  },
+};
+const TRACK_PICKER = {
+  noun: "track",
+  canonical: canonicalTrack,
+  tree: (projects) => trackTree(projects),
+};
+
+function trackPicker(input, spec = TRACK_PICKER) {
+  const canonicalTrack = spec.canonical;
   const root = input.parentElement;
   const panel = element("div", "track-panel");
   const crumb = element("div", "track-crumb");
   const rowsBox = element("div", "track-rows");
   const foot = element("div", "track-foot");
   rowsBox.setAttribute("role", "listbox");
-  rowsBox.setAttribute("aria-label", "Tracks");
+  rowsBox.setAttribute("aria-label", spec === TRACK_PICKER ? "Tracks" : "Kinds");
   panel.append(crumb, rowsBox, foot);
   root.appendChild(panel);
   root.dataset.open = "false";
@@ -12008,6 +12814,8 @@ function trackPicker(input) {
   // the field be "inside" a path of any depth; the first-slash version could
   // only ever be inside a top-level track.
   function parseQuery(value) {
+    // A kind does not nest, so a slash in one is only a character.
+    if (spec !== TRACK_PICKER) return { scope: null, term: value.trim() };
     const cut = value.lastIndexOf(SUBTRACK_SEPARATOR);
     if (cut === -1) return { scope: null, term: value.trim() };
     return {
@@ -12067,7 +12875,8 @@ function trackPicker(input) {
       if (!existing) {
         out.push({
           kind: "create", label: typed, value: typed,
-          tag: trackPath(typed).length > 1 ? "new subtrack" : "new track",
+          tag: spec !== TRACK_PICKER ? `new ${spec.noun}`
+            : trackPath(typed).length > 1 ? "new subtrack" : "new track",
         });
       } else if (existing !== typed) {
         const row = out.find((candidate) => candidate.value === existing);
@@ -12260,7 +13069,7 @@ function trackPicker(input) {
 
   return {
     refresh(projects) {
-      tree = trackTree(projects);
+      tree = spec.tree(projects);
       if (root.dataset.open === "true") paint();
     },
   };
@@ -13821,7 +14630,7 @@ function bindEvents() {
   // field you changed and nothing else.
   const saveProject = async (event) => {
     const input = event && event.currentTarget;
-    const key = input && PROJECT_FIELDS[input.id];
+    const key = input && PROJECT_SAVES[input.id];
     if (!key || !state.currentProjectId) return;
     const loaded = state.plan ? state.plan.project : null;
     const fields = { [key]: projectFieldValue(key, input.value) };
@@ -13832,18 +14641,68 @@ function bindEvents() {
         body: JSON.stringify(fields),
       });
     } catch (failure) {
+      keepGoalDraft(failure, loaded);
       reportStaleWrite(failure);
     }
     await loadProjects();
   };
-  for (const id of Object.keys(PROJECT_FIELDS)) {
+  for (const id of Object.keys(PROJECT_SAVES)) {
     $(id).onchange = saveProject;
   }
+
+  // The project template, edited where its result is seen: the Goal boxes above
+  // the panel redraw as it is typed, and nothing is written until Save. It is one
+  // setting for every project, which is what the Save button says.
+  const closeGoalTemplate = () => {
+    $("goal-template-panel").hidden = true;
+    $("goal-template-open").hidden = false;
+    renderGoalParts();
+  };
+  // The template as it was when the editor opened: Save states it, and a save
+  // that finds something else stored is refused rather than written over it.
+  let templateOpened = "";
+  $("goal-template-open").onclick = () => {
+    templateOpened = (state.settings && state.settings.project_template) || "";
+    $("goal-template-text").value = templateOpened;
+    $("goal-template-panel").hidden = false;
+    $("goal-template-open").hidden = true;
+    $("goal-template-text").focus();
+  };
+  $("goal-template-text").oninput = () => renderGoalParts($("goal-template-text").value);
+  $("goal-template-cancel").onclick = closeGoalTemplate;
+  $("goal-template-save").onclick = async () => {
+    let saved;
+    try {
+      saved = await api("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ project_template: $("goal-template-text").value,
+          expect: { project_template: templateOpened } }),
+      });
+    } catch (failure) {
+      if (failure.status !== 409) throw failure;
+      // Somebody saved the template while this draft was open. Nothing was
+      // written. The draft stays in the box, and what is stored now becomes the
+      // expectation -- so a second Save is a knowing replacement, never a silent
+      // one, and Cancel shows theirs.
+      const current = failure.detail && failure.detail.current;
+      if (current && typeof current.project_template === "string") {
+        templateOpened = current.project_template;
+        if (state.settings) state.settings.project_template = current.project_template;
+      }
+      showToast(`${failure.message} Save again to replace it with yours, `
+        + "or Cancel to see theirs.");
+      return;
+    }
+    state.settings = saved;
+    if (state.plan) state.plan.settings = saved;
+    closeGoalTemplate();
+  };
 
   // Built once and refilled by `refreshTrackPickers` whenever the project list
   // is re-read, so a track invented in one field shows up in the other.
   trackPickers.push(trackPicker($("project-track")),
-    trackPicker($("new-direction-track")));
+    trackPicker($("new-direction-track")),
+    trackPicker($("project-kind"), KIND_PICKER));
   ownerPickerControl = ownerPicker($("project-owner"));
 
   // The two drawings of the Map tab. A re-render rather than a reload: the
@@ -13929,6 +14788,7 @@ function bindEvents() {
   }
 
   $("promote-project").onclick = promoteProject;
+  $("rebaseline-project").onclick = rebaselineProject;
   $("add-milestone").onclick = addMilestone;
   $("new-milestone-name").onkeydown = (event) => {
     if (event.key === "Enter") addMilestone();
@@ -14379,6 +15239,12 @@ function drawPresence() {
 // go to `editor.js`, which knows what a locked one refuses.
 function lockField(node) {
   node.classList.add("presence-locked");
+  // The Goal is held whole: every box and every Move button inside it.
+  if (node.matches(".goal-parts")) {
+    for (const box of node.querySelectorAll(".goal-part-box")) lockField(box);
+    for (const button of node.querySelectorAll("button")) button.disabled = true;
+    return;
+  }
   if (node.matches(".sprint-row, .sprint-cell-host")) setSprintLocked(node, true);
   else if (node.tagName === "SELECT") node.disabled = true;
   else node.readOnly = true;
@@ -14410,13 +15276,21 @@ function takeButton(input, user, note, cell) {
     // second way in. A field takes the caret directly; a block is left as it is,
     // so the take does not also decide where in the paragraph you meant to be.
     if (input.matches(".sprint-cell-host")) input.click();
-    else input.focus();
+    else if (input.matches(".goal-parts")) {
+      const first = input.querySelector(".goal-part-box");
+      if (first) first.focus();
+    } else input.focus();
   };
   return take;
 }
 
 function releaseField(node) {
   node.classList.remove("presence-locked");
+  if (node.matches(".goal-parts")) {
+    for (const box of node.querySelectorAll(".goal-part-box")) releaseField(box);
+    for (const button of node.querySelectorAll("button")) button.disabled = false;
+    return;
+  }
   if (node.matches(".sprint-row, .sprint-cell-host")) setSprintLocked(node, false);
   else if (node.tagName === "SELECT") node.disabled = false;
   else node.readOnly = false;
@@ -14669,6 +15543,9 @@ function historyValue(field, value) {
   if (field === "status" && STATUS_LABEL[text]) return STATUS_LABEL[text];
   if (field === "done") return text === "1" ? "done" : "not done";
   if (field === "achieved") return text === "1" ? "achieved" : "not achieved";
+  // A templated goal reads as `Label: text` lines here as on the map, rather
+  // than as its stored `##` markdown.
+  if (field === "goal") return goalForTip(text) || "(empty)";
   // `2.0` is how a REAL column hands back 2; the box shows 2.
   if (HISTORY_NUMBERS.includes(field) && text.trim() !== "" && Number.isFinite(Number(text))) {
     return String(Number(text));
@@ -14694,7 +15571,8 @@ function blameHead(row) {
 // the row was called instead of drawing an arrow from nothing.
 function blameChange(row) {
   if (!row.field) return row.new_value ? `Created as “${row.new_value}”` : "Created";
-  return `${historyValue(row.field, row.old_value)} → ${historyValue(row.field, row.new_value)}`;
+  const change = `${historyValue(row.field, row.old_value)} → ${historyValue(row.field, row.new_value)}`;
+  return row.reason ? `${change} — why: ${row.reason}` : change;
 }
 
 function blameMeta(row) {
@@ -14940,6 +15818,7 @@ async function openHistory(node) {
     line.appendChild(historyChange(row));
     line.appendChild(element("span", "history-who",
       `${row.author || "Somebody"} · ${blameWhen(row.at)}`));
+    if (row.reason) line.appendChild(element("span", "history-why", `why: ${row.reason}`));
     panel.appendChild(line);
   }
   if (created) {
@@ -15222,6 +16101,7 @@ async function loadRuleSummary() {
 }
 
 bindEvents();
+bindReleaseNotes();
 watchPresence();
 // Alt+click on any field with history. Delegated for `watchPresence`'s reason:
 // every render rebuilds the boxes, and a listener per box would go with them.
@@ -15255,6 +16135,9 @@ loadRuleSummary();
 // unhides itself when the answer arrives, and every other tab is usable in the
 // meantime. With the feature off this is the only Issues request ever made.
 loadIssuesConfig();
+// Not awaited: the version and the notes are furniture, and a failed read only
+// leaves the logo without a number.
+loadReleases();
 loadProjects();
 // After the first read, not before: the socket's job is to say what changed
 // *since*, and its own first open deliberately reloads nothing.
