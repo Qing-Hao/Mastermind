@@ -319,8 +319,9 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    Also: `templates/sprint.md` is not snapshotted (git is its history); a restore
    is a write and logs itself; nothing is ever listed across files, because that
    is the activity feed still refused. Capped by `MASTERMIND_SPRINT_KEEP` per file
-   (default 50, `0` unlimited), coalesced to one snapshot per file per ten minutes
-   per author.
+   (default 50, `0` unlimited), coalesced to one snapshot per file per ten minutes,
+   whoever is saving *(per author until 2026-12-11, when two people in one file
+   filled the cap within a minute; PROMPT.md amendment 9)*.
 
    **Narrowed a sixth time 2026-10-27 — a project names who answers for it, and
    a phase can raise a challenge.** `project.owner` is free text for management
