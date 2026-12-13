@@ -61,6 +61,7 @@ framework and no session store, and `MASTERMIND_SSO=off` removes it entirely.
 .\.venv\Scripts\python.exe -m pip install -r requirements\dev.txt   # runtime + pytest
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000   # http://127.0.0.1:8000
 .\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m pytest -q tests\test_business_cases.py   # the business cases alone
 
 node scripts\map_sweep.js            # map: label/circle collisions, 1000-1530px
 node scripts\map_sweep.js --tree     # map: the track hierarchy as drawn
@@ -70,6 +71,7 @@ node scripts\map_sweep.js --tracks "AI Agent"     # ...focused, as the legend fi
 node scripts\wire_check.js           # frontend: ids the JS asks for, index.html lacks
 node scripts\css_check.js            # frontend: the [hidden] trap, dead tokens, dead ids
 node scripts\lock_check.js           # frontend: holds, locked nodes, cell writes, undo
+node scripts\blame_check.js          # frontend: a field's "who changed this" tip names its own row
 
 .\.venv\Scripts\python.exe -m pip install -r requirements\ai.txt          # optional, sprint review only
 .\.venv\Scripts\python.exe scripts\sprint_review.py --history 3
@@ -139,6 +141,7 @@ numbering, and decisions-first. A new `*_check.js` joins it by existing.
 | `tests/test_api.py` | Acceptance criteria, via `TestClient` + `tmp_path` db. |
 | `tests/test_ai.py` | The AI suggestions, mirroring `app/ai.py`. Offline — the provider is `httpx.MockTransport` behind the one seam. |
 | `tests/test_issues.py` | The issue reader, mirroring `app/issues.py`. Offline — the hosts are `httpx.MockTransport` behind the one seam. |
+| `tests/test_business_cases.py` | The business cases the team relies on, one test each, end to end through the API: where a project stands, what the rules report, that no date moves by itself, the export round trip, two people in one field, one sprint at a time, and who changed what. **The one test file that mirrors no module** (agreed 2026-12-11) — it cuts across all of them on purpose. A red case here means a change altered what the tool promises; discuss before editing the case. |
 | `tests/test_sprint_review.py` | Sprint script — pure helpers + one `TestModel` run. Offline. |
 | `tests/test_review_dry_run.py` | The year review's dry run — chiefly that the inputs are byte-identical afterwards. |
 | `templates/sprint.md` | The sprint template. **Tracked by git**, unlike `sprints/`. Copied to `sprints/NN.md` on create, and editable in the Sprint tab like a sprint file. |
@@ -146,9 +149,10 @@ numbering, and decisions-first. A new `*_check.js` joins it by existing.
 | `scripts/sprint_review.py` | Post-sprint LLM review. Optional dep, lazy import, CLI only. |
 | `scripts/review_dry_run.py` | Runs the year review over **copies** of a database and a sprint folder, and lists what the page would miscount: status spellings, skipped tables, unknown `@names`, bad splits, unmatched owners. Writes nothing it reads. |
 | `scripts/map_sweep.js` | The map's collision sweep and tree dump. Node, no deps — loads the real `app.js` behind a stub DOM. **The map has no test suite; this is its verification.** It drives the real filters rather than reimplementing them. |
-| `scripts/wire_check.js` | Runs `bindEvents()` behind a stub DOM and names every id the frontend asks for that `index.html` does not define. Node, no deps. |
+| `scripts/wire_check.js` | Runs `bindEvents()` behind a stub DOM and names every id the frontend asks for that `index.html` does not define, and every id the code fires `change` on that no handler listens to (the hidden `#project-goal` the Goal boxes write). Node, no deps. |
 | `scripts/css_check.js` | The `[hidden]`-versus-`display` trap, a `var()` with neither definition nor fallback, a rule for an id nothing creates, brace balance. Node, no deps. |
 | `scripts/lock_check.js` | Two people in one sprint file: which node a hold names, what a locked one refuses, what a save owes as cells rather than blocks, a remote cell write merging into a grid being typed in, which edits `Ctrl+Z` can take back without writing over somebody else's, what a Total row refuses, and a templated goal writing back what it read without losing what is being typed. Loads both frontend files in one scope behind a stub DOM. Node, no deps. |
+| `scripts/blame_check.js` | The hover tip `drawBlame` writes from `/api/blame`: a project with no history shows none on the fields `index.html` reuses, a late read's answer is dropped, a field's own hint is never taken. Loads both frontend files behind a stub DOM and answers each read when the check says. Node, no deps. |
 | `Dockerfile`, `compose.yaml`, `.env.example` | How it is served to the team. One worker — the connection registry is process memory. Three mounts: `data/`, `sprints/`, `templates/`, each irreplaceable for its own reason — all three are directories, because a save renames over its target and `rename` onto a single-file bind mount is `EBUSY`. |
 | `.design/*.dc.html` | The UI as artboards, plus `canvas.json`. Source only; the published canvas beside them is gitignored. |
 | `data/roadmap.db` | The dataset. Gitignored. Backups — `init_db`'s and hand-made ones — go in `data/backups/`, never beside the live file. |
@@ -157,7 +161,7 @@ numbering, and decisions-first. A new `*_check.js` joins it by existing.
 
 **Keep this shape.** Extend an existing module rather than adding a file; propose
 a structure change before adding anything top-level. Test files mirror the module
-they cover — a new rule is tested in `test_validation.py`, not a new file.
+they cover — a new rule is tested in `test_validation.py`, not a new file. A new business case — a promise the team relies on, not a rule — goes in `test_business_cases.py`.
 
 Two placement rules that are easy to get wrong:
 
@@ -181,9 +185,11 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    The "move the later items too?" banner (PROMPT.md amendment 12) is the same
    footing: it lists every date it would write and moves nothing until Move.
 2. **Write-time refusals are for malformed data only, never for scheduling
-   opinions.** There are exactly two: a dependency cycle (409) and a sprint file
-   overlapping one on disk (409). Both refuse to *write* something bad; neither
-   repairs something good.
+   opinions.** There are exactly three: a dependency cycle (409), a sprint file
+   overlapping one on disk (409), and — *added 2026-12-08, PROMPT.md amendment
+   15* — a committed date moved without a reason (422 `needs_reason`). Each
+   refuses to *write* something missing or bad; none repairs something good, and
+   the third accepts any date at all once the sentence is there.
 3. **Weeks and points are entered independently.** Neither derives the other.
 4. **Deliverables are planning units, not tasks.** Name + description + a `done`
    tick. No estimate, no assignee, no dates, no history. Charts may *draw* the
@@ -320,8 +326,9 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    Also: `templates/sprint.md` is not snapshotted (git is its history); a restore
    is a write and logs itself; nothing is ever listed across files, because that
    is the activity feed still refused. Capped by `MASTERMIND_SPRINT_KEEP` per file
-   (default 50, `0` unlimited), coalesced to one snapshot per file per ten minutes
-   per author.
+   (default 50, `0` unlimited), coalesced to one snapshot per file per ten minutes,
+   whoever is saving *(per author until 2026-12-11, when two people in one file
+   filled the cap within a minute; PROMPT.md amendment 9)*.
 
    **Narrowed a sixth time 2026-10-27 — a project names who answers for it, and
    a phase can raise a challenge.** `project.owner` is free text for management
@@ -332,6 +339,12 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    owner** (no filter, grouping, total or "my projects"); **no severity or
    resolved tick**; and **no chart reads who raised a challenge** — amendment 8's
    "no chart reads a version row" holds. Both travel in `/api/export`.
+
+   **Widened 2026-12-08 — a date change carries why.** `item_version.reason`
+   is required for a committed date (amendment 15); `phase` and `milestone` gain
+   a **baseline** that is never overwritten except by an explicit, reasoned
+   reset, and an **actual** date set by the tick. Nothing derives from any of
+   it, and there is **no role** — anybody can do each thing with a reason.
 
    **A readout is not a notification, and the difference is memory.** The overdue
    bell (`GET /api/late`) counts what is past its date, derived on read from the
@@ -417,6 +430,26 @@ requester comes back to each with its context forgotten. Claude does the review.
   two releases later. What a browser has seen stays in that browser — never a
   row, because that is "new since you last looked".
 - **Answer questions before changing code — ask for confirmation before editing.**
+- **A new feature runs in three steps** *(added 2026-12-11, at the requester's
+  instruction — the reason is the requester's time, not process for its own
+  sake).*
+  1. **Requirements, one question at a time.** Each question is customised to
+     the feature, and says in a line where an answer would clash with logic
+     already built (a rule, a stage, a non-negotiable, another open PR) before
+     the requester picks. No batch of questions, no survey of options not asked
+     about.
+  2. **Then build alone until there is visual evidence** — a screenshot or a
+     demo of it working. Build, test, run the checks and capture it, without
+     progress reports. A backend-only change is shown where its effect appears
+     on the page. Stop only if something found
+     while building contradicts an agreed answer — one short question, not a
+     guess. The blast-radius rule below still applies, but a conflict flagged
+     and answered in step 1 is already discussed.
+  3. **Report once, short, visuals first.** The screenshot or demo opens the
+     report; then what was built, the check results, and at most a short list of
+     side issues at the end.
+     Name a PR by what it does, with its number in brackets — never the number
+     alone. Pushing and merging still wait for the requester's word.
 - **Once a design is agreed, how far to go alone depends on the blast radius.**
   *(added 2026-12-02, at the requester's instruction.)* If the change only
   *adds* — a new readout, a new offer, a new function, a new element — and no
@@ -446,7 +479,7 @@ requester comes back to each with its context forgotten. Claude does the review.
   attribute** unless a `[hidden]` guard sits beside it — a class setting `display`
   outranks the UA sheet's `[hidden]`. Nine features have been broken invisibly by
   it. Run `node scripts\css_check.js`.
-- Those two scripts plus `lock_check.js` and `map_sweep.js` are the **only**
+- Those two scripts plus `lock_check.js`, `blame_check.js` and `map_sweep.js` are the **only**
   automated reading of the frontend there is. After them, look at the page.
 - **No test may reach the real `sprints/`, `templates/sprint.md` or
   `data/roadmap.db`.** Point the module-level paths at `tmp_path`.
