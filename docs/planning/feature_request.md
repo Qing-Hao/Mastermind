@@ -102,7 +102,6 @@ put FR-13 above FR-12, and both are built and gone from this table.
 
 | # | Request | Complexity | Frequency | Impact | Priority |
 |---|---|---|---|---|---|
-| FR-31 | Known issue: amendment 9 and CLAUDE.md say a sprint history copy is per author; the code is per file | Prose only (a decision PR) | — | High | **P1** — the docs are wrong until it lands |
 | FR-30 | Sprint tab: `Ctrl+Z` takes back a word, not a whole block visit | Medium–large | Every edit | High | **P1** — asked for; design needs a yes |
 | FR-29 | Sprint tab: a drag that starts in an open block carries on past its edge | Medium | Unknown | Low–medium | **P3** — held until it proves necessary |
 | FR-1 | Say that sprint task points and phase `effort_points` are one currency | Prose only | — | High | **P1** |
@@ -240,29 +239,6 @@ other branch renders into is rebased onto them, not the other way round.**
   servers at the one file.
 - **One port per tree.** `--port 8000`, `8001`, `8002`. Two `--reload` servers on
   one port fail in a way that looks like a code error.
-
----
-
-## FR-31 · Known issue: the docs say a sprint history copy is per author — **P1**
-
-*Recorded 2026-12-13, when the Sprint tab PR merged with this mismatch knowingly:
-the requester's call was to merge and fix it in the next PR rather than hold the
-PR for a fresh amendment.*
-
-**What the code does.** `snapshot_sprint_file` keeps **one copy per file per ten
-minutes, whoever is saving**. It was per author, and two people typing in one
-file alternate their autosaves, so nearly every save opened a copy and a minute
-of editing together filled the 50-copy cap and pushed out the older history.
-Each version now lists everybody who saved into it.
-
-**What the docs still say.** PROMPT.md amendment 9 ("One snapshot per file per
-ten minutes per author") and CLAUDE.md non-negotiable 7, the fifth narrowing
-("coalesced to one snapshot per file per ten minutes per author").
-
-**The fix is prose only**: a decision PR changing both lines to "per file,
-whoever is saving", with the reason above. No code, no number other than the
-amendment it narrows. Nothing else is open: the code and its test
-(`test_case_15` in `tests/test_business_cases.py`) are on `main`.
 
 ---
 
