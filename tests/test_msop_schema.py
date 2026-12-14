@@ -7,7 +7,8 @@ import pytest
 from app import db
 
 NEW_COLUMNS = {
-    "person": {"password_hash", "is_manager", "is_admin", "disabled"},
+    "person": {"password_hash", "is_manager", "is_admin", "disabled",
+               "sso_username", "sso_subject"},
     "project": {"end_goal", "problem_statement", "account_id",
                 "first_expected_end", "expected_end", "actual_end",
                 "blocked_reason", "cancelled_on", "cancel_reason",

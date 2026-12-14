@@ -5,6 +5,9 @@ calls `migrate_msop` once, at its end. Every step is idempotent. New "required"
 columns are nullable or defaulted here; the server enforces "required".
 """
 
+import logging
+import sqlite3
+
 from app import db
 
 ADDED_COLUMNS = [
@@ -15,6 +18,10 @@ ADDED_COLUMNS = [
     # Bumped on sign-out, password change and disable; a cookie carrying an older
     # number is refused (audit I1).
     ("person", "session_version", "INTEGER NOT NULL DEFAULT 0"),
+    # Decision 027: the Keycloak username the admin types, and Keycloak's stable `sub`,
+    # stored on first SSO sign-in. Never exported, never shown (the sub).
+    ("person", "sso_username", "TEXT NOT NULL DEFAULT ''"),
+    ("person", "sso_subject", "TEXT"),
     ("project", "end_goal", "TEXT NOT NULL DEFAULT ''"),
     ("project", "problem_statement", "TEXT NOT NULL DEFAULT ''"),
     ("project", "account_id", "INTEGER REFERENCES account(id)"),
@@ -209,6 +216,19 @@ def _merge_duplicate_accounts(connection):
             (keeper["name"].strip(), min(r["retired"] for r in rows), keeper["id"]))
 
 
+def _sso_username_index(connection):
+    """One person per Keycloak username, ignoring case (T-092 N3). If rows already share a name
+    the index cannot be built: log that (no names) and carry on, so the app still starts. The
+    sign-in refuses such names as "unknown" until the admin fixes the duplicates."""
+    try:
+        connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_person_sso_username "
+                           "ON person(lower(sso_username)) WHERE sso_username != ''")
+    except sqlite3.IntegrityError:
+        logging.getLogger("uvicorn.error").warning(
+            "Could not create idx_person_sso_username: two people share a Keycloak username. "
+            "Fix the duplicates on the People page; the index is added on the next start.")
+
+
 def migrate_msop(connection):
     # Tables first: project.account_id references account.
     connection.executescript(TABLES)
@@ -216,6 +236,9 @@ def migrate_msop(connection):
         if column not in db.columns_of(connection, table):
             connection.execute(
                 f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_person_sso_subject "
+                       "ON person(sso_subject) WHERE sso_subject IS NOT NULL")
+    _sso_username_index(connection)
     connection.executescript(TABLES_V2)
     for table, column, definition in ADDED_COLUMNS_V2:
         if column not in db.columns_of(connection, table):

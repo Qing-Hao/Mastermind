@@ -202,7 +202,9 @@ def test_dependency_to_an_unknown_successor_is_refused_for_non_managers(client, 
 
 # --- every route is covered (audit N2) ------------------------------------
 
-EXEMPT_FROM_SESSION = {"/static", "/favicon.svg", "/msop/signin", "/api/msop/session"}
+# The two Keycloak routes (decision 027) are open by design and answer 404 while MSOP_SSO is off.
+EXEMPT_FROM_SESSION = {"/static", "/favicon.svg", "/msop/signin", "/api/msop/session",
+                       "/msop/sso/login", "/msop/sso/callback"}
 
 
 def _concrete(path):

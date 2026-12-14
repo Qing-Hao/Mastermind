@@ -134,3 +134,37 @@ def drive_app(tmp_path, handle, password, driver, hash_="#/overview"):
     if not text.startswith("RESULT:"):
         raise AssertionError("the page gave no result: " + (text or done.stdout[-400:])[:900])
     return json.loads(text[7:])
+
+
+def dump_page(tmp_path, path):
+    """Serve the real app on a free port and return the DOM headless Edge sees at `path`
+    (no sign-in; for pages that are open to everyone, like the sign-in page)."""
+    import threading
+    import time
+
+    import uvicorn
+
+    from app.main import app
+
+    browser = find_browser()
+    if not browser:
+        pytest.skip("no headless Edge or Chrome here")
+    port = _free_port()
+    assert port != 4002
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.1)
+        done = subprocess.run(
+            [browser, "--headless=new", "--disable-gpu", "--no-sandbox",
+             "--virtual-time-budget=5000", f"--user-data-dir={tmp_path / 'profile'}",
+             "--dump-dom", f"http://127.0.0.1:{port}{path}"],
+            capture_output=True, text=True, encoding="utf-8", timeout=120)
+    finally:
+        server.should_exit = True
+        thread.join(10)
+    return done.stdout

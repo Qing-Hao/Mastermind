@@ -292,8 +292,13 @@
   window.MSOP.createProject = openCreateDialog;
 
   async function signOut() {
-    try { await api("/api/msop/session", { method: "DELETE" }); } catch (_) { /* leave anyway */ }
-    location.href = "/msop/signin";
+    let next = "/msop/signin";
+    try {
+      const answer = await api("/api/msop/session", { method: "DELETE" });
+      // A company-account session also ends the Keycloak session (decision 027).
+      if (answer && answer.logout_url) next = answer.logout_url;
+    } catch (_) { /* leave anyway */ }
+    location.href = next;
   }
 
   // --- sidebar -----------------------------------------------------------------

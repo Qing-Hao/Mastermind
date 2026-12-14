@@ -12,6 +12,7 @@ import secrets
 import sys
 import threading
 import time
+from urllib.parse import urlsplit
 from datetime import datetime, timedelta
 
 ALGORITHM = "pbkdf2_sha256"
@@ -59,11 +60,15 @@ def verify_password(password, stored):
     return hmac.compare_digest(digest, expected)
 
 
-def new_session(person_id, now, version=0):
+def new_session(person_id, now, version=0, sso=False):
     """The cookie payload: who, which session version, and when it ends (epoch
-    seconds, as `auth.unseal` reads). A later version on the person's row ends it."""
-    return {"pid": person_id, "ver": version,
-            "exp": (now + timedelta(hours=SESSION_HOURS)).timestamp()}
+    seconds, as `auth.unseal` reads). A later version on the person's row ends it.
+    `sso` marks a Keycloak sign-in, so sign-out knows to end the realm session too."""
+    payload = {"pid": person_id, "ver": version,
+               "exp": (now + timedelta(hours=SESSION_HOURS)).timestamp()}
+    if sso:
+        payload["sso"] = True
+    return payload
 
 
 def session_valid(session, now):
@@ -81,6 +86,67 @@ def auth_switched_off(environ=None, modules=None):
     modules = sys.modules if modules is None else modules
     return (environ.get(ENV_AUTH_OFF, "").strip().lower() == "off"
             and ENV_UNDER_PYTEST in environ and "pytest" in modules)
+
+
+# --- Keycloak sign-in (decision 027) -------------------------------------------
+# Environment only: never the settings row, so nothing here can reach an export.
+ENV_SSO = "MSOP_SSO"
+ENV_OIDC = {"issuer": "MSOP_OIDC_ISSUER", "client_id": "MSOP_OIDC_CLIENT_ID",
+            "secret": "MSOP_OIDC_SECRET", "redirect_uri": "MSOP_OIDC_REDIRECT_URI"}
+SSO_TRANSACTION_COOKIE = "msop_sso_tx"
+SSO_CALLBACK_PATH = "/msop/sso/callback"
+SSO_LOGIN_PATH = "/msop/sso/login"
+
+
+def sso_enabled(environ=None):
+    """True only when MSOP_SSO is exactly `on`. Anything else, or nothing, is off."""
+    environ = os.environ if environ is None else environ
+    return environ.get(ENV_SSO, "").strip().lower() == "on"
+
+
+def sso_config(environ=None):
+    """The realm settings read from the environment. `redirect_uri` may be empty (the
+    request's own is used then); `complete` is False when issuer, client id or secret is."""
+    environ = os.environ if environ is None else environ
+    config = {key: environ.get(name, "").strip() for key, name in ENV_OIDC.items()}
+    # The issuer is normalised once (no trailing slash) and that value is the one compared
+    # everywhere: the discovery document and the token's `iss` (T-094 N1).
+    config["issuer"] = config["issuer"].rstrip("/")
+    # An issuer that is not https, or not a readable address, counts as not configured
+    # (T-092 I1, T-094 N3): the discovery document names the token endpoint, so it must itself
+    # come over TLS. There is no override.
+    config["complete"] = not sso_problems(config)
+    return config
+
+
+def issuer_host(issuer):
+    """The issuer's host name, or "" when it is not a readable https address."""
+    try:
+        parts = urlsplit(issuer)
+        return (parts.hostname or "") if parts.scheme == "https" else ""
+    except ValueError:
+        return ""
+
+
+def sso_problems(config):
+    """Names of the settings that stop sign-in from working (never their values)."""
+    problems = []
+    if not issuer_host(config["issuer"]):
+        problems.append(ENV_OIDC["issuer"] + (" (must be an https address)" if config["issuer"]
+                                              else " (missing)"))
+    for key in ("client_id", "secret"):
+        if not config[key]:
+            problems.append(ENV_OIDC[key] + " (missing)")
+    return problems
+
+
+def safe_destination(value):
+    """Where to land after sign-in: a path on this app, else the front page."""
+    if (isinstance(value, str) and value.startswith("/") and not value.startswith("//")
+            and "\\" not in value and "\n" not in value and "\r" not in value
+            and not value.startswith("/msop/sso")):
+        return value
+    return "/"
 
 
 class SignInThrottle:

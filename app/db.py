@@ -881,7 +881,9 @@ def list_issue_changes(limit=CHANGE_LOG_LIMIT):
 
 # The rows a version row may describe. A table not on this list has no history,
 # and adding one is a decision, not a convenience.
-VERSIONED = ("project", "phase", "deliverable", "milestone", "quarter_goal")
+VERSIONED = ("project", "phase", "deliverable", "milestone", "quarter_goal",
+             # Decision 027: only person.sso_username is ever logged under "person".
+             "person")
 
 # Written like any other column and never logged. `updated_at` is bookkeeping
 # rather than something somebody typed, and `sort_order` is a drag: "who

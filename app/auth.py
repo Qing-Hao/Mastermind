@@ -303,6 +303,8 @@ def fetch_metadata(issuer, timeout=DISCOVERY_TIMEOUT_SECONDS):
     except ValueError as error:
         raise AuthError("The discovery document is not JSON.") from error
 
+    if not isinstance(metadata, dict):
+        raise AuthError("The discovery document is not a JSON object.")
     for field in ("issuer", "authorization_endpoint", "token_endpoint"):
         if not metadata.get(field):
             raise AuthError(f"The discovery document names no `{field}`.")
@@ -376,7 +378,7 @@ def exchange_code(metadata, client_id, secret, code, redirect_uri,
         payload = response.json()
     except ValueError as error:
         raise AuthError("The token endpoint did not answer with JSON.") from error
-    if not payload.get("id_token"):
+    if not isinstance(payload, dict) or not payload.get("id_token"):
         raise AuthError("The token response carries no id_token.")
     return payload
 
@@ -388,13 +390,18 @@ def decode_segment(segment):
 
 def claims_from_id_token(id_token):
     """Read an ID token's claims without checking its signature. See the module docstring."""
+    if not isinstance(id_token, str):
+        raise AuthError("The id_token is not a string.")
     parts = id_token.split(".")
     if len(parts) != 3:
         raise AuthError("The id_token is not a JWT.")
     try:
-        return json.loads(decode_segment(parts[1]))
+        claims = json.loads(decode_segment(parts[1]))
     except (ValueError, TypeError) as error:
         raise AuthError("The id_token's payload is not readable JSON.") from error
+    if not isinstance(claims, dict):
+        raise AuthError("The id_token's payload is not a JSON object.")
+    return claims
 
 
 def check_claims(claims, issuer, client_id, nonce, now=None):

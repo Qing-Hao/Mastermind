@@ -21,7 +21,7 @@ from typing import Literal
 from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, model_validator
 
@@ -120,6 +120,12 @@ async def lifespan(_app):
             "MSOP_DB_PATH is not set. Set it (in .env or the environment) to the full "
             "path of the database file, outside OneDrive. See MSOP.md.")
     db.init_db()
+    if msop_auth.sso_enabled():
+        problems = msop_auth.sso_problems(msop_auth.sso_config())
+        if problems:   # names only, never values
+            logging.getLogger("uvicorn.error").warning(
+                "SSO is on but not set up: %s. The company sign-in button stays hidden.",
+                "; ".join(problems))
     # Captured here because the routes that announce a write are sync `def`, so
     # they run in a threadpool with no running loop of their own. `announce`
     # hands work back to this one.
@@ -656,7 +662,9 @@ app.include_router(msop_routes.router)
 app.add_exception_handler(OverflowError, msop_routes.overflow_refusal)
 
 MSOP_EXEMPT_PREFIXES = ("/static/",)
-MSOP_EXEMPT_PATHS = ("/favicon.svg", "/msop/signin")
+# The two Keycloak routes (decision 027) are open so a signed-out browser can use them; they
+# answer 404 themselves while MSOP_SSO is not `on`.
+MSOP_EXEMPT_PATHS = ("/favicon.svg", "/msop/signin", "/msop/sso/login", "/msop/sso/callback")
 # QH features we hide (decision 008): their routes answer 404, their code stays.
 MSOP_HIDDEN_PREFIXES = (
     "/api/sprints", "/api/template", "/api/graph", "/api/tracks/", "/api/issues",
@@ -827,8 +835,22 @@ async def same_host_protections(request, call_next):
 
 
 @app.get("/msop/signin")
-def msop_signin_page():
-    return FileResponse(os.path.join(STATIC_DIR, "msop_signin.html"))
+def msop_signin_page(sso_error: str = ""):
+    """The sign-in page. With MSOP_SSO on it also carries the company-account button; a failed
+    Keycloak sign-in comes back with a code that is looked up, never echoed (decision 027)."""
+    with open(os.path.join(STATIC_DIR, "msop_signin.html"), encoding="utf-8") as handle:
+        html = handle.read()
+    button = ('<a id="sso" class="sso" href="/msop/sso/login">Sign in with company account</a>'
+              if msop_auth.sso_enabled() and msop_auth.sso_config()["complete"] else "")
+    message = msop_routes.SSO_MESSAGES.get(sso_error, "")
+    html = html.replace("<!--sso-button-->", button)
+    html = html.replace("<!--sso-error-->", message_html(message))
+    return HTMLResponse(html)
+
+
+def message_html(message):
+    from html import escape
+    return escape(message)
 
 
 def redirect_uri(request):

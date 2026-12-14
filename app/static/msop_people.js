@@ -64,9 +64,11 @@
       const password = passwordField("Preset password");
       const manager = el("input", { type: "checkbox" });
       const admin = el("input", { type: "checkbox" });
+      const sso = el("input", { type: "text", autocomplete: "off", maxlength: 200 });
       window.MSOP.dialog({ title: "Create a person", label: "Create person",
         nodes: [window.MSOP.labelled("Handle (the sign-in name, no spaces)", handle),
           window.MSOP.labelled("Display name", name), password.node,
+          window.MSOP.labelled("Keycloak username (optional, for company sign-in)", sso),
           el("label", {}, manager, " Supervisor"), el("label", {}, admin, " Admin")],
         ready: () => !!handle.value.trim() && !!name.value.trim() && !!password.input.value,
         submit: async () => {
@@ -74,6 +76,7 @@
             await api("/api/msop/people", { method: "POST", body: JSON.stringify({
               handle: handle.value.trim(), display_name: name.value.trim(),
               password: password.input.value,
+              sso_username: sso.value.trim(),
               is_manager: manager.checked, is_admin: admin.checked }) });
           } finally {
             password.input.value = "";   // never kept, whether it worked or not
@@ -102,6 +105,22 @@
           await load();   // "No password" becomes "Active"
           await told();
           window.MSOP.say(`${person.has_password ? "Password reset" : "Password set"} for ${person.display_name}.`);
+        } });
+    }
+
+    function openSso(person) {
+      const input = el("input", { type: "text", autocomplete: "off", maxlength: 200,
+        value: person.sso_username || "" });
+      window.MSOP.dialog({ title: `Keycloak username for ${person.display_name}`,
+        label: "Save username",
+        nodes: [window.MSOP.labelled("Keycloak username", input),
+          el("p", { class: "msop-muted",
+            text: "They sign in with the company account using this name. Changing it links them afresh at their next company sign-in. Leave it empty for password sign-in only." })],
+        submit: async () => {
+          await send(person.id, { sso_username: input.value.trim() });
+          focusKey = `${person.id}-sso`;
+          await load();
+          await told();
         } });
     }
 
@@ -149,11 +168,17 @@
       count.textContent = plural(people.length, "person", "people");
       clear(results);
       results.appendChild(el("table", { class: "msop-table msop-people-table" },
-        el("thead", {}, el("tr", {}, ["Name", "Handle", "Supervisor", "Admin", "Status", ""]
+        el("thead", {}, el("tr", {}, ["Name", "Handle", "Keycloak username", "Supervisor", "Admin", "Status", ""]
           .map((h) => el("th", { text: h })))),
         el("tbody", {}, people.map((p) => el("tr", {},
           el("td", {}, el("strong", { text: p.display_name })),
           el("td", { text: p.handle }),
+          el("td", {},
+            el("span", { class: p.sso_username ? "" : "msop-muted",
+              text: p.sso_username ? `${p.sso_username}${p.sso_linked ? " (linked)" : ""}` : "none" }),
+            el("button", { type: "button", class: "msop-quiet", "data-key": `${p.id}-sso`,
+              text: "Edit", "aria-label": `Edit Keycloak username for ${p.display_name}`,
+              onclick: () => openSso(p) })),
           el("td", {}, flagBox(p, "is_manager", "Supervisor")),
           el("td", {}, flagBox(p, "is_admin", "Admin")),
           el("td", { class: p.disabled || !p.has_password ? "msop-muted" : "",

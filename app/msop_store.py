@@ -50,6 +50,11 @@ def apply_db_argument(value):
 
 PUBLIC_COLUMNS = ("id, handle, display_name, is_manager, is_admin, disabled,"
                   " password_hash != '' AS has_password")
+# Decision 027: the admin's People page also sees the Keycloak username and whether it is
+# linked yet. The `sub` itself is never returned by anything.
+ADMIN_COLUMNS = PUBLIC_COLUMNS + ", sso_username, sso_subject IS NOT NULL AS sso_linked"
+MAX_SSO_USERNAME = 200
+SSO_USERNAME_INDEX = "idx_person_sso_username"
 
 
 class PersonError(ValueError):
@@ -64,12 +69,37 @@ class DuplicateHandle(PersonError):
     pass
 
 
+class DuplicateSsoUsername(PersonError):
+    pass
+
+
+def clean_sso_username(value):
+    """The Keycloak username as stored: trimmed, at most MAX_SSO_USERNAME, no control characters."""
+    value = (value or "").strip()
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise PersonError("sso_username", "sso_username must not contain control characters")
+    if len(value) > MAX_SSO_USERNAME:
+        raise PersonError("sso_username",
+                          f"sso_username must be at most {MAX_SSO_USERNAME} characters")
+    return value
+
+
+def _username_taken(connection, username, except_id=None):
+    if not username:
+        return False
+    row = connection.execute(
+        "SELECT id FROM person WHERE sso_username = ? COLLATE NOCASE AND id IS NOT ?",
+        (username, except_id)).fetchone()
+    return row is not None
+
+
 def _public(row):
     if row is None:
         return None
     person = dict(row)
-    for key in ("is_manager", "is_admin", "disabled", "has_password"):
-        person[key] = bool(person[key])
+    for key in ("is_manager", "is_admin", "disabled", "has_password", "sso_linked"):
+        if key in person:
+            person[key] = bool(person[key])
     return person
 
 
@@ -80,28 +110,41 @@ def _check_password(password):
             f"password must be at least {msop_auth.MIN_PASSWORD_LENGTH} characters")
 
 
-def create_person(handle, display_name, password, is_manager=False, is_admin=False):
+def create_person(handle, display_name, password, is_manager=False, is_admin=False,
+                  sso_username="", author=""):
     handle = (handle or "").strip()
+    sso_username = clean_sso_username(sso_username)
     if not handle or any(ch.isspace() for ch in handle):
         raise PersonError("handle", "handle is required and has no spaces")
     _check_password(password)
     try:
         with db.connect() as connection:
+            if _username_taken(connection, sso_username):
+                raise DuplicateSsoUsername(
+                    "sso_username", f"sso_username '{sso_username}' is already used")
             cursor = connection.execute(
                 "INSERT INTO person (handle, display_name, password_hash, "
-                "is_manager, is_admin) VALUES (?, ?, ?, ?, ?)",
+                "is_manager, is_admin, sso_username) VALUES (?, ?, ?, ?, ?, ?)",
                 (handle, (display_name or "").strip(),
-                 msop_auth.hash_password(password), int(is_manager), int(is_admin)))
+                 msop_auth.hash_password(password), int(is_manager), int(is_admin),
+                 sso_username))
             person_id = cursor.lastrowid
-    except sqlite3.IntegrityError:
+            db.record_version(connection, "person", person_id,
+                              [("sso_username", "", sso_username)] if sso_username else [],
+                              author)
+    except sqlite3.IntegrityError as error:
+        if SSO_USERNAME_INDEX in str(error):     # a race past the check above (T-092 N3)
+            raise DuplicateSsoUsername(
+                "sso_username", f"sso_username '{sso_username}' is already used")
         raise DuplicateHandle("handle", f"handle '{handle}' is already taken")
-    return get_person(person_id)
+    return get_person(person_id, with_sso=True)
 
 
-def get_person(person_id):
+def get_person(person_id, with_sso=False):
     with db.connect() as connection:
         row = connection.execute(
-            f"SELECT {PUBLIC_COLUMNS} FROM person WHERE id = ?", (person_id,)).fetchone()
+            f"SELECT {ADMIN_COLUMNS if with_sso else PUBLIC_COLUMNS} FROM person WHERE id = ?",
+            (person_id,)).fetchone()
     return _public(row)
 
 
@@ -193,17 +236,19 @@ class LastAdmin(PersonError):
 
 
 def change_person(person_id, display_name=None, is_manager=None, is_admin=None,
-                  disabled=None, password=None):
+                  disabled=None, password=None, sso_username=None, author=""):
     """Every change to one person in one `BEGIN IMMEDIATE` transaction, so two admins
     cannot disable each other at the same moment (T-076 N10). The last enabled admin
     cannot lose admin: raises LastAdmin. Returns False when there is no such person."""
     if password is not None:
         _check_password(password)
         new_hash = msop_auth.hash_password(password)
+    if sso_username is not None:
+        sso_username = clean_sso_username(sso_username)
     with db.connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
-            "SELECT is_admin, disabled, password_hash FROM person WHERE id = ?",
+            "SELECT is_admin, disabled, password_hash, sso_username FROM person WHERE id = ?",
             (person_id,)).fetchone()
         if row is None:
             return False
@@ -225,20 +270,75 @@ def change_person(person_id, display_name=None, is_manager=None, is_admin=None,
         if password is not None:
             sets.append("password_hash = ?")
             values.append(new_hash)
+        if sso_username is not None and sso_username != row["sso_username"]:
+            if _username_taken(connection, sso_username, except_id=person_id):
+                raise DuplicateSsoUsername(
+                    "sso_username", f"sso_username '{sso_username}' is already used")
+            sets.append("sso_username = ?")
+            values.append(sso_username)
+            # A new name means a different Keycloak account may be meant: link again. A change
+            # of letter case alone is the same name (matching ignores case): keep the link.
+            if sso_username.lower() != row["sso_username"].lower():
+                sets.append("sso_subject = NULL")
+            db.record_version(connection, "person", person_id,
+                              [("sso_username", row["sso_username"], sso_username)], author)
         if password is not None or disabled is not None:
             sets.append("session_version = session_version + 1")
         if sets:
-            connection.execute(f"UPDATE person SET {', '.join(sets)} WHERE id = ?",
-                               (*values, person_id))
+            try:
+                connection.execute(f"UPDATE person SET {', '.join(sets)} WHERE id = ?",
+                                   (*values, person_id))
+            except sqlite3.IntegrityError as error:
+                if SSO_USERNAME_INDEX not in str(error):
+                    raise
+                raise DuplicateSsoUsername(
+                    "sso_username", f"sso_username '{sso_username}' is already used")
     return True
 
 
-def list_people(include_disabled=False):
+def match_sso_person(subject, username):
+    """Who a Keycloak sign-in is (decision 027): ("ok", person), or (reason, None) with
+    reason "unknown", "disabled" or "linked". One `BEGIN IMMEDIATE` transaction, so two
+    sign-ins cannot both claim one row.
+
+    The `sub` comes first. Failing that, `username` against `sso_username` (case-insensitive)
+    on a row with no `sub` yet, which then stores it. A row already holding another `sub`,
+    a disabled person and a row with no password (it cannot hold a session) are refused.
+    """
+    username = (username or "").strip()
+    if not subject:
+        return "unknown", None
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT id, disabled, password_hash, sso_subject FROM person WHERE sso_subject = ?",
+            (subject,)).fetchone()
+        if row is None and username:
+            rows = connection.execute(
+                "SELECT id, disabled, password_hash, sso_subject FROM person "
+                "WHERE sso_username = ? COLLATE NOCASE", (username,)).fetchall()
+            if len(rows) != 1:
+                return "unknown", None
+            row = rows[0]
+            if not row["disabled"] and row["password_hash"] != "":
+                if row["sso_subject"] is not None:
+                    return "linked", None
+                connection.execute("UPDATE person SET sso_subject = ? WHERE id = ?",
+                                   (subject, row["id"]))
+        if row is None or row["password_hash"] == "":
+            return "unknown", None
+        if row["disabled"]:
+            return "disabled", None
+        person_id = row["id"]
+    return "ok", get_person(person_id)
+
+
+def list_people(include_disabled=False, with_sso=False):
     """People with an account (a password and not disabled), or everyone."""
     where = "" if include_disabled else "WHERE password_hash != '' AND disabled = 0"
     with db.connect() as connection:
         rows = connection.execute(
-            f"SELECT {PUBLIC_COLUMNS} FROM person {where} "
+            f"SELECT {ADMIN_COLUMNS if with_sso else PUBLIC_COLUMNS} FROM person {where} "
             "ORDER BY display_name COLLATE NOCASE, handle COLLATE NOCASE").fetchall()
     return [_public(row) for row in rows]
 

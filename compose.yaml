@@ -56,6 +56,15 @@ services:
       # reaches off this machine into a deployment that never meant to.
       MASTERMIND_ISSUES: ${MASTERMIND_ISSUES:-}
 
+      # Keycloak company sign-in (decision 027), beside the password. Off unless
+      # MSOP_SSO is exactly `on`. Values come from .env, never from here. Register
+      # <app address>/msop/sso/callback in the realm client.
+      MSOP_SSO: ${MSOP_SSO:-}
+      MSOP_OIDC_ISSUER: ${MSOP_OIDC_ISSUER:-}
+      MSOP_OIDC_CLIENT_ID: ${MSOP_OIDC_CLIENT_ID:-}
+      MSOP_OIDC_SECRET: ${MSOP_OIDC_SECRET:-}
+      MSOP_OIDC_REDIRECT_URI: ${MSOP_OIDC_REDIRECT_URI:-}
+
     volumes:
       # The dataset, and the startup backups beside it. Irreplaceable.
       - ./data:/app/data

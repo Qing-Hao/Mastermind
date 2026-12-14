@@ -3,13 +3,16 @@
 import csv
 import io
 import hashlib
+import hmac
+import logging
 import re
 import time
+from urllib.parse import urlsplit, urlunsplit
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
 from app import auth, db, msop_auth, msop_locks, msop_permissions, msop_rules, msop_store
@@ -71,9 +74,9 @@ def person_from_request(request):
     return person
 
 
-def _start_session(response, request, person_id):
+def _start_session(response, request, person_id, sso=False):
     payload = msop_auth.new_session(person_id, _now(),
-                                    msop_store.session_version(person_id))
+                                    msop_store.session_version(person_id), sso=sso)
     response.set_cookie(
         msop_auth.SESSION_COOKIE,
         auth.seal(payload, auth.session_key(db.get_settings())),
@@ -182,7 +185,8 @@ def require_admin(request):
 
 
 def _refuse(error):
-    status = 409 if isinstance(error, msop_store.DuplicateHandle) else 422
+    status = 409 if isinstance(
+        error, (msop_store.DuplicateHandle, msop_store.DuplicateSsoUsername)) else 422
     raise HTTPException(status_code=status,
                         detail=f"{error.field}: {error}")
 
@@ -198,6 +202,7 @@ class PasswordChangeIn(BaseModel):
 
 
 class PersonIn(BaseModel):
+    sso_username: str = ""
     handle: str = ""
     display_name: str = ""
     password: str = ""
@@ -206,6 +211,7 @@ class PersonIn(BaseModel):
 
 
 class PersonEditIn(BaseModel):
+    sso_username: str | None = None
     display_name: str | None = None
     is_manager: bool | None = None
     is_admin: bool | None = None
@@ -241,10 +247,178 @@ def sign_in(body: SignInIn, request: Request, response: Response):
 def sign_out(request: Request, response: Response):
     # Ends every cookie issued for this person, so a copy of this one dies too.
     person = person_from_request(request)
+    was_sso = False
     if person is not None:
+        session = auth.unseal(request.cookies.get(msop_auth.SESSION_COOKIE, ""),
+                              auth.session_key(db.get_settings()))
+        was_sso = bool(session and session.get("sso"))
         msop_store.end_sessions(person["id"])
     response.delete_cookie(msop_auth.SESSION_COOKIE, path="/")
-    return {"ok": True}
+    answer = {"ok": True}
+    if was_sso and msop_auth.sso_enabled():
+        url = _sso_logout_url(request)
+        if url:
+            answer["logout_url"] = url   # the browser goes on to end the Keycloak session too
+    return answer
+
+
+# --- Keycloak sign-in (decision 027) -----------------------------------------
+# A second way to get the same `msop_session`. QH's gate stays hidden; only its helper
+# functions in `auth` are reused. Settings come from the environment, never the database.
+
+SSO_MESSAGES = {
+    "unknown": "No account matches this company sign-in. Ask the admin to add you.",
+    "disabled": DISABLED_MESSAGE,
+    "linked": "This username is already linked to a different company account. "
+              "Ask the admin.",
+    "state": "That sign-in did not start here or took too long. Please try again.",
+    "token": "The company sign-in could not be checked. Try again, or use your password.",
+    "cancelled": "The company sign-in was cancelled.",
+    "unavailable": "The company sign-in service could not be reached. "
+                   "Use your password for now.",
+    "config": "Company sign-in is not set up yet. Use your password for now.",
+}
+
+
+def _sso_redirect_uri(request, config):
+    return config["redirect_uri"] or (str(request.base_url).rstrip("/")
+                                      + msop_auth.SSO_CALLBACK_PATH)
+
+
+def _check_realm(metadata, config):
+    """The realm's discovery document must name the configured issuer (a trailing slash
+    aside) and every endpoint we use must be https. Raises `auth.AuthError` otherwise. This
+    never consults QH's allow-http switch: an http realm needs a separate decision (decision 027)."""
+    if str(metadata["issuer"]).rstrip("/") != config["issuer"].rstrip("/"):
+        raise auth.AuthError("The discovery document names another issuer.")
+    for field in ("authorization_endpoint", "token_endpoint", "end_session_endpoint"):
+        value = metadata.get(field)
+        if field == "end_session_endpoint" and not value:
+            continue
+        if not isinstance(value, str) or urlsplit(value).scheme != "https":
+            raise auth.AuthError(f"The discovery document's {field} is not https.")
+    return metadata
+
+
+def _session_is_sso(request):
+    session = auth.unseal(request.cookies.get(msop_auth.SESSION_COOKIE, ""),
+                          auth.session_key(db.get_settings()))
+    return bool(session and session.get("sso"))
+
+
+def _sso_logout_url(request):
+    """Keycloak's end-session URL returning to our sign-in page, or None."""
+    config = msop_auth.sso_config()
+    if not config["complete"]:
+        return None
+    try:
+        metadata = auth.fetch_metadata(config["issuer"])
+        _check_realm(metadata, config)
+    except auth.AuthError:
+        return None
+    parts = urlsplit(_sso_redirect_uri(request, config))
+    back = urlunsplit((parts.scheme, parts.netloc, "/msop/signin", "", ""))
+    return auth.logout_url(metadata, back, config["client_id"])
+
+
+SSO_LOG = logging.getLogger("uvicorn.error")
+SSO_LOG_CLOCK = time.monotonic
+SSO_LOG_STATE = {}          # code -> [time last logged, refusals held back since]
+SSO_LOG_SECONDS = 60
+
+
+def _sso_refusal(request, code):
+    # One line: the refusal code and the realm's host. Never the secret, the code, a token,
+    # the `sub` or the error text (they can quote the realm's answer).
+    # Anyone can reach the callback, so a code is written at most once a minute, with the
+    # number held back in between (T-094 N3).
+    now = SSO_LOG_CLOCK()
+    last, held = SSO_LOG_STATE.get(code, (None, 0))
+    if last is None or now - last >= SSO_LOG_SECONDS:
+        host = msop_auth.issuer_host(msop_auth.sso_config()["issuer"]) or "none"
+        extra = f"; {held} similar since the last line" if held else ""
+        SSO_LOG.warning("SSO sign-in refused: %s (issuer host %s)%s", code, host, extra)
+        SSO_LOG_STATE[code] = (now, 0)
+    else:
+        SSO_LOG_STATE[code] = (last, held + 1)
+    response = RedirectResponse(f"/msop/signin?sso_error={code}", status_code=303)
+    response.delete_cookie(msop_auth.SSO_TRANSACTION_COOKIE, path="/msop/sso")
+    return response
+
+
+def _sso_or_404():
+    if not msop_auth.sso_enabled():
+        raise HTTPException(status_code=404, detail="Not found.")
+
+
+@router.get("/msop/sso/login")
+def sso_login(request: Request, next: str = "/"):
+    _sso_or_404()
+    config = msop_auth.sso_config()
+    if not config["complete"]:
+        return _sso_refusal(request, "config")
+    try:
+        metadata = auth.fetch_metadata(config["issuer"])
+    except auth.AuthError:
+        return _sso_refusal(request, "unavailable")
+    try:
+        _check_realm(metadata, config)
+    except auth.AuthError:
+        return _sso_refusal(request, "token")
+    state, nonce = auth.random_token(), auth.random_token()
+    transaction = auth.new_transaction(state, nonce, msop_auth.safe_destination(next), False)
+    target = auth.authorize_url(metadata, config["client_id"],
+                                _sso_redirect_uri(request, config), state, nonce)
+    response = RedirectResponse(target, status_code=303)
+    response.set_cookie(
+        msop_auth.SSO_TRANSACTION_COOKIE,
+        auth.seal(transaction, auth.session_key(db.get_settings())),
+        httponly=True, samesite="lax", secure=request.url.scheme == "https",
+        max_age=auth.TRANSACTION_MINUTES * 60, path="/msop/sso")
+    return response
+
+
+@router.get("/msop/sso/callback")
+def sso_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    _sso_or_404()
+    key = auth.session_key(db.get_settings())
+    transaction = auth.unseal(request.cookies.get(msop_auth.SSO_TRANSACTION_COOKIE, ""), key)
+    if (transaction is None or not state
+            or not hmac.compare_digest(str(transaction.get("state", "")), state)):
+        return _sso_refusal(request, "state")
+    if error or not code:
+        return _sso_refusal(request, "cancelled")
+    config = msop_auth.sso_config()
+    if not config["complete"]:
+        return _sso_refusal(request, "config")
+    try:
+        metadata = auth.fetch_metadata(config["issuer"])
+    except auth.AuthError:
+        return _sso_refusal(request, "unavailable")
+    try:
+        _check_realm(metadata, config)
+        tokens = auth.exchange_code(metadata, config["client_id"], config["secret"], code,
+                                    _sso_redirect_uri(request, config))
+        claims = auth.claims_from_id_token(tokens["id_token"])
+        auth.check_claims(claims, config["issuer"], config["client_id"],
+                          transaction.get("nonce", ""))
+        if claims.get("azp") not in (None, config["client_id"]):
+            raise auth.AuthError("The token's authorized party is another client.")
+        subject = claims.get("sub")
+        if not isinstance(subject, str) or not subject.strip():
+            raise auth.AuthError("The token carries no subject.")
+    except auth.AuthError:
+        return _sso_refusal(request, "token")
+    username = claims.get("preferred_username")
+    outcome, person = msop_store.match_sso_person(
+        subject.strip(), username if isinstance(username, str) else "")
+    if person is None:
+        return _sso_refusal(request, outcome)
+    response = RedirectResponse(msop_auth.safe_destination(transaction.get("next")),
+                                status_code=303)
+    response.delete_cookie(msop_auth.SSO_TRANSACTION_COOKIE, path="/msop/sso")
+    _start_session(response, request, person["id"], sso=True)
+    return response
 
 
 @router.get("/api/msop/me")
@@ -265,8 +439,9 @@ def change_password(body: PasswordChangeIn, request: Request, response: Response
         msop_store.set_password(person["id"], body.new)
     except msop_store.PersonError as error:
         _refuse(error)
-    # Every older cookie is dead now; this browser gets a fresh one and stays in.
-    _start_session(response, request, person["id"])
+    # Every older cookie is dead now; this browser gets a fresh one and stays in. It keeps its
+    # company-account marker, so sign-out still ends the Keycloak session (T-092 N1).
+    _start_session(response, request, person["id"], sso=_session_is_sso(request))
     return {"ok": True}
 
 
@@ -274,16 +449,18 @@ def change_password(body: PasswordChangeIn, request: Request, response: Response
 def read_people(request: Request, include_disabled: bool = False):
     person = current_person(request)
     return msop_store.list_people(
-        include_disabled=include_disabled and person["is_admin"])
+        include_disabled=include_disabled and person["is_admin"],
+        with_sso=bool(person["is_admin"]))
 
 
 @router.post("/api/msop/people", status_code=201)
 def add_person(body: PersonIn, request: Request):
-    require_admin(request)
+    admin = require_admin(request)
     try:
         return msop_store.create_person(
             body.handle, body.display_name, body.password,
-            is_manager=body.is_manager, is_admin=body.is_admin)
+            is_manager=body.is_manager, is_admin=body.is_admin,
+            sso_username=body.sso_username, author=admin["handle"])
     except msop_store.PersonError as error:
         _refuse(error)
 
@@ -294,7 +471,8 @@ def edit_person(person_id: int, body: PersonEditIn, request: Request, response: 
     try:
         found = msop_store.change_person(
             person_id, display_name=body.display_name, is_manager=body.is_manager,
-            is_admin=body.is_admin, disabled=body.disabled, password=body.password)
+            is_admin=body.is_admin, disabled=body.disabled, password=body.password,
+            sso_username=body.sso_username, author=me["handle"])
     except msop_store.LastAdmin as error:
         raise HTTPException(status_code=409, detail=str(error))
     except msop_store.PersonError as error:
@@ -302,8 +480,9 @@ def edit_person(person_id: int, body: PersonEditIn, request: Request, response: 
     if not found:
         raise HTTPException(status_code=404, detail="No such person.")
     if body.password is not None and person_id == me["id"]:
-        _start_session(response, request, person_id)  # the reset ended every older cookie
-    return msop_store.get_person(person_id)
+        _start_session(response, request, person_id,
+                       sso=_session_is_sso(request))  # the reset ended every older cookie
+    return msop_store.get_person(person_id, with_sso=True)
 
 
 # --- projects (Task 4). /api/msop/ writes skip the middleware guard, so each
