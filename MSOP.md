@@ -45,7 +45,8 @@ Renamed tabs: Project is now "Project Status", Portfolio is now "Gantt Chart".
 - `app/msop_admin.py`: admin command (below)
 - `app/static/msop_signin.html`: the sign-in page at `/msop/signin`
 - `app/static/msop_core.js`, `msop_shell.js`, `msop_overview.js`, `msop_project.js`,
-  `msop_gantt.js`, `msop_expectations.js`, `msop_performance.js`, `msop_people.js`, `msop.css`:
+  `msop_gantt.js`, `msop_expectations.js`, `msop_performance.js`, `msop_people.js`,
+  `msop_settings.js` (Settings and its tabs; People is the first), `msop_live.js` (live editing), `msop.css`:
   our screens. `msop_core.js` sets `window.MSOP_OWN_SHELL`, which makes QH's `app.js` skip
   its boot (it would call hidden routes); QH's `.app` stays in the page but is not shown.
   No `innerHTML` in these files. They call our `/api/msop/...` routes, plus the QH routes
@@ -54,6 +55,15 @@ Renamed tabs: Project is now "Project Status", Portfolio is now "Gantt Chart".
 - Hooks in `app/main.py`: the router include, the `require_msop_session`
   middleware, and the 404s for hidden QH routes
 - Tests: `tests/test_msop_*.py`, helpers in `tests/msop_helpers.py`
+
+## Live editing (decision 023)
+
+Pages refresh without a reload over QH's `/ws`. The socket is accepted only with our session
+cookie and a same-origin `Origin` (T-080), and a message carries no data: the page asks for what
+it shows with its normal calls. **Go-live note (spec question 5):** the proxy chosen at go-live
+must pass WebSocket upgrades on `/ws` (and forward the host, as decision 022 describes), and the
+app must run with one worker, because the socket registry lives in process memory. Without it
+the page works but shows "Live updates paused. Reconnecting." and changes appear on reload.
 
 ## Sign-in
 

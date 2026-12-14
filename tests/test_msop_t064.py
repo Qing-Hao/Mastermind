@@ -79,11 +79,10 @@ def test_n1_hidden_routes_are_404_for_kx_with_odd_ids(client, ident):
 
 
 def test_n1_the_kept_qh_routes_are_not_hidden(client):
-    # Milestone and phase deletes stay reachable (they answer 404 for a missing row
-    # from QH's handler, not from the hiding rule: the body tells them apart).
+    # Task and project deletes stay reachable. Milestone writes and phase delete are
+    # hidden since decision 026 (tests/test_msop_t088.py).
     from app.main import msop_route_is_hidden
-    assert not msop_route_is_hidden("DELETE", "/api/phases/1")
-    assert not msop_route_is_hidden("POST", "/api/projects/1/milestones")
+    assert not msop_route_is_hidden("DELETE", "/api/deliverables/1")
     assert not msop_route_is_hidden("DELETE", "/api/projects/1")
     assert msop_route_is_hidden("PUT", "/api/projects/1.0")
 
@@ -108,8 +107,9 @@ def test_n2_a_kept_qh_write_stamps_the_local_date(client, monkeypatch):
     with db.connect() as connection:
         connection.execute("UPDATE project SET last_activity_on = '2020-01-01'"
                            " WHERE id = ?", (project["id"],))
-    response = client.post(f"/api/projects/{project['id']}/milestones",
-                           json={"name": "Door open", "target_date": "2026-11-01"})
+    phase = msop_store.create_phase(project["id"], "Build", "2026-10-05", "2026-11-30",
+                                    at=real_datetime.date.today())
+    response = client.post(f"/api/phases/{phase['id']}/deliverables", json={"name": "Door open"})
     assert response.status_code in (200, 201), response.text
     assert db.get_project(project["id"])["last_activity_on"] == "2031-03-04"
 

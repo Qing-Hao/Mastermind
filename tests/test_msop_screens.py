@@ -120,7 +120,7 @@ def test_project_page_only_calls_our_apis_and_the_allowed_qh_routes():
     text = source("msop_project.js")
     for route in ("/api/msop/projects/", "/deadline", "/actual-end", "/cancel", "/reopen",
                   "/comments", "/expectations", "/assignments", "/stakeholders",
-                  "/api/msop/accounts", "/api/msop/phases/"):
+                  "/api/msop/target-templates", "/api/msop/phases/"):
         assert route in text, route
     # QH's hidden project edit and phase add/edit/layout/shift are never asked for.
     for banned in ("/layout", "/shift"):
@@ -135,15 +135,15 @@ def test_project_page_only_calls_our_apis_and_the_allowed_qh_routes():
 def test_project_page_says_why_controls_are_disabled():
     text = source("msop_project.js")
     assert "Only this project's assignees can edit it" in text
-    assert "Only KX can edit expectations" in text
-    assert "Only KX can delete" in text
+    assert "Only a supervisor can edit targets" in text
+    assert "Only a supervisor can delete" in text
 
 
 def test_project_page_has_the_required_controls():
     text = source("msop_project.js")
     for needle in ("Change expected end", "Reason", "Actual end", "Cancel project", "Reopen",
-                   "Add expectation", "Comments", "Write a message", "Timeline",
-                   "Delete project", "Objective", "End goal", "Problem statement",
+                   "Add target", "Comments", "Write a message", "Solution requirements (Timeline)",
+                   "Delete project", "Project settings",
                    "Stakeholders", "Blocked"):
         assert needle in text, needle
 
@@ -195,8 +195,8 @@ def test_gantt_segments_are_focusable_images():
 def test_expectations_screen_has_csv_filters_and_the_standard_tooltips():
     text = source("msop_expectations.js")
     for needle in ("/api/msop/expectations", "/api/msop/expectations.csv", "Download CSV",
-                   "Only KX can edit expectations", "Only KX can delete",
-                   "No expectations yet", "judged at the end", "Add expectation"):
+                   "Only a supervisor can edit targets", "Only a supervisor can delete",
+                   "No targets yet", "judged at the end", "Add target"):
         assert needle in text, needle
     assert "Due" not in text.replace("judged", "")   # the Due column is gone
 

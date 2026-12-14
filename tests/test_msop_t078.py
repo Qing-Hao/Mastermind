@@ -112,13 +112,15 @@ def test_i2_a_field_the_other_tab_did_not_touch_is_not_a_conflict(client, world)
     client.put(f"/api/msop/projects/{ann_project['id']}",
                json={"goal": "Newer", "base": {"goal": ""}})
     other = client.put(f"/api/msop/projects/{ann_project['id']}",
-                       json={"end_goal": "Fine", "base": {"end_goal": ""}})
+                       json={"blocked_reason": "Fine", "base": {"blocked_reason": ""}})
     assert other.status_code == 200
 
 
 def test_i2_the_account_is_compared_by_name(client, world):
     ann_project = project(world["ann"])
     sign_in(client, "ann")
+    msop_store.create_account("Contoso")
+    msop_store.create_account("Fabrikam")
     client.put(f"/api/msop/projects/{ann_project['id']}", json={"account_name": "Contoso"})
     stale = client.put(f"/api/msop/projects/{ann_project['id']}",
                        json={"account_name": "Fabrikam", "base": {"account_name": ""}})
@@ -158,8 +160,8 @@ def test_i2_the_screen_sends_what_it_loaded(client):
     assert "base:" in source[source.index("function openPeopleDialog"):][:3000]
     phase = source[source.index('button("Save phase"'):source.index('button("Delete phase"')]
     assert "base: { name: phase.name" in phase
-    milestone = source[source.index('button("Save milestone"'):source.index("const mName")]
-    assert "expect: { name: m.name" in milestone
+    milestone = source[source.index('button("Save milestone"'):source.index("const phaseNodes")]
+    assert "base: { name: m.name" in milestone       # decision 026: our route, `base` not QH's `expect`
 
 
 def test_n11_project_and_phase_traces_name_the_person(client, world):
@@ -338,10 +340,10 @@ def test_d021_unused_qh_reads_answer_404(client, world, path):
 def test_d021_the_writes_the_page_uses_stay_open(client, world):
     sign_in(client, "ann")
     mine = project(world["ann"])
-    made = client.post(f"/api/projects/{mine['id']}/milestones",
-                       json={"name": "Go", "target_date": "2026-02-01"})
+    phase = msop_store.create_phase(mine["id"], "Build", "2026-01-05", "2026-02-01", at=date.today())
+    made = client.post(f"/api/phases/{phase['id']}/deliverables", json={"name": "Go"})
     assert made.status_code != 404, made.text
-    assert client.delete(f"/api/milestones/{made.json()['id']}").status_code == 204
+    assert client.delete(f"/api/deliverables/{made.json()['id']}").status_code == 204
 
 
 def test_d021_our_own_people_list_still_works(client, world):

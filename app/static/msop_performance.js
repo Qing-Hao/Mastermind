@@ -7,7 +7,8 @@
   const { el, clear, api, plural, statusIcon, STATUS_LABEL } = window.MSOP;
 
   // Cancelled is not offered: Cancelled projects never count (decision 008).
-  const STATUS_CHOICES = ["delayed", "active", "not_started", "completed"]
+  // Built when the screen is drawn, so a renamed status shows (Labels, T-083 N2).
+  const statusChoices = () => ["delayed", "active", "not_started", "completed"]
     .map((s) => ({ value: s, label: STATUS_LABEL[s] }));
 
   // Kept between visits: the year, the filters and which people are open.
@@ -55,7 +56,7 @@
     root.appendChild(el("h2", { text: "Performance Tracking" }));
     root.appendChild(el("div", { class: "msop-pp-card msop-locked", role: "status" },
       el("span", { "aria-hidden": "true", text: "🔒 " }),
-      el("span", { text: "Performance Tracking is visible to KX only" })));
+      el("span", { text: "Performance Tracking is visible to supervisors only" })));
   }
 
   // ctx: { me, stale(), open(projectId) }
@@ -135,7 +136,7 @@
         el("td", {}, statusIcon(project.status), " ", STATUS_LABEL[project.status]),
         el("td", { text: role }),
         el("td", { class: ended.late ? "msop-red" : "", text: ended.text }),
-        el("td", { text: judged.total ? `${judged.met} of ${judged.total}` : "None assessed" }));
+        el("td", { text: judged.total ? `${judged.met} of ${plural(judged.total, "target")}` : "None assessed" }));
     }
 
     function personRow(row, ref) {
@@ -166,7 +167,7 @@
           row.projects.length
             ? el("table", { class: "msop-table msop-perf-projects" },
               el("thead", {}, el("tr", {}, ["Project", "Account", "Status", "Role", "On time",
-                `Expectations assessed in ${row.year}`].map((h) => el("th", { text: h })))),
+                `Targets assessed in ${row.year}`].map((h) => el("th", { text: h })))),
               el("tbody", {}, row.projects.map((p) => projectLine(row, p, ref))))
             : el("p", { class: "msop-muted", text: "No projects for this year." }))));
       }
@@ -189,8 +190,8 @@
           el("th", { text: "Person" }), el("th", { text: "Projects" }), el("th", { text: "Accounts" }),
           el("th", { title: "Projects that ended in the year, on or before the latest expected end",
             text: "% completed on time" }),
-          el("th", { title: "Expectations judged Met, of those judged in the year",
-            text: "% expectations met" }))),
+          el("th", { title: "Targets judged Met, of those judged in the year",
+            text: "% targets met" }))),
         el("tbody", {}, rows.map((r) => personRow(r, ref)))));
     }
 
@@ -198,7 +199,7 @@
     root.appendChild(el("div", { class: "msop-title-row" }, el("h2", { text: "Performance Tracking" })));
     root.appendChild(picker);
     root.appendChild(el("div", { class: "msop-filters" },
-      window.MSOP.filterDropdown("Project status", STATUS_CHOICES, kept.statuses, changed, "All"),
+      window.MSOP.filterDropdown("Project status", statusChoices(), kept.statuses, changed, "All"),
       window.MSOP.filterDropdown("Account", [{ value: "", label: "No account (General)" },
         ...accounts.map((a) => ({ value: a, label: a }))], kept.accounts, changed, "All"),
       count,

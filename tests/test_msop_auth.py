@@ -104,7 +104,7 @@ def test_sign_in_then_me(client):
     assert me.status_code == 200
     assert me.json() == {"id": me.json()["id"], "handle": "ali",
                          "display_name": "Ali Fake", "is_manager": False,
-                         "is_admin": False}
+                         "is_admin": False, "echo": ""}
 
 
 def test_handle_is_case_insensitive_at_sign_in(client):

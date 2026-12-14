@@ -98,7 +98,7 @@ def test_n4_the_gantt_stats_are_36px_like_the_overview():
 
 def test_n3_the_expectations_wording_follows_the_spec():
     ex = js("msop_expectations.js")
-    assert "No expectations match these filters." in ex
+    assert "No targets match these filters." in ex
     assert "No projects match these filters." not in ex
     assert '"person", "people"' not in ex
 

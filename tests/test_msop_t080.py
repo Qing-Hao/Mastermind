@@ -124,7 +124,7 @@ SWITCH = """
       } else {
         before = JSON.parse(sessionStorage.t080); location.hash = '#/project/' + PROJECT; await sleep(1500);
       }
-      out = {before, edit: edit().disabled, people: nav('People'), reloaded: !!performance.getEntriesByType('navigation')
+      out = {before, edit: edit().disabled, people: nav('Settings'), reloaded: !!performance.getEntriesByType('navigation')
         .find((n) => n.type === 'reload')};
 """
 
@@ -537,13 +537,16 @@ def test_n6_a_phase_save_without_a_base_still_works(client, world):
 def test_n6_a_stale_milestone_save_is_refused(client, world):
     made = _project(world["ann"])
     sign_in(client, "ann")
-    milestone = client.post(f"/api/projects/{made['id']}/milestones",
-                            json={"name": "Go", "target_date": "2026-02-01"}).json()
-    url = f"/api/milestones/{milestone['id']}"
+    phase = msop_store.create_phase(made["id"], "Build", "2026-02-01", "2026-03-01",
+                                    at=date.today())
+    milestone = client.post(f"/api/msop/projects/{made['id']}/milestones",
+                            json={"name": "Go", "target_date": "2026-02-01",
+                                  "phase_id": phase["id"]}).json()
+    url = f"/api/msop/milestones/{milestone['id']}"
     assert client.put(url, json={"target_date": "2026-02-09",
-                                 "expect": {"name": "Go", "target_date": "2026-02-01"}}).status_code == 200
+                                 "base": {"name": "Go", "target_date": "2026-02-01"}}).status_code == 200
     stale = client.put(url, json={"name": "Renamed",
-                                  "expect": {"name": "Go", "target_date": "2026-02-01"}})
+                                  "base": {"name": "Go", "target_date": "2026-02-01"}})
     assert stale.status_code == 409
 
 
@@ -551,8 +554,8 @@ def test_n6_the_screen_sends_the_base_with_phase_and_milestone_saves():
     source = (STATIC_DIR / "msop_project.js").read_text(encoding="utf-8")
     phase = source[source.index('button("Save phase"'):source.index('button("Delete phase"')]
     assert "base:" in phase
-    milestone = source[source.index('button("Save milestone"'):source.index("const mName")]
-    assert "expect:" in milestone
+    milestone = source[source.index('button("Save milestone"'):source.index("const phaseNodes")]
+    assert "base:" in milestone
 
 
 # --- T-079 N4: the phase editor shows the follow-up-check message ---------------------

@@ -367,7 +367,7 @@ def test_d020_the_gantt_refuses_a_window_over_ten_years_on_the_client_too():
 
 def test_d020_people_has_the_manager_and_admin_ticks_on_an_existing_person():
     people = js("msop_people.js")
-    assert 'flagBox(p, "is_manager", "Manager")' in people
+    assert 'flagBox(p, "is_manager", "Supervisor")' in people
     assert 'flagBox(p, "is_admin", "Admin")' in people
     flag = people.split("async function setFlag(")[1].split("function flagBox(")[0]
     # the server's refusal (409 for the last admin) shows inline, and the tick goes back
@@ -405,13 +405,13 @@ def test_t076_n4_people_shows_no_password_for_a_person_without_one():
 def test_t076_n5_people_refreshes_the_shared_people_list_after_a_change():
     assert "ctx.changed" in js("msop_people.js")
     shell = js("msop_shell.js")
-    changed = shell.split("window.MSOP.people.mount(root,")[1][:500]
+    changed = shell.split("window.MSOP.settings.mount(root,")[1][:900]
     assert "state.people.splice(" in changed and '"/api/msop/people"' in changed
 
 
 def test_t076_n7_the_people_menu_entry_is_filtered_for_non_admins():
     text = js("msop_shell.js")
-    assert "TABS.filter((tab) => !tab.admin || state.me.is_admin)" in text
+    assert "TABS.filter((tab) => !tab.staff || state.me.is_admin || state.me.is_manager)" in text
 
 
 def test_t076_n7_the_people_screen_clears_both_password_inputs():

@@ -60,16 +60,14 @@ def test_qh_phase_and_project_edit_routes_are_404_for_everyone(client, world, ha
 
 
 def test_qh_routes_the_page_still_needs_stay_open(client, world):
-    """Phases are deleted, and milestones and tasks edited, through QH's routes
-    until our own replace them (T-061). Rights are still the guard's."""
-    assert client.post(f"/api/projects/{world['project']}/milestones",
-                       json={"name": "Beta", "target_date": "2026-11-01"}).status_code == 201
+    """Tasks are edited through QH's routes until our own replace them (T-061). Rights are
+    still the guard's. Milestones and phase delete are ours since decision 026."""
     assert client.post(f"/api/phases/{world['phase']}/deliverables",
                        json={"name": "Task"}).status_code == 201
     switch_to(client, "bob")
-    assert client.delete(f"/api/phases/{world['phase']}").status_code == 403
+    assert client.delete(f"/api/msop/phases/{world['phase']}").status_code == 403
     switch_to(client, "ann")
-    assert client.delete(f"/api/phases/{world['phase']}").status_code == 204
+    assert client.delete(f"/api/msop/phases/{world['phase']}").status_code == 200
 
 
 def test_our_project_edit_ignores_qhs_owner_field(client, world):
@@ -86,4 +84,4 @@ def test_our_phase_edit_is_refused_for_a_non_assignee(client, world):
     response = client.put(f"/api/msop/phases/{world['phase']}", json={
         "name": "X", "start_date": "2026-10-05", "end_date": "2026-10-16"})
     assert response.status_code == 403
-    assert response.json() == {"detail": "Only this project's assignees and KX can edit it"}
+    assert response.json() == {"detail": "Only this project's assignees and supervisors can edit it"}

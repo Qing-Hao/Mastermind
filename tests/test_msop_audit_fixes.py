@@ -167,8 +167,21 @@ MSOP_BODIES = {
                                      "end_date": "2026-10-06"},
     "/api/msop/phases/1": {"name": "x", "start_date": "2026-10-05",
                            "end_date": "2026-10-06"},
+    "/api/msop/projects/1/milestones": {"name": "x", "target_date": "2026-10-06", "phase_id": 1},
+    "/api/msop/milestones/1": {"name": "x"},
     "/api/msop/projects/1/expectations": {"text": "x"},
     "/api/msop/expectations/1": {"text": "x"},
+    "/api/msop/projects/1/state-rows": {"current_state": "x"},
+    "/api/msop/state-rows/1": {"achieved": True},
+    "/api/msop/accounts": {"name": "x"},
+    "/api/msop/accounts/1": {"name": "x"},
+    "/api/msop/target-templates": {"text": "x"},
+    "/api/msop/target-templates/1": {"text": "x"},
+    "/api/msop/state-row-templates": {"current_state": "x"},
+    "/api/msop/state-row-templates/1": {"current_state": "x"},
+    "/api/msop/comments/1": {"body": "x"},
+    "/api/msop/governance": {"text": "x"},
+    "/api/msop/labels": {},
     "/api/msop/projects/1/deadline": {"to_date": "2026-12-01", "reason": "x"},
     "/api/msop/projects/1/actual-end": {"actual_end": "2026-11-18"},
     "/api/msop/projects/1/cancel": {"cancelled_on": "2026-10-20", "reason": "x"},
@@ -182,6 +195,7 @@ OPEN_MSOP_WRITES = ("/api/msop/session", "/api/msop/me/password", "/api/msop/peo
 
 def test_a_non_assignee_is_refused_on_every_msop_write_route(client, world):
     add_phase(client, world["project"])
+    db.create_milestone(world["project"], "Walk", target_date="2026-10-06")   # milestone 1
     with db.connect() as connection:  # alert 1 exists, on a project bob is not on
         connection.execute(
             "INSERT INTO alert (id, kind, project_id, dedupe_key, raised_on)"
@@ -203,6 +217,7 @@ def test_a_non_assignee_is_refused_on_every_msop_write_route(client, world):
             # Every target id exists except the expectation, which has no project.
             # An alert you cannot see is a 404, the same as one that is not there.
             expected = ((403, 404) if "/expectations/" in url or "/alerts/" in url
+                        or "/state-rows/" in url or "/comments/" in url
                         else (403,))
             assert response.status_code in expected, (method, url, response.text)
             seen += 1

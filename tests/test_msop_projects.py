@@ -88,8 +88,9 @@ def test_expected_end_before_start_422(client, people):
     assert db.list_projects() == []
 
 
-def test_account_typed_is_created_then_reused(client, people):
+def test_an_account_from_the_list_is_reused_ignoring_case(client, people):
     sign_in(client, "kx")
+    msop_store.create_account("ABMB")
     first = client.post("/api/msop/projects",
                         json=body(people["ann"]["id"], account_name="ABMB")).json()
     second = client.post("/api/msop/projects",
@@ -163,6 +164,8 @@ def test_cannot_assign_disabled_or_accountless_person(client, people):
 
 def test_stakeholder_suggestions_same_account(client, people):
     sign_in(client, "kx")
+    for listed in ("ABMB", "Other Bank"):
+        msop_store.create_account(listed)
     x = make_project(client, people["ann"], account_name="ABMB")
     y = make_project(client, people["ann"], account_name="abmb")
     z = make_project(client, people["ann"], account_name="Other Bank")
@@ -178,6 +181,7 @@ def test_stakeholder_suggestions_no_account_uses_no_account(client, people):
     sign_in(client, "kx")
     a = make_project(client, people["ann"])
     b = make_project(client, people["ann"])
+    msop_store.create_account("ABMB")
     c = make_project(client, people["ann"], account_name="ABMB")
     client.put(f"/api/msop/projects/{a['id']}/stakeholders", json={"names": ["Admin"]})
     client.put(f"/api/msop/projects/{c['id']}/stakeholders", json={"names": ["Finance"]})
@@ -186,6 +190,8 @@ def test_stakeholder_suggestions_no_account_uses_no_account(client, people):
 
 def test_accounts_prefix_search_case_insensitive(client, people):
     sign_in(client, "kx")
+    for listed in ("ABMB", "Acme", "Zed"):
+        msop_store.create_account(listed)
     make_project(client, people["ann"], account_name="ABMB")
     make_project(client, people["ann"], account_name="Acme")
     make_project(client, people["ann"], account_name="Zed")
@@ -206,16 +212,16 @@ def test_replace_stakeholders_dedupes_and_replaces(client, people):
 
 def test_update_details_does_not_change_expected_end(client, people):
     sign_in(client, "ann")
+    msop_store.create_account("ABMB")
     p = make_project(client, people["ann"])
     response = client.put(f"/api/msop/projects/{p['id']}", json={
-        "name": "Renamed", "goal": "G", "end_goal": "EG", "problem_statement": "PS",
+        "name": "Renamed", "goal": "G",
         "account_name": "ABMB", "start_date": "2026-01-06",
         "blocked_reason": "Waiting", "expected_end": "2027-01-01"})
     assert response.status_code == 200, response.text
     updated = response.json()
-    assert (updated["name"], updated["goal"], updated["end_goal"],
-            updated["problem_statement"], updated["blocked_reason"],
-            updated["start_date"]) == ("Renamed", "G", "EG", "PS", "Waiting", "2026-01-06")
+    assert (updated["name"], updated["goal"], updated["blocked_reason"],
+            updated["start_date"]) == ("Renamed", "G", "Waiting", "2026-01-06")
     assert updated["account_id"] is not None
     assert updated["expected_end"] == "2026-03-01"
     assert updated["last_activity_on"]

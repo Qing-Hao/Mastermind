@@ -5,10 +5,10 @@
   "use strict";
   const { el, clear, api, plural, statusIcon, STATUS_LABEL } = window.MSOP;
 
-  const REFUSED_KX = "Only KX can edit expectations";
-  const REFUSED_DELETE = "Only KX can delete";
+  const REFUSED_KX = "Only a supervisor can edit targets";
+  const REFUSED_DELETE = "Only a supervisor can delete";
   const SHAPE = { met: "✓", not_met: "✕", not_assessed: "○" };
-  const STATE_LABEL = { met: "Met", not_met: "Not met", not_assessed: "Not assessed" };
+  const STATE_LABEL = window.MSOP.ASSESSMENT_LABEL;
 
   // Kept between visits: the filters and which person sections the user opened or closed.
   const kept = { filters: null, opened: new Set(), closed: new Set() };
@@ -19,9 +19,9 @@
 
   function blockSummary(project) {
     const { met, total } = project.summary;
-    if (!total) return "No expectations yet";
+    if (!total) return "No targets yet";
     if (project.status === "completed") return `${met} of ${total} met, ${pctOf(met, total)}%`;
-    return `${plural(total, "expectation")}, judged at the end`;
+    return `${plural(total, "target")}, judged at the end`;
   }
 
   function personSummary(group) {
@@ -73,7 +73,7 @@
         data = await api(`/api/msop/expectations?${filterQuery(f)}`);
       } catch (problem) {
         if (ticket !== latest || (ctx.stale && ctx.stale())) return;
-        error.textContent = `Could not load the expectations: ${problem.message}`;
+        error.textContent = `Could not load the targets: ${problem.message}`;
         error.hidden = false;
         return;
       }
@@ -103,7 +103,7 @@
         patchRow(await work());
       } catch (problem) {
         window.MSOP.say(problem.status === 404
-          ? "This expectation was deleted. The list has been refreshed." : problem.message);
+          ? "This target was deleted. The list has been refreshed." : problem.message);
         await load();   // the item may be gone or changed: read the page again
       }
     }
@@ -134,7 +134,7 @@
         view.text.textContent = updated.text;
         view.select.value = updated.state;
         view.select.setAttribute("aria-label", `Assessment: ${updated.text}`);
-        view.comment.setAttribute("aria-label", `KX comment: ${updated.text}`);
+        view.comment.setAttribute("aria-label", `Supervisor comment: ${updated.text}`);
         if (document.activeElement !== view.comment) view.comment.value = updated.kx_comment || "";
       }
       for (const refresh of registry.summaries) refresh();
@@ -144,8 +144,8 @@
 
     function openAdd(project) {
       const text = el("textarea", { rows: 3, maxlength: 500, required: true });
-      window.MSOP.dialog({ title: `Add expectation to ${project.name}`, label: "Add",
-        nodes: [window.MSOP.labelled("Expectation", text)],
+      window.MSOP.dialog({ title: `Add target to ${project.name}`, label: "Add",
+        nodes: [window.MSOP.labelled("Target", text)],
         ready: () => !!text.value.trim(),
         submit: async () => {
           try {
@@ -162,15 +162,15 @@
     function openEdit(e) {
       const text = el("textarea", { rows: 3, maxlength: 500, required: true });
       text.value = e.text;
-      window.MSOP.dialog({ title: "Edit expectation", label: "Save",
-        nodes: [window.MSOP.labelled("Expectation", text)],
+      window.MSOP.dialog({ title: "Edit target", label: "Save",
+        nodes: [window.MSOP.labelled("Target", text)],
         ready: () => !!text.value.trim(),
         submit: async () => {
           try {
             patchRow(await put(e.id, { text: text.value.trim() }));
           } catch (problem) {
             if (!/No such expectation/.test(problem.message)) throw problem;
-            window.MSOP.say("This expectation was deleted. The list has been refreshed.");
+            window.MSOP.say("This target was deleted. The list has been refreshed.");
             await load();
           }
         } });
@@ -180,9 +180,9 @@
       const { met, total } = project.summary;
       const before = pctOf(met, total);
       const after = pctOf(met - (e.state === "met" ? 1 : 0), total - 1);
-      const goes = `Project goes from ${before === null ? "no expectations" : before + "%"} to `
-        + `${after === null ? "no expectations" : after + "% met"}`;
-      window.MSOP.dialog({ title: "Delete this expectation?", label: "Delete expectation",
+      const goes = `Project goes from ${before === null ? "no targets" : before + "%"} to `
+        + `${after === null ? "no targets" : after + "% met"}`;
+      window.MSOP.dialog({ title: "Delete this target?", label: "Delete target",
         nodes: [el("p", { text: e.text }), el("p", { text: goes }),
           el("p", { class: "msop-muted",
             text: "This removes it from the project and from Performance Tracking." })],
@@ -196,7 +196,7 @@
             return;
           }
           await load();
-          window.MSOP.say(after === null ? "Deleted. No expectations yet." : `Deleted. Now ${after}% met.`);
+          window.MSOP.say(after === null ? "Deleted. No targets yet." : `Deleted. Now ${after}% met.`);
         } });
     }
 
@@ -206,8 +206,15 @@
           selected: s === e.state })));
       select.addEventListener("change", () => act(() => put(e.id, { state: select.value })));
       const comment = el("input", gateKx({ type: "text", value: e.kx_comment || "",
-        "aria-label": `KX comment: ${e.text}`, maxlength: 2000 }));
-      comment.addEventListener("change", () => act(() => put(e.id, { kx_comment: comment.value })));
+        "aria-label": `Supervisor comment: ${e.text}`, maxlength: 2000 }));
+      // A box with typing in it counts as "in use" for a live refresh (T-083 I2).
+      comment.addEventListener("input", () =>
+        comment.toggleAttribute("data-editing", comment.value !== comment.defaultValue));
+      comment.addEventListener("change", async () => {
+        await act(() => put(e.id, { kx_comment: comment.value }));
+        comment.defaultValue = comment.value;   // saved: no longer "being typed in"
+        comment.removeAttribute("data-editing");
+      });
       const shape = el("span", { class: "msop-ex-shape", "aria-hidden": "true", text: SHAPE[e.state] });
       const text = el("span", { text: e.text });
       if (!registry.rows.has(e.id)) registry.rows.set(e.id, []);
@@ -231,11 +238,11 @@
           summary,
           project.account ? el("span", { class: "msop-muted", text: project.account }) : null,
           el("span", { class: "msop-spacer" }),
-          el("button", { type: "button", class: "msop-quiet", text: "Add expectation",
+          el("button", { type: "button", class: "msop-quiet", text: "Add target",
             ...gateKx(), onclick: () => openAdd(project) })),
         project.expectations.length ? el("div", { class: "msop-ex-row msop-ex-head msop-muted" },
-          el("span", {}), el("span", { text: "Expectation" }), el("span", { text: "Assessment" }),
-          el("span", { text: "KX comment" }), el("span", {}), el("span", {})) : null,
+          el("span", {}), el("span", { text: "Target" }), el("span", { text: "Assessment" }),
+          el("span", { text: "Supervisor comment" }), el("span", {}), el("span", {})) : null,
         project.expectations.map((e) => row(project, e)));
     }
 
@@ -258,11 +265,11 @@
       current = data;
       registry = { rows: new Map(), summaries: [] };
       const total = data.groups.reduce((n, g) => n + g.projects.reduce((m, p) => m + p.expectations.length, 0), 0);
-      count.textContent = plural(total, "expectation");
+      count.textContent = plural(total, "target");
       clear(results);
       if (!data.groups.length) {
         results.appendChild(el("p", { class: "msop-muted",
-          text: "No expectations match these filters." }));
+          text: "No targets match these filters." }));
         return;
       }
       for (const group of data.groups) {
@@ -297,7 +304,7 @@
     }
 
     root.appendChild(el("div", { class: "msop-title-row" },
-      el("h2", { text: "Project Expectations" })));
+      el("h2", { text: "Project Targets and Goals" })));
     root.appendChild(el("div", { class: "msop-filters" }, dropdowns, projectSlot,
       window.MSOP.filterDropdown("Assessment", stateChoices, f.states, () => load(), "All"),
       old.node, count));

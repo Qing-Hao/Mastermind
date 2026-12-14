@@ -64,16 +64,17 @@ def test_predicates():
 ROUTES = {
     # QH's project edit and phase add, edit, layout and shift are hidden (T-061,
     # decision 016): test_msop_project_page.py checks they answer 404.
-    "delete phase": lambda w: ("DELETE", f"/api/phases/{w['phase']}", None),
+    # Decision 026: QH's milestone writes and phase delete are hidden (404); ours take over.
+    "delete phase": lambda w: ("DELETE", f"/api/msop/phases/{w['phase']}", None),
     "post task": lambda w: ("POST", f"/api/phases/{w['phase']}/deliverables",
                             {"name": "New task"}),
     "put task": lambda w: ("PUT", f"/api/deliverables/{w['deliverable']}", {"done": True}),
     "delete task": lambda w: ("DELETE", f"/api/deliverables/{w['deliverable']}", None),
-    "post milestone": lambda w: ("POST", f"/api/projects/{w['mine']}/milestones",
-                                 {"name": "Beta"}),
-    "put milestone": lambda w: ("PUT", f"/api/milestones/{w['milestone']}",
+    "post milestone": lambda w: ("POST", f"/api/msop/projects/{w['mine']}/milestones",
+                                 {"name": "Beta", "phase_id": w["phase"]}),
+    "put milestone": lambda w: ("PUT", f"/api/msop/milestones/{w['milestone']}",
                                 {"achieved": True}),
-    "delete milestone": lambda w: ("DELETE", f"/api/milestones/{w['milestone']}", None),
+    "delete milestone": lambda w: ("DELETE", f"/api/msop/milestones/{w['milestone']}", None),
     # Rights on the successor (the project that waits) decide a dependency.
     "post dependency": lambda w: ("POST", "/api/dependencies", {
         "predecessor_project_id": w["mine"], "successor_project_id": w["third"]}),
@@ -100,7 +101,7 @@ def test_every_write_route_checks_edit_rights(client, world, route):
     refused = send(client, method, path, body)
     assert refused.status_code == 403, refused.text
     assert refused.json() == {
-        "detail": "Only this project's assignees and KX can edit it"}
+        "detail": "Only this project's assignees and supervisors can edit it"}
     client.delete("/api/msop/session")
 
     # The assignee gets through the guard, and the write really lands (2xx).
@@ -156,7 +157,7 @@ def test_assignee_cannot_delete_a_project(client, world):
     sign_in(client, "ann")
     refused = client.delete(f"/api/projects/{world['mine']}")
     assert refused.status_code == 403
-    assert refused.json() == {"detail": "Only KX can do this"}
+    assert refused.json() == {"detail": "Only a supervisor can do this"}
     assert db.get_project(world["mine"]) is not None
 
 

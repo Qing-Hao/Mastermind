@@ -112,8 +112,7 @@ def test_no_kept_qh_route_can_move_a_phase_start(client, world):
     None of them writes a phase start, and the ones that did are 404 for kx."""
     phase = add_phase(client, world["project"]).json()
     before = db.get_phase(phase["id"])["start_date"]
-    client.post(f"/api/projects/{world['project']}/milestones",
-                json={"name": "M", "target_date": "2026-09-01"})
+    db.create_milestone(world["project"], "M", target_date="2026-09-01")
     task = client.post(f"/api/phases/{phase['id']}/deliverables", json={"name": "T"}).json()
     client.put(f"/api/deliverables/{task['id']}", json={"done": True})
     assert db.get_phase(phase["id"])["start_date"] == before
@@ -274,7 +273,7 @@ def test_n2_every_qh_path_in_our_scripts_is_a_send_with_an_allowed_method():
             path = re.match(r"[^`\"]*", text[found.start():]).group(0)
             assert any(call.group(1) == m and re.fullmatch(p, path) for m, p in ALLOWED_QH), \
                 (name, call.group(1), path)
-    assert seen >= 8, "the pattern found too few QH calls: it is stale"
+    assert seen >= 5, "the pattern found too few QH calls: it is stale"   # 8 before decision 026 moved milestones and phase delete to our routes
 
 
 def test_n2_editor_js_has_only_the_two_known_top_level_listeners():

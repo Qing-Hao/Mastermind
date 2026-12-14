@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, model_validator
 
-from app import auth, config, db, issues, msop_auth, msop_routes, msop_store
+from app import auth, config, db, issues, msop_auth, msop_locks, msop_routes, msop_store
 from app.markdown import (
     SpliceRefused,
     diff_lines,
@@ -198,6 +198,7 @@ guest_count = 0
 # means the gate is armed and this socket carries no session; `app.js` reads it as
 # "go to the sign-in page" instead of reconnecting.
 WS_SIGN_IN_REQUIRED = 1008
+SESSION_RECHECK_SECONDS = 5   # how often an open socket asks if its session still stands
 
 
 def _fan_out(message):
@@ -367,6 +368,10 @@ async def _listen(socket, client, connection_id):
             continue
         kind = message.get("type")
 
+        if kind in msop_locks.MESSAGES:
+            msop_locks.handle(kind, message, client, connection_id, live_clients)
+            continue
+
         if kind == "active":
             # A keystroke in the held field. Only worth telling anybody about
             # while this page holds something -- otherwise nobody is counting.
@@ -439,15 +444,31 @@ async def live_updates(socket: WebSocket):
     next_connection_id += 1
     connection_id = next_connection_id
     client = LiveClient(name)
+    client.person = msop_routes.person_from_request(socket)
     live_clients[connection_id] = client
     # Tell this page who it is, so a badge can say "you" rather than drawing you
     # as a stranger in your own other window.
     await socket.send_json({"type": "welcome", "id": connection_id, "name": client.name})
     announce_presence()
 
+    def session_ended():
+        # A sign-out, a password reset, a disable or the 8-hour expiry ends the socket too
+        # (T-083 N1). Checked before each send and on a short timer when it is quiet.
+        return (not msop_auth.auth_switched_off()
+                and msop_routes.person_from_request(socket) is None)
+
     async def pump():
         while True:
-            await socket.send_json(await client.queue.get())
+            try:
+                item = await asyncio.wait_for(client.queue.get(), SESSION_RECHECK_SECONDS)
+            except asyncio.TimeoutError:
+                item = None
+            if session_ended():
+                await socket.close(code=WS_SIGN_IN_REQUIRED)
+                return
+            msop_locks.sweep(live_clients)
+            if item is not None:
+                await socket.send_json(item)
 
     tasks = {asyncio.create_task(pump()),
              asyncio.create_task(_listen(socket, client, connection_id))}
@@ -460,6 +481,7 @@ async def live_updates(socket: WebSocket):
     except Exception:
         pass
     finally:
+        msop_locks.closed(connection_id, live_clients)
         live_clients.pop(connection_id, None)
         # A close is an event, which is the reason this is a socket and not a
         # poll: the badge goes when the tab does, not when a window expires.
@@ -652,14 +674,20 @@ MSOP_HIDDEN_PREFIXES = (
 MSOP_HIDDEN_ROUTES = (("POST", "/api/projects"), ("GET", "/api/projects"),
                       ("GET", "/api/deliverables"), ("GET", "/api/milestones"))
 # Decision 016 (T-061): our project page replaces QH's project and phase edits, which
-# are hidden by method and path pattern. DELETE /api/phases/{id}, the milestone and
-# task routes stay: the page still uses them.
+# are hidden by method and path pattern. the task routes stay: the page still uses them. Milestone writes and phase delete
+# are hidden too (decision 026).
 MSOP_HIDDEN_PATTERNS = (
     # Any single path segment, so "1.0", "1 ", "01" or "+1" (which FastAPI reads as 1)
     # cannot slip past a pattern that only matched plain digits (T-063 N1).
     ("PUT", re.compile(r"/api/projects/[^/]+")),
     ("POST", re.compile(r"/api/projects/[^/]+/(?:phases|layout|shift)")),
     ("PUT", re.compile(r"/api/phases/[^/]+")),
+    # Decision 026: every milestone belongs to a phase, so milestone writes and phase delete
+    # go through /api/msop/ (phase delete takes the phase's milestones with it).
+    ("POST", re.compile(r"/api/projects/[^/]+/milestones")),
+    ("PUT", re.compile(r"/api/milestones/[^/]+")),
+    ("DELETE", re.compile(r"/api/milestones/[^/]+")),
+    ("DELETE", re.compile(r"/api/phases/[^/]+")),
     # Decision 021: reads of QH's project and its milestones (our page has its own).
     ("GET", re.compile(r"/api/projects/[^/]+")),
     ("GET", re.compile(r"/api/projects/[^/]+/(?:shift|milestones)")),
@@ -692,10 +720,22 @@ async def require_msop_session(request, call_next):
     refusal = await msop_routes.write_refusal(request)
     if refusal is not None:
         return refusal
+    refusal = msop_routes.lock_refusal(request)     # decision 025: 423 when someone else holds the section
+    if refusal is not None:
+        return refusal
     project_id = await msop_routes.activity_project_id(request)
+    live_id = msop_routes.live_project_id(request.method, path)
     response = await call_next(request)
     if project_id is not None and 200 <= response.status_code < 300:
         msop_store.touch_activity(project_id, date.today())
+    if 200 <= response.status_code < 300 and request.method not in ("GET", "HEAD", "OPTIONS"):
+        # Live editing (decision 023): tell every open page a write landed, over QH's /ws.
+        who = msop_routes.person_from_request(request)
+        message = who and msop_routes.live_message(
+            request.method, path, who, live_id, datetime.now(timezone.utc).isoformat(),
+            request.headers.get("x-msop-client", ""))
+        if message:
+            announce(message)
     return response
 
 

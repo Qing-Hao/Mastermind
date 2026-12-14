@@ -94,6 +94,22 @@ def milestone_bar(milestones, today):
     return bar
 
 
+def milestone_progress(milestones, today):
+    """Done of total, and the next one: the earliest milestone not achieved, by date,
+    even when its date has passed (decision 023, spec 5.1). `days_late` is 0 until the
+    date is past. Undated milestones come after dated ones."""
+    open_ones = [m for m in milestones if not m["achieved"]]
+    open_ones.sort(key=lambda m: (not m["target_date"], m["target_date"] or ""))
+    following = None
+    if open_ones:
+        first = open_ones[0]
+        due = _day(first["target_date"])
+        following = {"name": first["name"], "target_date": first["target_date"],
+                     "days_late": max(0, (today - due).days) if due else 0}
+    return {"total": len(milestones), "done": len(milestones) - len(open_ones),
+            "next": following}
+
+
 # --- the bell (Task 9, decisions 010, 017) ------------------------------------
 
 def working_days_between(start, end):

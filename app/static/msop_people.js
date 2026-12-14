@@ -16,7 +16,7 @@
   async function mount(root, ctx) {
     window.MSOP.hideCard();
     clear(root);
-    root.appendChild(el("h2", { text: "People" }));
+    if (!ctx.embedded) root.appendChild(el("h2", { text: "People" }));
     // The guard comes first: for anyone else no request is made at all.
     if (!ctx.me.is_admin) {
       root.appendChild(el("div", { class: "msop-pp-card msop-locked", role: "status",
@@ -67,7 +67,7 @@
       window.MSOP.dialog({ title: "Create a person", label: "Create person",
         nodes: [window.MSOP.labelled("Handle (the sign-in name, no spaces)", handle),
           window.MSOP.labelled("Display name", name), password.node,
-          el("label", {}, manager, " Manager (KX)"), el("label", {}, admin, " Admin")],
+          el("label", {}, manager, " Supervisor"), el("label", {}, admin, " Admin")],
         ready: () => !!handle.value.trim() && !!name.value.trim() && !!password.input.value,
         submit: async () => {
           try {
@@ -149,12 +149,12 @@
       count.textContent = plural(people.length, "person", "people");
       clear(results);
       results.appendChild(el("table", { class: "msop-table msop-people-table" },
-        el("thead", {}, el("tr", {}, ["Name", "Handle", "Manager", "Admin", "Status", ""]
+        el("thead", {}, el("tr", {}, ["Name", "Handle", "Supervisor", "Admin", "Status", ""]
           .map((h) => el("th", { text: h })))),
         el("tbody", {}, people.map((p) => el("tr", {},
           el("td", {}, el("strong", { text: p.display_name })),
           el("td", { text: p.handle }),
-          el("td", {}, flagBox(p, "is_manager", "Manager")),
+          el("td", {}, flagBox(p, "is_manager", "Supervisor")),
           el("td", {}, flagBox(p, "is_admin", "Admin")),
           el("td", { class: p.disabled || !p.has_password ? "msop-muted" : "",
             text: p.disabled ? "Disabled" : p.has_password ? "Active" : "No password" }),

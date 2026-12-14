@@ -200,9 +200,9 @@ def test_csv_has_header_row(client, world, five):
     rows = rows_of(response)
     assert rows[0] == [
         "Project", "Status", "Account", "Owner", "Other assignees",
-        "Expectations met", "Expectations total", "Expectations met %",
-        "Expected end", "First expected end", "Times moved", "Actual end",
-        "Cancelled on", "Cancel reason", "Blockers"]
+        "Targets met", "Targets total", "Targets met %",
+        "Expected end", "First expected end", "End date changes", "Actual end",
+        "Cancelled on", "Cancel reason", "Blockers", "Reason for delay"]
     assert [r[0] for r in rows[1:]][:2] == ["Delayed one", "Active sooner"]
     assert rows[1][1] == "Delayed" and rows[1][10] == "0"
     kx = sign_in(client, "kx")
@@ -211,13 +211,13 @@ def test_csv_has_header_row(client, world, five):
                                   date.today())
     header = rows_of(client.get("/api/msop/expectations.csv"))[0]
     assert header == ["Person", "Project", "Account", "Project status",
-                      "Role on project", "Expectation", "Assessment",
-                      "KX comment", "Assessed on"]
+                      "Role on project", "Target", "Assessment",
+                      "Supervisor comment", "Assessed on"]
     header = rows_of(client.get("/api/msop/performance.csv?year=2026"))[0]
     assert header == ["Person", "Year", "Projects", "Accounts", "Projects completed",
                       "Completed on time", "% projects completed on time",
-                      "Expectations assessed", "Expectations met",
-                      "% expectations met"]
+                      "Targets assessed", "Targets met",
+                      "% targets met"]
 
 
 def test_csv_guards_formula_cells_and_never_holds_a_password_hash(client, world):

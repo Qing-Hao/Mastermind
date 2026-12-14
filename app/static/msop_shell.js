@@ -216,12 +216,7 @@
     const start = input({ type: "date" });
     start.value = localToday();
     const end = input({ type: "date" });
-    const account = el("input", { type: "text", list: "msop-account-options", autocomplete: "off",
-      maxlength: "200" });
-    const suggestions = el("datalist", { id: "msop-account-options" });
-    api("/api/msop/accounts").then((names) => {
-      for (const n of names) suggestions.appendChild(el("option", { value: n }));
-    }).catch(() => { /* typing still works */ });
+    const account = window.MSOP.accountPicker("", "Account");
     const others = el("select", { multiple: true, size: "4", "aria-label": "Other assignees" });
     for (const p of state.people) {
       if (p.id !== me.id || me.is_manager) {
@@ -245,7 +240,7 @@
       el("label", {}, me.is_manager ? "Lead" : "Lead (you)", lead),
       el("label", {}, "Start", start),
       el("label", {}, "Expected end", end),
-      el("label", {}, "Account (optional)", account, suggestions),
+      el("label", {}, "Account (optional)", account),
       el("label", {}, "Other assignees (optional, hold Ctrl to pick several)", others),
       el("label", {}, "Stakeholders (optional)", stakeholders),
       problem,
@@ -260,7 +255,7 @@
       try {
         created = await api("/api/msop/projects", { method: "POST", body: JSON.stringify({
           name: name.value, lead_id: Number(lead.value), start_date: start.value,
-          expected_end: end.value, account_name: account.value.trim() }) });
+          expected_end: end.value, account_name: account.value }) });
       } catch (error) {
         problem.textContent = error.message;
         save.disabled = false;
@@ -306,10 +301,11 @@
   const TABS = [
     { hash: "#/overview", label: "Project Status", match: ["overview", "project", ""] },
     { hash: "#/gantt", label: "Gantt Chart", match: ["gantt"] },
+    { hash: "#/expectations", label: "Project Targets and Goals", match: ["expectations"] },
     { hash: "#/performance", label: "Performance Tracking", match: ["performance"] },
-    { hash: "#/expectations", label: "Project Expectations", match: ["expectations"] },
-    // Admin only: left out of the sidebar for everyone else (the screen and routes refuse too).
-    { hash: "#/people", label: "People", match: ["people"], admin: true },
+    // Supervisors and the admin only: left out of the sidebar for everyone else (the screen and
+    // routes refuse too). Settings replaces People; People is its first tab, for the admin.
+    { hash: "#/settings", label: "Settings", match: ["settings", "people"], staff: true },
   ];
 
   function currentRoute() {
@@ -317,7 +313,7 @@
     // Only a plain whole number is an id: `abc`, `1.5` and `1e20` are NaN (no such project).
     const id = parts[1] === undefined ? null
       : /^\d{1,15}$/.test(parts[1]) ? Number(parts[1]) : NaN;
-    return { name: parts[0] || "overview", id };
+    return { name: parts[0] || "overview", id, tab: parts[1] || "" };
   }
 
   // Groups for the sidebar, from the overview rows: General (no account), accounts
@@ -384,6 +380,12 @@
 
   // --- screens -----------------------------------------------------------------
 
+  // The display names from Settings > Labels, applied in place (decision 023). A failure
+  // leaves the default words.
+  async function loadLabels() {
+    try { window.MSOP.applyLabels(await api("/api/msop/labels")); } catch (_) { /* defaults */ }
+  }
+
   // The rights on `state.me` come from one answer at start. An admin can tick or untick
   // Manager and Admin at any time, and the server reads the row on every request, so
   // only the page can be behind (T-080). Ask again; when a right changed, start the
@@ -405,6 +407,7 @@
     const ticket = ++state.routeTicket;
     const stale = () => ticket !== state.routeTicket;
     window.MSOP.hideCard();
+    window.MSOP.live.set(null);   // each screen says how it takes a live change (msop_live.js)
     for (const [tab, node] of tabNodes) {
       const on = tab.match.includes(r.name);
       node.classList.toggle("on", on);
@@ -437,16 +440,35 @@
         open: (id) => window.MSOP.go(`#/project/${id}`),
       });
     } else if (r.name === "people") {
-      await window.MSOP.people.mount(root, { me: state.me, stale,
-        // Keep the pickers' list (the same array every screen holds) in step (T-076 N5).
+      window.MSOP.goReplace("#/settings/people");   // the old address
+    } else if (r.name === "settings") {
+      await window.MSOP.settings.mount(root, { me: state.me, stale, tab: r.tab,
+        remount: () => route(root, listNode, tabNodes, bell),
+        // Keep the pickers' list (the same array every screen holds) in step (T-076 N5), the
+        // label words, and the sidebar's groups, since an account or a label may have changed.
         changed: async () => {
           try {
             const fresh = await api("/api/msop/people");
             state.people.splice(0, state.people.length, ...fresh);
           } catch (_) { /* the pickers keep the list they had */ }
+          await loadLabels();
+          paintSidebar(listNode);
         } });
     } else {
       window.MSOP.go("#/overview");
+    }
+    // A screen that did not register its own way takes a change by being drawn again, with
+    // the page's scroll position kept. Filters, folds and column widths live outside the draw.
+    if (!stale() && !window.MSOP.live.screen) {
+      window.MSOP.live.set({
+        affects: () => true,
+        inUse: () => !!document.querySelector(".msop-overlay, [data-editing]"),
+        refresh: async () => {
+          const y = window.scrollY;
+          await route(root, listNode, tabNodes, bell);
+          window.scrollTo(0, y);
+        },
+      });
     }
   }
 
@@ -465,11 +487,12 @@
       return;
     }
     state.mode = state.me.is_manager ? "all" : "mine";
+    await loadLabels();
 
     const bell = buildBell();
     const content = el("main", { class: "msop-content", id: "msop-content" });
     const listNode = el("div", { class: "msop-side-list" });
-    const tabNodes = TABS.filter((tab) => !tab.admin || state.me.is_admin).map((tab) => [tab, el("a", { class: "msop-nav", href: tab.hash,
+    const tabNodes = TABS.filter((tab) => !tab.staff || state.me.is_admin || state.me.is_manager).map((tab) => [tab, el("a", { class: "msop-nav", href: tab.hash,
       text: tab.label })]);
     const modeButtons = {
       mine: el("button", { type: "button", class: "msop-seg-btn", text: "My projects" }),
@@ -486,15 +509,25 @@
     }
     paintMode();
 
-    const sidebar = el("nav", { class: "msop-sidebar", "aria-label": "Main" },
-      el("div", { class: "msop-brand" }, el("strong", { text: "MSOP Projects" })),
+    const hideButton = el("button", { type: "button", class: "msop-hide-sidebar",
+      "aria-label": "Hide sidebar", title: "Hide sidebar", "aria-expanded": "true",
+      "aria-controls": "msop-sidebar", text: "‹", onclick: () => setSidebar(false) });
+    const showButton = el("button", { type: "button", class: "msop-show-sidebar",
+      "aria-label": "Show sidebar", title: "Show sidebar", "aria-expanded": "false",
+      "aria-controls": "msop-sidebar", text: "›", onclick: () => setSidebar(true) });
+    const sidebar = el("nav", { class: "msop-sidebar", id: "msop-sidebar", "aria-label": "Main" },
+      el("div", { class: "msop-brand msop-brand-row" }, el("strong", { text: "MSOP Projects" }),
+        hideButton),
       el("div", { class: "msop-nav-group" }, tabNodes.map(([, node]) => node)),
       el("div", { class: "msop-side-modes" }, modeButtons.mine, modeButtons.all),
       el("button", { type: "button", class: "msop-primary msop-side-create",
         text: "Create project", onclick: openCreateDialog }),
       listNode);
+    const liveStatus = el("span", { class: "msop-live-status", role: "status", hidden: true,
+      text: "Live updates paused. Reconnecting." });
     const topbar = el("header", { class: "msop-topbar" },
       el("span", { class: "msop-spacer" }),
+      liveStatus,
       bell.node,
       el("span", { class: "msop-who" }, "Signed in as ",
         el("strong", { text: state.me.display_name || state.me.handle })),
@@ -502,9 +535,27 @@
         onclick: openPasswordDialog }),
       el("button", { type: "button", class: "msop-quiet", text: "Sign out", onclick: signOut }));
     holder.appendChild(sidebar);
+    holder.appendChild(showButton);
     holder.appendChild(el("div", { class: "msop-main" }, topbar, content));
+    // Kept for the browser session only (decision 023); absent means shown.
+    function setSidebar(shown, moveFocus = true) {
+      sidebar.hidden = !shown;
+      showButton.hidden = shown;
+      try { sessionStorage.setItem("msop.sidebar", shown ? "shown" : "hidden"); } catch (_) { /* private mode */ }
+      if (moveFocus) (shown ? hideButton : showButton).focus();
+    }
+    let remembered = null;
+    try { remembered = sessionStorage.getItem("msop.sidebar"); } catch (_) { /* private mode */ }
+    setSidebar(remembered !== "hidden", false);
 
     state.refreshSidebar = () => paintSidebar(listNode);
+    // Whatever screen is open, the sidebar, the bell and the label words follow a change.
+    window.MSOP.live.before = async (message) => {
+      paintSidebar(listNode);
+      bell.refresh();
+      if (message.kind === "settings" || message.kind === "reconnect") await loadLabels();
+    };
+    window.MSOP.live.start(state.me, liveStatus);
     const go = () => route(content, listNode, tabNodes, bell);
     window.addEventListener("hashchange", go);
     // A tab left open while the admin changed this person's rights is checked when it

@@ -4,6 +4,7 @@ Every function here returns people **without** `password_hash`. The only code
 that sees the hash is `check_login` and `set_password`, and neither returns it.
 """
 
+import contextvars
 import json
 import logging
 import os
@@ -254,6 +255,7 @@ _PROJECT_OF = {
                     " WHERE deliverable.id = ?"),
     "expectation": "SELECT project_id FROM expectation WHERE id = ?",
     "comment": "SELECT project_id FROM comment WHERE id = ?",
+    "state_row": "SELECT project_id FROM project_state_row WHERE id = ?",
     "dependency": ("SELECT successor_project_id FROM project_dependency"
                    " WHERE id = ?"),
 }
@@ -308,13 +310,20 @@ def account_names(prefix):
     return [row["name"] for row in rows]
 
 
+# Who is making the request in progress, set where the signed-in person is read. A write
+# made with nobody set (a test calling the store, a script) leaves "last updated by" as it was.
+ACTOR = contextvars.ContextVar("msop_actor", default=None)
+
+
 def touch_activity(project_id, at, connection=None):
     """`at` is the server's local date (`date.today()`), never a UTC time.
-    Pass `connection` to make the stamp part of the caller's transaction."""
+    Pass `connection` to make the stamp part of the caller's transaction. The signed-in
+    person, when there is one, is stored too: "Last updated <date> by <name>"."""
     if connection is not None:
         connection.execute(
-            "UPDATE project SET last_activity_on = ? WHERE id = ?",
-            (at.isoformat(), project_id))
+            "UPDATE project SET last_activity_on = ?,"
+            " last_activity_by = COALESCE(?, last_activity_by) WHERE id = ?",
+            (at.isoformat(), ACTOR.get(), project_id))
         return
     with db.connect() as own:
         touch_activity(project_id, at, own)
@@ -412,7 +421,7 @@ def update_project(project_id, fields, at, author="", base=None, stakeholders=No
                     "start_date", f"start_date: the phase \"{early['name']}\" starts"
                     f" before {start_date}; change that phase first")
         updates = {k: fields[k] for k in ("name", "goal", "start_date", "end_goal",
-                                          "problem_statement", "blocked_reason")
+                                          "problem_statement", "blocked_reason", "delay_reason")
                    if k in fields}
         if "account_name" in fields:
             updates["account_id"] = _account_id(connection, fields["account_name"])
@@ -600,6 +609,125 @@ def update_phase(phase_id, name, start_date, end_date, at, author="", base=None)
     return db.get_phase(phase_id)
 
 
+# --- milestones under phases (decision 026) -----------------------------------------
+# History for a milestone is written under the project, as `milestone:<id>:<what>`, so a
+# delete does not wipe it (db.forget_many drops a milestone's own log). The phase name is
+# written with it: "added" and "deleted" carry one `phase` line, a move carries old and new.
+
+def _phase_of_project(connection, project_id, phase_id):
+    """The phase row when it belongs to this project, else a 422."""
+    row = None
+    if isinstance(phase_id, int) and not isinstance(phase_id, bool) and 0 < phase_id < 2**62:
+        row = connection.execute("SELECT id, name FROM phase WHERE id = ? AND project_id = ?",
+                                 (phase_id, project_id)).fetchone()
+    if row is None:
+        raise ProjectError("phase_id", "phase_id: choose a phase of this project")
+    return row
+
+
+def _phase_name(connection, phase_id):
+    row = connection.execute("SELECT name FROM phase WHERE id = ?", (phase_id,)).fetchone() \
+        if phase_id else None
+    return row["name"] if row else ""
+
+
+def create_milestone(project_id, phase_id, name, target_date, at, author=""):
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        phase = _phase_of_project(connection, project_id, phase_id)
+        order = db.next_plan_sort_order(connection, project_id)
+        milestone_id = connection.execute(
+            "INSERT INTO milestone (project_id, phase_id, name, target_date, sort_order)"
+            " VALUES (?, ?, ?, ?, ?)", (project_id, phase["id"], name, target_date, order)).lastrowid
+        db.record_version(connection, "project", project_id,
+                          [(f"milestone:{milestone_id}:added", "", name),
+                           (f"milestone:{milestone_id}:phase", "", phase["name"])], author)
+        touch_activity(project_id, at, connection)
+    return db.get_milestone(milestone_id)
+
+
+def update_milestone(milestone_id, fields, base, at, author=""):
+    """name, target_date, phase_id, achieved. `base` is what the form was loaded with
+    (text, as for the phase): a moved field is someone's newer edit, 409."""
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        before = connection.execute("SELECT * FROM milestone WHERE id = ?",
+                                    (milestone_id,)).fetchone()
+        if before is None:
+            raise ProjectError("milestone", "No such milestone.", 404)
+        before = dict(before)
+        for key, loaded in (base or {}).items():
+            if key in ("name", "target_date", "phase_id") \
+                    and str(before.get(key) if before.get(key) is not None else "") != (loaded or ""):
+                raise ProjectError("base", STALE_MESSAGE, 409)
+        updates = dict(fields)
+        if "phase_id" in updates:
+            _phase_of_project(connection, before["project_id"], updates["phase_id"])
+        if "achieved" in updates:
+            updates["achieved"] = 1 if updates["achieved"] else 0
+        project_id = before["project_id"]
+        log = []
+        for column, old, new in db.changed_fields(before, updates, list(updates)):
+            if column == "phase_id":
+                log.append((f"milestone:{milestone_id}:phase",
+                            _phase_name(connection, before["phase_id"]),
+                            _phase_name(connection, updates["phase_id"])))
+            else:
+                log.append((f"milestone:{milestone_id}:{column}", old, new))
+        if updates:
+            connection.execute(
+                f"UPDATE milestone SET {', '.join(f'{k} = ?' for k in updates)} WHERE id = ?",
+                (*updates.values(), milestone_id))
+        db.record_version(connection, "project", project_id, log, author)
+        touch_activity(project_id, at, connection)
+    return db.get_milestone(milestone_id)
+
+
+def _drop_milestone(connection, row, author):
+    """Delete one milestone row on the caller's connection; the note keeps the phase name."""
+    mid = row["id"]
+    db.record_version(connection, "project", row["project_id"],
+                      [(f"milestone:{mid}:deleted", row["name"], ""),
+                       (f"milestone:{mid}:phase", _phase_name(connection, row["phase_id"]), "")],
+                      author)
+    db.forget_many(connection, "milestone", [mid])
+    connection.execute("DELETE FROM milestone WHERE id = ?", (mid,))
+
+
+def delete_milestone(milestone_id, at, author=""):
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("SELECT * FROM milestone WHERE id = ?",
+                                 (milestone_id,)).fetchone()
+        if row is None:
+            raise ProjectError("milestone", "No such milestone.", 404)
+        _drop_milestone(connection, row, author)
+        touch_activity(row["project_id"], at, connection)
+
+
+def delete_phase(phase_id, at, author=""):
+    """The phase goes with its tasks and its milestones, in one transaction. Returns how
+    many milestones went with it (the dialog said so first)."""
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        phase = connection.execute("SELECT * FROM phase WHERE id = ?", (phase_id,)).fetchone()
+        if phase is None:
+            raise ProjectError("phase", "No such phase.", 404)
+        gone = connection.execute("SELECT * FROM milestone WHERE phase_id = ? ORDER BY id",
+                                  (phase_id,)).fetchall()
+        for row in gone:
+            _drop_milestone(connection, row, author)
+        db.record_version(connection, "project", phase["project_id"],
+                          [(f"phase:{phase_id}:deleted", phase["name"], "")], author)
+        task_ids = [r["id"] for r in connection.execute(
+            "SELECT id FROM deliverable WHERE phase_id = ?", (phase_id,))]
+        db.forget_many(connection, "deliverable", task_ids)
+        db.forget_many(connection, "phase", [phase_id])
+        connection.execute("DELETE FROM phase WHERE id = ?", (phase_id,))
+        touch_activity(phase["project_id"], at, connection)
+    return len(gone)
+
+
 def get_assignees(project_id):
     with db.connect() as connection:
         rows = connection.execute(
@@ -607,6 +735,373 @@ def get_assignees(project_id):
             " FROM project_assignment pa JOIN person p ON p.id = pa.person_id"
             " WHERE pa.project_id = ? ORDER BY pa.id", (project_id,)).fetchall()
     return [dict(row) for row in rows]
+
+
+# --- the Current and desired state table (decision 023) ------------------------------
+
+STATE_BOXES = ("current_state", "negative_effects", "desired_state", "business_outcomes")
+
+
+def get_state_row(row_id):
+    with db.connect() as connection:
+        row = connection.execute("SELECT * FROM project_state_row WHERE id = ?",
+                                 (row_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def list_state_rows(project_id):
+    with db.connect() as connection:
+        return [dict(r) for r in connection.execute(
+            "SELECT * FROM project_state_row WHERE project_id = ? ORDER BY position, id",
+            (project_id,))]
+
+
+def create_state_row(project_id, boxes, author, at):
+    with db.connect() as connection:
+        position = connection.execute(
+            "SELECT COALESCE(MAX(position), 0) + 1 FROM project_state_row"
+            " WHERE project_id = ?", (project_id,)).fetchone()[0]
+        row_id = connection.execute(
+            "INSERT INTO project_state_row (project_id, position, current_state,"
+            " negative_effects, desired_state, business_outcomes) VALUES (?, ?, ?, ?, ?, ?)",
+            (project_id, position, *(boxes.get(k, "") for k in STATE_BOXES))).lastrowid
+        db.record_version(connection, "project", project_id,
+                          [(f"state_row:{row_id}:created", "", boxes.get("current_state", ""))],
+                          author)
+        touch_activity(project_id, at, connection)
+    return get_state_row(row_id)
+
+
+def update_state_row(row_id, fields, base, author, at):
+    """Text boxes and the achieved tick. `base` is what the form was loaded with: a box
+    that has moved since is someone's newer edit (409, as for the other forms)."""
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        before = connection.execute("SELECT * FROM project_state_row WHERE id = ?",
+                                    (row_id,)).fetchone()
+        if before is None:
+            raise ProjectError("state_row", "No such row.", 404)
+        for key, loaded in (base or {}).items():
+            if key in STATE_BOXES and (before[key] or "") != (loaded or ""):
+                raise ProjectError("base", STALE_MESSAGE, 409)
+        updates = {k: v for k, v in fields.items() if k in STATE_BOXES}
+        if "achieved" in fields:
+            updates["achieved"] = 1 if fields["achieved"] else 0
+            if updates["achieved"] and not before["achieved"]:
+                updates["achieved_on"] = at.isoformat()
+            elif not updates["achieved"]:
+                updates["achieved_on"] = None
+        changes = db.changed_fields(dict(before), updates, list(updates))
+        if updates:
+            connection.execute(
+                f"UPDATE project_state_row SET {', '.join(f'{k} = ?' for k in updates)}"
+                " WHERE id = ?", (*updates.values(), row_id))
+            db.record_version(connection, "project", before["project_id"],
+                              [(f"state_row:{row_id}:{f}", old, new) for f, old, new in changes],
+                              author)
+            touch_activity(before["project_id"], at, connection)
+    return get_state_row(row_id)
+
+
+def delete_state_row(row_id, author, at):
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("SELECT * FROM project_state_row WHERE id = ?",
+                                 (row_id,)).fetchone()
+        if row is None:
+            raise ProjectError("state_row", "No such row.", 404)
+        connection.execute("DELETE FROM project_state_row WHERE id = ?", (row_id,))
+        db.record_version(connection, "project", row["project_id"],
+                          [(f"state_row:{row_id}:deleted", row["current_state"], "")], author)
+        touch_activity(row["project_id"], at, connection)
+
+
+# --- accounts, target templates, labels (decision 023: lists, not rules) -------------------
+
+ACCOUNT_MAX = 60
+TEMPLATE_MAX = 300
+LABEL_MAX = 24
+LABEL_DEFAULTS = {
+    "status": {"not_started": "Not started", "active": "Active", "delayed": "Delayed",
+               "completed": "Completed", "cancelled": "Cancelled"},
+    "assessment": {"met": "Met", "not_met": "Not met", "not_assessed": "Not assessed"},
+}
+ASSESSMENT_MEANING = {"met": "A supervisor judged the target met.",
+                      "not_met": "A supervisor judged it not met.",
+                      "not_assessed": "Not judged yet."}
+STATUS_MEANING = {"not_started": "The start date has not been reached.",
+                  "active": "Running, and not past its expected end.",
+                  "delayed": "Past the expected end and not finished.",
+                  "completed": "An actual end is set.",
+                  "cancelled": "Cancelled with a date and reason."}
+
+
+def _squash(text):
+    """Account names match exactly after trimming, ignoring case. Spaces inside a name
+    count ("Core Bank" and "CoreBank" are two accounts; T-083 I5)."""
+    return (text or "").strip().lower()
+
+
+def _account_row(connection, account_id):
+    return connection.execute(
+        "SELECT account.id, account.name, account.retired,"
+        " (SELECT COUNT(*) FROM project WHERE project.account_id = account.id) AS projects"
+        " FROM account WHERE account.id = ?", (account_id,)).fetchone()
+
+
+def list_accounts():
+    with db.connect() as connection:
+        rows = [{**dict(r), "retired": bool(r["retired"])} for r in connection.execute(
+            "SELECT account.id, account.name, account.retired,"
+            " (SELECT COUNT(*) FROM project WHERE project.account_id = account.id) AS projects"
+            " FROM account")]
+    rows.sort(key=lambda a: (a["retired"], a["name"].lower()))
+    return rows
+
+
+def _check_account_name(connection, name, own_id=None):
+    name = (name or "").strip()
+    if not name:
+        raise ProjectError("name", "Enter a name.")
+    if len(name) > ACCOUNT_MAX:
+        raise ProjectError("name", f"Use {ACCOUNT_MAX} characters or fewer.")
+    for row in connection.execute("SELECT id, name FROM account"):
+        if row["id"] != own_id and _squash(row["name"]) == _squash(name):
+            raise ProjectError("name", f'An account called "{name}" already exists.')
+    return name
+
+
+def create_account(name):
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        name = _check_account_name(connection, name)
+        account_id = connection.execute(
+            "INSERT INTO account (name, created_at) VALUES (?, ?)",
+            (name, db.now_iso())).lastrowid
+        row = _account_row(connection, account_id)
+    return {**dict(row), "retired": bool(row["retired"])}
+
+
+def update_account(account_id, name=None, retired=None, base=None):
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        found = _account_row(connection, account_id)
+        if found is None:
+            raise ProjectError("account", "No such account.", 404)
+        if base is not None:     # what the row looked like when the person opened it
+            if "name" in base and base["name"] != found["name"]:
+                raise ProjectError("base", STALE_MESSAGE, 409)
+            if "retired" in base and bool(base["retired"]) != bool(found["retired"]):
+                raise ProjectError("base", STALE_MESSAGE, 409)
+        if name is not None:
+            connection.execute("UPDATE account SET name = ? WHERE id = ?",
+                               (_check_account_name(connection, name, account_id), account_id))
+        if retired is not None:
+            connection.execute("UPDATE account SET retired = ? WHERE id = ?",
+                               (1 if retired else 0, account_id))
+        row = _account_row(connection, account_id)
+    return {**dict(row), "retired": bool(row["retired"])}
+
+
+def pick_account(name, current_name=""):
+    """The account a project may take, by its name from the list: an active one, or the one
+    the project already has (retired or not). Empty is no account. Anything else is refused."""
+    name = (name or "").strip()
+    if not name:
+        return ""
+    with db.connect() as connection:
+        rows = connection.execute("SELECT name, retired FROM account").fetchall()
+    # The spelling typed exactly wins over a case-only match.
+    for row in sorted(rows, key=lambda r: r["name"] != name):
+        if _squash(row["name"]) == _squash(name):
+            if not row["retired"] or _squash(row["name"]) == _squash(current_name):
+                return row["name"]
+    raise ProjectError("account_name", "account_name: pick an account from the list")
+
+
+def list_templates():
+    with db.connect() as connection:
+        return [dict(r) for r in connection.execute(
+            "SELECT id, text FROM target_template ORDER BY id")]
+
+
+def _check_template_text(connection, text, own_id=None):
+    text = (text or "").strip()
+    if not text:
+        raise ProjectError("text", "Enter the wording.")
+    if len(text) > TEMPLATE_MAX:
+        raise ProjectError("text", f"Use {TEMPLATE_MAX} characters or fewer.")
+    for row in connection.execute("SELECT id, text FROM target_template"):
+        if row["id"] != own_id and row["text"].lower() == text.lower():
+            raise ProjectError("text", "This template already exists.")
+    return text
+
+
+def create_template(text):
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        text = _check_template_text(connection, text)
+        template_id = connection.execute(
+            "INSERT INTO target_template (text, created_at) VALUES (?, ?)",
+            (text, db.now_iso())).lastrowid
+    return {"id": template_id, "text": text}
+
+
+def update_template(template_id, text, base=None):
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        found = connection.execute("SELECT text FROM target_template WHERE id = ?",
+                                   (template_id,)).fetchone()
+        if found is None:
+            raise ProjectError("template", "No such template.", 404)
+        if base is not None and base != found["text"]:
+            raise ProjectError("base", STALE_MESSAGE, 409)
+        text = _check_template_text(connection, text, template_id)
+        connection.execute("UPDATE target_template SET text = ? WHERE id = ?", (text, template_id))
+    return {"id": template_id, "text": text}
+
+
+def delete_template(template_id):
+    with db.connect() as connection:
+        found = connection.execute("DELETE FROM target_template WHERE id = ?",
+                                   (template_id,)).rowcount
+    if not found:
+        raise ProjectError("template", "No such template.", 404)
+
+
+def _template_boxes(row):
+    return {"id": row["id"], **{k: row[k] for k in STATE_BOXES}}
+
+
+def list_state_row_templates():
+    with db.connect() as connection:
+        return [_template_boxes(r) for r in connection.execute(
+            "SELECT * FROM state_row_template ORDER BY id")]
+
+
+def create_state_row_template(boxes):
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        template_id = connection.execute(
+            "INSERT INTO state_row_template (current_state, negative_effects, desired_state,"
+            " business_outcomes, created_at) VALUES (?, ?, ?, ?, ?)",
+            (*(boxes.get(k, "") for k in STATE_BOXES), db.now_iso())).lastrowid
+        return _template_boxes(connection.execute(
+            "SELECT * FROM state_row_template WHERE id = ?", (template_id,)).fetchone())
+
+
+def update_state_row_template(template_id, boxes, base=None):
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        found = connection.execute("SELECT * FROM state_row_template WHERE id = ?",
+                                   (template_id,)).fetchone()
+        if found is None:
+            raise ProjectError("template", "No such template.", 404)
+        for key, loaded in (base or {}).items():
+            if key in STATE_BOXES and (found[key] or "") != (loaded or ""):
+                raise ProjectError("base", STALE_MESSAGE, 409)
+        connection.execute(
+            "UPDATE state_row_template SET current_state = ?, negative_effects = ?,"
+            " desired_state = ?, business_outcomes = ? WHERE id = ?",
+            (*(boxes.get(k, "") for k in STATE_BOXES), template_id))
+        return _template_boxes(connection.execute(
+            "SELECT * FROM state_row_template WHERE id = ?", (template_id,)).fetchone())
+
+
+def delete_state_row_template(template_id):
+    with db.connect() as connection:
+        found = connection.execute("DELETE FROM state_row_template WHERE id = ?",
+                                   (template_id,)).rowcount
+    if not found:
+        raise ProjectError("template", "No such template.", 404)
+
+
+def label_map():
+    """{"status": {key: shown}, "assessment": {key: shown}}: the saved names over the defaults."""
+    shown = {kind: dict(names) for kind, names in LABEL_DEFAULTS.items()}
+    with db.connect() as connection:
+        for row in connection.execute("SELECT kind, key, text FROM label"):
+            if row["key"] in shown.get(row["kind"], {}):
+                shown[row["kind"]][row["key"]] = row["text"]
+    return shown
+
+
+def get_labels():
+    shown = label_map()
+    return {
+        "statuses": [{"key": k, "default": d, "text": shown["status"][k],
+                      "meaning": STATUS_MEANING[k]} for k, d in LABEL_DEFAULTS["status"].items()],
+        "assessments": [{"key": k, "default": d, "text": shown["assessment"][k],
+                         "meaning": ASSESSMENT_MEANING[k]}
+                        for k, d in LABEL_DEFAULTS["assessment"].items()]}
+
+
+def set_labels(statuses, assessments, base=None):
+    """Rename some of the fixed statuses and assessments. All or nothing. A name equal to
+    its default leaves no row (that is Reset). Names are unique inside their own kind."""
+    wanted = {"status": statuses or {}, "assessment": assessments or {}}
+    current = label_map()
+    for kind, given in wanted.items():
+        loaded = ((base or {}).get("statuses" if kind == "status" else "assessments")) or {}
+        for key in given:
+            if key in loaded and key in current[kind] and loaded[key] != current[kind][key]:
+                raise ProjectError("base", STALE_MESSAGE, 409)
+    for kind, given in wanted.items():
+        for key, text in given.items():
+            default = LABEL_DEFAULTS[kind].get(key)
+            if default is None:
+                raise ProjectError("labels", f"{key} is not a known "
+                                   f"{'status' if kind == 'status' else 'assessment'}.")
+            text = (text or "").strip()
+            if not text:
+                raise ProjectError(key, f"Enter a name for {default}.")
+            if len(text) > LABEL_MAX:
+                raise ProjectError(key, f"Use {LABEL_MAX} characters or fewer.")
+            noun = "status" if kind == "status" else "assessment"
+            for other, standard in LABEL_DEFAULTS[kind].items():
+                if other != key and standard.lower() == text.lower():
+                    # No swaps: another one's standard name stays that one's (T-083 QS1).
+                    raise ProjectError(key, f"{text} is used twice. Each {noun} needs its own name.")
+            current[kind][key] = text
+    for kind, names in current.items():
+        seen = {}
+        for key, text in names.items():
+            if text.lower() in seen:
+                noun = "status" if kind == "status" else "assessment"
+                raise ProjectError(key, f"{text} is used twice. Each {noun} needs its own name.")
+            seen[text.lower()] = key
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        for kind, names in current.items():
+            for key, text in names.items():
+                if key not in wanted[kind]:
+                    continue
+                connection.execute("DELETE FROM label WHERE kind = ? AND key = ?", (kind, key))
+                if text != LABEL_DEFAULTS[kind][key]:
+                    connection.execute("INSERT INTO label (kind, key, text) VALUES (?, ?, ?)",
+                                       (kind, key, text))
+
+
+# --- settings: small named texts (decision 023) ---------------------------------------
+
+def get_setting(key):
+    """{value, updated_by (a name or None), updated_at}; value is "" until saved."""
+    with db.connect() as connection:
+        row = connection.execute(
+            "SELECT setting.value, setting.updated_at,"
+            " COALESCE(NULLIF(TRIM(person.display_name), ''), person.handle) AS updated_by"
+            " FROM setting LEFT JOIN person ON person.id = setting.updated_by"
+            " WHERE setting.key = ?", (key,)).fetchone()
+    return dict(row) if row else {"value": "", "updated_by": None, "updated_at": None}
+
+
+def set_setting(key, value, person_id):
+    with db.connect() as connection:
+        connection.execute(
+            "INSERT INTO setting (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
+            " updated_by = excluded.updated_by, updated_at = excluded.updated_at",
+            (key, value, person_id, db.now_iso()))
 
 
 def project_detail(project_id):
@@ -666,7 +1161,34 @@ def project_detail(project_id):
         "milestones": milestones,
         "expectations": expectations,
         "deadline_log": deadline_log,
+        "state_rows": list_state_rows(project_id),
+        "last_updated_by": (_person_name(project.get("last_activity_by"))
+                            or _last_changer(project_id)),
+        "update_standard": get_setting("update_standard")["value"],
     }
+
+
+def _last_changer(project_id):
+    """For a project from before "last updated by" was stored: whoever made the newest change
+    in its history, by display name, or None when there is none (T-083 QS3)."""
+    with db.connect() as connection:
+        row = connection.execute(
+            "SELECT COALESCE(NULLIF(TRIM(person.display_name), ''), person.handle) AS name"
+            " FROM item_version JOIN person ON person.handle = item_version.author"
+            " WHERE item_version.entity = 'project' AND item_version.entity_id = ?"
+            " AND item_version.author <> '' ORDER BY item_version.id DESC LIMIT 1",
+            (project_id,)).fetchone()
+    return row["name"] if row else None
+
+
+def _person_name(person_id):
+    if person_id is None:
+        return None
+    with db.connect() as connection:
+        row = connection.execute(
+            "SELECT COALESCE(NULLIF(TRIM(display_name), ''), handle) AS name"
+            " FROM person WHERE id = ?", (person_id,)).fetchone()
+    return row["name"] if row else None
 
 
 # --- expectations (Task 6). KX's judgement of the project; every change is
@@ -823,7 +1345,7 @@ def list_comments(project_id):
         rows = connection.execute(
             "SELECT comment.id, comment.project_id, comment.author_id,"
             " COALESCE(NULLIF(TRIM(person.display_name), ''), person.handle) AS author,"
-            " comment.created_at, comment.body"
+            " comment.created_at, comment.edited_at, comment.body"
             " FROM comment JOIN person ON person.id = comment.author_id"
             " WHERE comment.project_id = ? ORDER BY comment.id",
             (project_id,)).fetchall()
@@ -838,6 +1360,44 @@ def add_comment(project_id, author, body, at):
             (project_id, author["id"], db.now_iso(), body)).lastrowid
     touch_activity(project_id, at)
     return next(c for c in list_comments(project_id) if c["id"] == comment_id)
+
+
+def get_comment(comment_id):
+    with db.connect() as connection:
+        row = connection.execute("SELECT * FROM comment WHERE id = ?", (comment_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def edit_comment(comment_id, body, base, author, at):
+    """The author changes the text (decision 024). `base` is the text the edit started from:
+    a comment that has moved since is someone's newer edit (409). The history keeps both."""
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        before = connection.execute("SELECT * FROM comment WHERE id = ?", (comment_id,)).fetchone()
+        if before is None:
+            raise ProjectError("comment", "No such comment.", 404)
+        if base is not None and base != before["body"]:
+            raise ProjectError("base", STALE_MESSAGE, 409)
+        if body != before["body"]:
+            connection.execute("UPDATE comment SET body = ?, edited_at = ? WHERE id = ?",
+                               (body, db.now_iso(), comment_id))
+            db.record_version(connection, "project", before["project_id"],
+                              [(f"comment:{comment_id}:edited", before["body"], body)], author)
+            touch_activity(before["project_id"], at, connection)
+        project_id = before["project_id"]
+    return next(c for c in list_comments(project_id) if c["id"] == comment_id)
+
+
+def delete_comment(comment_id, author, at):
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("SELECT * FROM comment WHERE id = ?", (comment_id,)).fetchone()
+        if row is None:
+            raise ProjectError("comment", "No such comment.", 404)
+        connection.execute("DELETE FROM comment WHERE id = ?", (comment_id,))
+        db.record_version(connection, "project", row["project_id"],
+                          [(f"comment:{comment_id}:deleted", row["body"], "")], author)
+        touch_activity(row["project_id"], at, connection)
 
 
 # --- the bell (Task 9, decision 010) -------------------------------------------
@@ -1002,5 +1562,6 @@ def project_rows(today):
             "archived": msop_rules.is_archived(project, today),
             "phases": phases.get(pid, []),
             "milestones": milestones.get(pid, []),
-            "milestone_bar": msop_rules.milestone_bar(milestones.get(pid, []), today)})
+            "milestone_bar": msop_rules.milestone_bar(milestones.get(pid, []), today),
+            "milestone_progress": msop_rules.milestone_progress(milestones.get(pid, []), today)})
     return projects

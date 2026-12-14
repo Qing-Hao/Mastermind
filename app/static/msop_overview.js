@@ -84,7 +84,7 @@
 
   function metBar(p) {
     const met = p.expectations_met, total = p.expectations_total;
-    const label = `${met} of ${total} expectations met`;
+    const label = `${met} of ${total} targets met`;
     return el("div", { class: "msop-bar", role: "img", "aria-label": label },
       Array.from({ length: total }, (_, i) =>
         el("span", { class: `msop-seg ${i < met ? "msop-seg-achieved" : "msop-seg-notmet"}` })));
@@ -92,18 +92,19 @@
 
   function expectationsLine(p) {
     if (p.status === "completed") {
-      // The tile already says "No expectations yet" in place of the number and bar.
+      // The tile already says "No targets yet" in place of the number and bar.
       if (!p.expectations_total) return null;
-      return `${p.expectations_met} met · ${p.expectations_total - p.expectations_met} not met`;
+      const words = window.MSOP.ASSESSMENT_LABEL;   // the Labels names, read when drawn
+      return `${p.expectations_met} ${words.met.toLowerCase()} · ${p.expectations_total - p.expectations_met} ${words.not_met.toLowerCase()}`;
     }
-    if (!p.expectations_total) return "No expectations yet";
-    return `${plural(p.expectations_total, "expectation")} · judged at the end`;
+    if (!p.expectations_total) return "No targets yet";
+    return `${plural(p.expectations_total, "target")} · judged at the end`;
   }
 
   function accessibleLabel(p, today) {
     const parts = [p.name, STATUS_LABEL[p.status]];
     if (p.status === "completed") {
-      parts.push(p.pct_met === null ? "No expectations yet" : `${p.pct_met}% met`);
+      parts.push(p.pct_met === null ? "No targets yet" : `${p.pct_met}% met`);
       parts.push(finished(p, today).base + finished(p, today).tail);
     } else if (p.status === "cancelled") {
       parts.push(`Cancelled ${day(p.cancelled_on, today)}`);
@@ -127,19 +128,21 @@
 
   function cardBody(p, today) {
     const box = [el("strong", { text: p.name })];
+    // Only while Delayed (decision 026): the reason, or a plain note that none is given yet.
+    if (p.status === "delayed") box.push(window.MSOP.delayLine(p.delay_reason));
     const assignees = (p.assignees || []).map((a) =>
       el("div", {}, a.name, el("span", { class: "msop-muted",
         text: ` ${a.role === "lead" ? "Lead" : a.role}` })));
     if (p.status === "completed") {
       const notMet = (p.expectations || []).filter((e) => e.state !== "met");
-      box.push(el("h4", { text: "Expectations not met" }));
-      if (!p.expectations_total) box.push(el("div", { text: "No expectations were set." }));
+      box.push(el("h4", { text: "Targets not met" }));
+      if (!p.expectations_total) box.push(el("div", { text: "No targets were set." }));
       else if (!notMet.length) {
-        box.push(el("div", { text: `All ${p.expectations_total} expectations were met.` }));
+        box.push(el("div", { text: `All ${p.expectations_total} targets were met.` }));
       }
       for (const e of notMet) {
         box.push(el("div", {}, e.text + (e.state === "not_assessed" ? " (not assessed)" : ""),
-          el("div", { class: "msop-muted", text: `KX: ${e.kx_comment || "No reason given."}` })));
+          el("div", { class: "msop-muted", text: `Supervisor: ${e.kx_comment || "No reason given."}` })));
       }
       return box;
     }
@@ -204,21 +207,124 @@
   }
   function addCard(target, p, today) { addTip(target, () => cardBody(p, today)); }
   window.MSOP.addTip = addTip;
+  window.MSOP.delayLine = (reason) => el("div", { class: "msop-red msop-card-delay",
+    text: `Delayed: ${reason && reason.trim() ? reason.trim() : "no reason given yet"}` });
   document.addEventListener("keydown", (event) => { if (event.key === "Escape") hideCard(); });
   window.addEventListener("scroll", hideCard, true);
 
+  // --- table columns: resize by dragging, kept for the browser session ----------------
+
+  const MIN_COL = 64, MAX_COL = 480;
+  const WIDTHS_KEY = "msop.colwidths.status";
+  const COLUMNS = [["Project", 220], ["Deadline", 120], ["Expected end", 110],
+    ["End date changes", 130], ["Milestones", 130], ["Targets", 170], ["Account", 110],
+    ["Owner", 110], ["Other assignees", 150], ["Blockers", 160]];
+
+  const clampWidth = (n) => Math.max(MIN_COL, Math.min(MAX_COL, Math.round(n)));
+
+  function loadWidths() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(WIDTHS_KEY) || "{}");
+      const out = {};
+      for (const [name] of COLUMNS) {
+        if (Number.isFinite(saved[name])) out[name] = clampWidth(saved[name]);
+      }
+      return out;
+    } catch (_) { return {}; }
+  }
+
+  function saveWidths(widths) {
+    try {
+      if (Object.keys(widths).length) sessionStorage.setItem(WIDTHS_KEY, JSON.stringify(widths));
+      else sessionStorage.removeItem(WIDTHS_KEY);
+    } catch (_) { /* private mode: the widths last until the next draw */ }
+  }
+
+  // The table and, when a width differs from its default, the Reset column widths button.
+  function resizableTable(body, redraw) {
+    const widths = loadWidths();
+    const defaults = Object.fromEntries(COLUMNS);
+    const cols = COLUMNS.map(([name, base]) => el("col", { style: `width:${widths[name] || base}px` }));
+    const table = el("table", { class: "msop-table msop-table-fixed" },
+      el("colgroup", {}, cols));
+    const fit = () => {
+      table.style.width = `${COLUMNS.reduce((sum, [name, base]) => sum + (widths[name] || base), 0)}px`;
+    };
+    fit();
+    const resetBox = el("div", { class: "msop-table-tools" }, el("button", { type: "button",
+      class: "msop-quiet", text: "Reset column widths",
+      onclick: () => { saveWidths({}); redraw(); } }));
+    const showReset = () => { resetBox.hidden = Object.keys(widths).length === 0; };
+    showReset();
+    const headers = COLUMNS.map(([name], i) => {
+      const handle = el("div", { class: "msop-col-handle", role: "separator", tabindex: "0",
+        "aria-orientation": "vertical", "aria-label": `Resize ${name} column`,
+        "aria-valuenow": String(widths[name] || defaults[name]), "aria-valuemin": String(MIN_COL),
+        "aria-valuemax": String(MAX_COL) });
+      const set = (px, last) => {
+        const value = clampWidth(px);
+        if (value === defaults[name]) delete widths[name]; else widths[name] = value;
+        cols[i].style.width = `${value}px`;
+        handle.setAttribute("aria-valuenow", String(value));
+        fit();
+        showReset();
+        if (last) { saveWidths(widths); redraw(); }
+      };
+      const current = () => widths[name] || defaults[name];
+      handle.addEventListener("click", (event) => event.stopPropagation());
+      handle.addEventListener("dblclick", () => set(defaults[name], true));
+      handle.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        const startX = event.clientX, startWidth = current();
+        const move = (e) => set(startWidth + e.clientX - startX, false);
+        const up = (e) => {
+          document.removeEventListener("pointermove", move);
+          document.removeEventListener("pointerup", up);
+          set(startWidth + e.clientX - startX, true);
+        };
+        document.addEventListener("pointermove", move);
+        document.addEventListener("pointerup", up);
+      });
+      handle.addEventListener("keydown", (event) => {
+        const step = event.shiftKey ? 40 : 10;
+        if (event.key === "ArrowRight") { event.preventDefault(); set(current() + step, false); saveWidths(widths); }
+        else if (event.key === "ArrowLeft") { event.preventDefault(); set(current() - step, false); saveWidths(widths); }
+        else if (event.key === "Home") { event.preventDefault(); set(defaults[name], false); saveWidths(widths); }
+      });
+      return el("th", { class: "msop-th-resize" }, el("span", { text: name }), handle);
+    });
+    table.appendChild(el("thead", {}, el("tr", {}, headers)));
+    table.appendChild(body);
+    return el("div", { class: "msop-table-wrap" }, resetBox, el("div", { class: "msop-table-scroll" }, table));
+  }
+
   // --- tiles and table ---------------------------------------------------------
+
+  // "2 of 4 milestones done · Next: All branches live, 4 Dec" (decision 023). A next
+  // milestone past its date reads "4 Dec, 3 d late" with the lateness in red.
+  function milestoneLine(p, today) {
+    const prog = p.milestone_progress;
+    if (!prog || !prog.total) return null;
+    const head = `${prog.done} of ${plural(prog.total, "milestone")} done`;
+    if (!prog.next) return el("span", { class: "msop-line msop-muted", text: head });
+    const when = prog.next.target_date ? day(prog.next.target_date, today) : "no date";
+    const full = `${head} · Next: ${prog.next.name}, ${when}${prog.next.days_late ? `, ${prog.next.days_late} d late` : ""}`;
+    return el("span", { class: "msop-line msop-muted msop-ms-line", title: full },
+      `${head} · Next: ${prog.next.name}, ${when}`,
+      prog.next.days_late ? el("span", { class: "msop-red", text: `, ${prog.next.days_late} d late` }) : null);
+  }
 
   function tile(p, today, open) {
     const children = [];
     if (p.status === "delayed") children.push(el("span", { class: "msop-band", "aria-hidden": "true" }));
+    else if (p.status === "active") children.push(el("span", { class: "msop-band msop-band-active", "aria-hidden": "true" }));
     children.push(el("span", { class: `msop-tile-status msop-st-${p.status}` },
       statusIcon(p.status), STATUS_LABEL[p.status]));
     children.push(el("span", { class: "msop-tile-name", text: p.name }));
 
     if (p.status === "completed") {
       if (p.pct_met === null) {
-        children.push(el("span", { class: "msop-big", text: "No expectations yet" }));
+        children.push(el("span", { class: "msop-big", text: "No targets yet" }));
       } else {
         children.push(el("span", { class: "msop-bigrow" },
           el("span", { class: "msop-big", text: `${p.pct_met}%` }),
@@ -246,6 +352,8 @@
       if (p.expectations_total) foot.push(metBar(p));
     } else if (p.status !== "cancelled") {
       foot.push(milestoneBar(p));
+      const line = milestoneLine(p, today);
+      if (line) foot.push(line);
     }
     const expectations = expectationsLine(p);
     if (p.status !== "cancelled" && expectations) {
@@ -258,6 +366,10 @@
     }
     if (p.blocked_reason) foot.push(el("span", { class: "msop-muted",
                                                  text: `Blocked: ${p.blocked_reason}` }));
+    // Only while Delayed; the reason is kept when it stops being (decision 026).
+    if (p.status === "delayed" && p.delay_reason) {
+      foot.push(el("span", { class: "msop-red msop-delayed-reason", text: `Delayed: ${p.delay_reason}` }));
+    }
     children.push(el("span", { class: "msop-tile-foot" }, foot));
 
     const node = el("button", { type: "button",
@@ -294,7 +406,7 @@
       expectCell = el("td", { text: `${p.pct_met}% ${p.expectations_met} of ${p.expectations_total} met` });
     } else {
       expectCell = el("td", { text: p.expectations_total
-        ? `${plural(p.expectations_total, "expectation")}, judged at the end` : "No expectations yet" });
+        ? `${plural(p.expectations_total, "target")}, judged at the end` : "No targets yet" });
     }
     const others = (p.assignees || []).filter((a) => a.role !== "lead").map((a) => a.name).join(", ");
     const row = el("tr", { tabindex: "0", class: "msop-row", onclick: () => open(p.id),
@@ -385,12 +497,13 @@
 
   function paintStats(node, s) {
     clear(node);
-    for (const [value, name, red] of [
-      [s.projects, "Projects", false], [s.delayed, "Delayed", s.delayed > 0],
-      [s.active, "Active", false], [s.completed, "Completed", false],
-      [s.due_within_2_weeks, "Due within 2 weeks", false]]) {
+    // Every number is black (decision 024); colour stays in the status words and icons.
+    for (const [value, name] of [
+      [s.projects, "Projects"], [s.delayed, STATUS_LABEL.delayed],
+      [s.active, STATUS_LABEL.active], [s.completed, STATUS_LABEL.completed],
+      [s.due_within_2_weeks, "Due within 2 weeks"]]) {
       node.appendChild(el("div", { class: "msop-stat" },
-        el("div", { class: `msop-stat-n${red ? " msop-red" : ""}`, text: String(value) }),
+        el("div", { class: "msop-stat-n", text: String(value) }),
         el("div", { class: "msop-muted", text: name })));
     }
   }
@@ -560,8 +673,7 @@
         }
         return;
       }
-      const head = ["Project", "Deadline", "Expected end", "Moved", "Milestones", "Expectations",
-                    "Account", "Owner", "Other assignees", "Blockers"];
+      const head = COLUMNS.map(([name]) => name);
       const body = el("tbody", {});
       for (const group of data.groups) {
         body.appendChild(groupHeader(group, () => refold(group.status), head.length));
@@ -569,8 +681,7 @@
           for (const p of group.projects) body.appendChild(tableRow(p, data.today, ctx.open));
         }
       }
-      results.appendChild(el("table", { class: "msop-table" },
-        el("thead", {}, el("tr", {}, head.map((h) => el("th", { text: h })))), body));
+      results.appendChild(resizableTable(body, () => draw(data)));
     }
 
     await load();

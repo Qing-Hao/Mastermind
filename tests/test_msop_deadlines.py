@@ -181,8 +181,7 @@ def test_reopen_recomputes_status(client, world, monkeypatch):
 
 
 def test_milestone_with_no_date_counts_as_ahead(client, world):
-    client.post(f"/api/projects/{world['project']}/milestones",
-                json={"name": "Undated", "target_date": ""})
+    db.create_milestone(world["project"], "Undated", target_date="")
     assert detail(client, world)["milestone_bar"] == ["ahead"]
 
 
@@ -196,8 +195,7 @@ def test_detail_has_worked_out_values(client, world):
     today = date.today()
     client.post(f"{base}/deadline", json={
         "to_date": (today + timedelta(days=10)).isoformat(), "reason": "Slip"})
-    client.post(f"/api/projects/{world['project']}/milestones",
-                json={"name": "Kickoff", "target_date": "2020-01-01"})
+    db.create_milestone(world["project"], "Kickoff", target_date="2020-01-01")
     body = detail(client, world)
     assert body["pct_met"] == 50
     assert body["status"] == "active"

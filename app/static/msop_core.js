@@ -13,6 +13,10 @@
   window.MSOP_OWN_SHELL = true;
 
   const MSOP = (window.MSOP = {});
+  // A random label for this page, sent with every request, so live editing can tell this
+  // page's own echo from somebody else's change. It names no person.
+  MSOP.clientId = `p-${Array.from(crypto.getRandomValues(new Uint8Array(8)),
+    (b) => b.toString(16).padStart(2, "0")).join("")}`;
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   // --- elements --------------------------------------------------------------
@@ -68,6 +72,14 @@
     delayed: "Delayed", active: "Active", not_started: "Not started",
     completed: "Completed", cancelled: "Cancelled",
   };
+  MSOP.ASSESSMENT_LABEL = { met: "Met", not_met: "Not met", not_assessed: "Not assessed" };
+
+  // The names from Settings > Labels, copied over the defaults in place, so every screen
+  // that already holds these two objects shows them. Keys never change; only the words do.
+  MSOP.applyLabels = function applyLabels(labels) {
+    for (const row of labels.statuses || []) MSOP.STATUS_LABEL[row.key] = row.text;
+    for (const row of labels.assessments || []) MSOP.ASSESSMENT_LABEL[row.key] = row.text;
+  };
 
   // Spec "Look": hollow circle Not started, right half filled Active, circle with
   // an exclamation mark Delayed (red), filled circle with a tick Completed,
@@ -78,8 +90,8 @@
     if (status === "not_started") {
       parts = [["circle", { ...ring, stroke: "#6f7480" }]];
     } else if (status === "active") {
-      parts = [["circle", { ...ring, stroke: "#16171a" }],
-               ["path", { d: "M8 1.5a6.5 6.5 0 0 1 0 13z", fill: "#16171a" }]];
+      parts = [["circle", { ...ring, stroke: "#1a7f37" }],
+               ["path", { d: "M8 1.5a6.5 6.5 0 0 1 0 13z", fill: "#1a7f37" }]];
     } else if (status === "delayed") {
       parts = [["circle", { ...ring, stroke: "#d4282f" }],
                ["path", { d: "M8 4.5v4.5M8 10.8v.8", stroke: "#d4282f", "stroke-width": 1.6,
@@ -141,6 +153,73 @@
     return `${n} ${n === 1 ? one : (many || one + "s")}`;
   };
 
+  // --- links in comments (decision 023) ----------------------------------------------
+
+  // Splits text into plain pieces and web links. Only text that starts http:// or https://
+  // is a link, up to the next whitespace, without a final . , ; : ! ? ) or ]. The address
+  // must also parse as a URL with an http or https protocol. Nothing else is ever a link:
+  // not javascript:, data:, mailto: or a bare www. address.
+  MSOP.splitLinks = function splitLinks(text) {
+    const pieces = [];
+    const pattern = /https?:\/\/\S+/gi;
+    let last = 0;
+    let match;
+    const plain = (end) => { if (end > last) pieces.push({ text: text.slice(last, end) }); };
+    while ((match = pattern.exec(text)) !== null) {
+      const shown = match[0].replace(/[.,;:!?)\]]+$/, "");
+      let ok = false;
+      try {
+        const url = new URL(shown);
+        // No link when the shown text could mislead: a login part ("bank.example@evil.test")
+        // or text-direction controls that reorder what is shown (T-083 N6).
+        ok = ["http:", "https:"].includes(url.protocol) && !url.username && !url.password
+          && !/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(shown);
+      } catch (_) { ok = false; }
+      if (!ok) continue;
+      plain(match.index);
+      pieces.push({ text: shown, url: shown });
+      last = match.index + shown.length;
+      pattern.lastIndex = last;
+    }
+    plain(text.length);
+    return pieces;
+  };
+
+  // The same pieces as DOM nodes: text nodes and links. No markup string is ever built.
+  MSOP.linkify = function linkify(text) {
+    return MSOP.splitLinks(text).map((piece) => {
+      if (!piece.url) return document.createTextNode(piece.text);
+      const link = MSOP.el("a", { class: "msop-comment-link", href: new URL(piece.url).href,
+        target: "_blank", rel: "noopener noreferrer", text: piece.text });
+      link.appendChild(MSOP.el("span", { class: "msop-sr", text: " (opens in a new tab)" }));
+      return link;
+    });
+  };
+
+  // --- the account picker (decision 023): accounts come from the Settings list ----------
+
+  // A select with "No account (General)" first, then the active accounts A to Z. A project's
+  // own retired account stays selectable as "<name> (retired)", so saving never fails on it.
+  MSOP.accountPicker = function accountPicker(current, label) {
+    const select = MSOP.el("select", { "aria-label": label || "Account" },
+      MSOP.el("option", { value: "", text: "No account (General)" }));
+    MSOP.api("/api/msop/account-list").then((accounts) => {
+      for (const a of accounts) {
+        const own = !!current && a.name.toLowerCase() === current.toLowerCase();
+        if (a.retired && !own) continue;
+        select.appendChild(MSOP.el("option", { value: a.name,
+          text: a.retired ? `${a.name} (retired)` : a.name }));
+      }
+      select.value = current || "";
+      select.dataset.loaded = "1";    // a person's pick is only real once the list is here
+    }).catch(() => {
+      // Say so, and offer no choice: a wrong-looking "No account" is never sent for them (T-083 I3).
+      select.options[0].text = "Could not load the account list";
+      select.disabled = true;
+    });
+    return select;
+  };
+
   // --- API -------------------------------------------------------------------
 
   let leaving = false;
@@ -148,7 +227,7 @@
   // Our routes only. A 401 means the session ended: go to sign in, once.
   MSOP.api = async function api(path, options = {}) {
     const response = await fetch(path, {
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-MSOP-Client": MSOP.clientId },
       credentials: "same-origin",
       ...options,
     });

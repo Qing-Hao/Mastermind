@@ -1,14 +1,13 @@
 // The project page (Task 13, spec Screen B). Reads /api/msop/projects/<id> and writes
-// through our own routes. QH's routes are used only for milestones, tasks, phase delete
-// and project delete. Text from the API goes in with textContent only.
+// through our own routes. QH's routes are used only for tasks and project delete. Text from the API goes in with textContent only.
 (function () {
   "use strict";
   const { el, clear, api, plural, day, statusIcon, STATUS_LABEL } = window.MSOP;
 
   const REFUSED_EDIT = "Only this project's assignees can edit it";
-  const REFUSED_PEOPLE = "Only the Lead and KX can change the people";
-  const REFUSED_KX = "Only KX can edit expectations";
-  const REFUSED_DELETE = "Only KX can delete";
+  const REFUSED_PEOPLE = "Only the Lead and supervisors can change the people";
+  const REFUSED_KX = "Only a supervisor can edit targets";
+  const REFUSED_DELETE = "Only a supervisor can delete";
   const SOMETHING_WRONG = "Something went wrong. Please try again.";
 
   // --- small helpers -----------------------------------------------------------
@@ -116,7 +115,8 @@
     const today = localToday();
     const me = ctx.me;
     const view = { logOpen: false, detailsOpen: false, planOpen: false, editObjective: false,
-                   editPlan: false, draft: "", fold: true, planError: "" };
+                   editPlan: false, draft: "", fold: true, planError: "",
+                   stateEdit: null, stateDraft: {} };
     let detail;
     let comments = [];
     let people = ctx.people;
@@ -258,19 +258,32 @@
     function header() {
       const n = detail.expectations.length;
       let note;
-      if (!n) note = "No expectations yet";
+      if (!n) note = "No targets yet";
       else if (detail.status === "completed") {
         const met = detail.expectations.filter((e) => e.state === "met").length;
         note = detail.pct_met === null || detail.pct_met === undefined
-          ? `${met} of ${n} met` : `${detail.pct_met}% expectations met`;
-      } else note = `${plural(n, "expectation")}, judged at the end`;
+          ? `${met} of ${n} met` : `${detail.pct_met}% targets met`;
+      } else note = `${plural(n, "target")}, judged at the end`;
       return el("div", { class: "msop-pp-head" },
         button("Back to Project Status", () => window.MSOP.go("#/overview"),
           { class: "msop-quiet msop-back" }),
         el("h2", { class: "msop-pp-title", text: detail.name }),
         el("span", { class: `msop-tile-status msop-st-${detail.status}` },
           statusIcon(detail.status, 16), " ", STATUS_LABEL[detail.status]),
-        el("span", { class: "msop-muted", text: note }));
+        el("span", { class: "msop-muted", text: note }),
+        detail.last_activity_on ? el("div", { class: "msop-pp-updated msop-muted",
+          text: `Last updated ${day(detail.last_activity_on, "")}${detail.last_updated_by
+            ? ` by ${detail.last_updated_by}` : ""}` }) : null);
+    }
+
+    // The update standard from Settings, on every project page (decision 023). Hidden when empty.
+    function governanceBox() {
+      if (!detail.update_standard) return null;
+      return el("div", { class: "msop-governance", role: "note", "aria-label": "Update standard" },
+        el("strong", { text: "Update standard" }), " ",
+        el("span", { text: detail.update_standard }),
+        me.is_manager || me.is_admin ? el("a", { class: "msop-governance-link",
+          href: "#/settings/governance", text: "Change in Settings" }) : null);
     }
 
     function datesRow() {
@@ -327,7 +340,22 @@
         button("Edit people", openPeopleDialog,
           canPeople() ? {} : { disabled: true, title: REFUSED_PEOPLE }),
         detail.blocked_reason ? el("span", { class: "msop-red" },
-          el("strong", { text: "Blocked: " }), detail.blocked_reason) : null);
+          el("strong", { text: "Blocked: " }), detail.blocked_reason) : null,
+        delayedLine());
+    }
+
+    // "Delayed: <reason>" in red, only while the status is Delayed. Empty: editors get a link
+    // that opens Edit details at the box; everyone else sees nothing (decision 026).
+    function delayedLine() {
+      if (detail.status !== "delayed") return null;
+      if (detail.delay_reason) {
+        return el("span", { class: "msop-red msop-delayed-reason" },
+          el("strong", { text: "Delayed: " }), detail.delay_reason);
+      }
+      if (!canEdit()) return null;
+      return el("a", { class: "msop-red msop-delayed-reason", href: "#",
+        onclick: (event) => { event.preventDefault(); openDetailsDialog(true); } },
+        el("strong", { text: "Delayed: add a reason" }));
     }
 
     // --- dialogs for the dates and people ---------------------------------------
@@ -427,11 +455,10 @@
     // --- objective panel --------------------------------------------------------
 
     function objective() {
-      const fields = [["Objective", "goal"], ["End goal", "end_goal"],
-                      ["Problem statement", "problem_statement"]];
+      const fields = [["Objective", "goal"]];
       if (!view.editObjective) {
-        return el("section", { class: "msop-pp-card" },
-          el("div", { class: "msop-pp-card-head" }, el("h3", { text: "Objective" }),
+        return el("section", { class: "msop-pp-card msop-tint-settings" },
+          el("div", { class: "msop-pp-card-head" }, el("h3", { text: "Project settings" }),
             button("Edit", () => { view.editObjective = true; paint(); }, editGate({}))),
           fields.map(([label, key]) => el("div", { class: "msop-pp-field" },
             el("div", { class: "msop-muted", text: label }),
@@ -470,7 +497,7 @@
       });
       drawChips();
       const problem = el("div", { class: "msop-error", role: "alert" });
-      return el("section", { class: "msop-pp-card" }, el("h3", { text: "Objective" }),
+      return el("section", { class: "msop-pp-card msop-tint-settings" }, el("h3", { text: "Project settings" }),
         inputs.map(([, node]) => node),
         labelled("Stakeholders", typed), datalist, chips, problem,
         el("div", { class: "msop-dialog-actions" },
@@ -503,6 +530,114 @@
               view.editObjective = false;
               await reload();
             } })));
+    }
+
+    // --- Current and desired state (decision 023) --------------------------------------
+
+    const STATE_BOXES = [["current_state", "Current state"],
+      ["negative_effects", "Quantifying negative effects"], ["desired_state", "Desired state"],
+      ["business_outcomes", "Strategic business outcomes"]];
+
+    function stateTable() {
+      const rows = detail.state_rows || [];
+      const done = rows.filter((r) => r.achieved).length;
+      const gate = (attrs = {}) => (canEdit() ? attrs : { ...attrs, disabled: true, title: REFUSED_EDIT });
+      const openRow = (id) => { view.stateEdit = id; view.stateDraft = {}; paint(); };
+      const parts = [el("div", { class: "msop-pp-card-head" }, el("h3", { text: "Current and desired state" }),
+        rows.length ? el("span", { class: "msop-muted", text: `${done} of ${rows.length} achieved` }) : null,
+        el("span", { class: "msop-spacer" }),
+        templateMenu(gate, { url: "/api/msop/state-row-templates",
+          itemText: (t) => (t.current_state || t.desired_state || t.negative_effects
+            || t.business_outcomes).slice(0, 80),
+          empty: "No state row templates yet.", linkText: "Add state row templates in Settings",
+          add: addStateRowFromTemplate }),
+        button("Add row", () => openRow("new"), gate()))];
+      if (!rows.length && view.stateEdit !== "new") {
+        parts.push(el("p", { class: "msop-muted", text: "No state rows yet." }));
+      }
+      if (rows.length || view.stateEdit === "new") {
+        parts.push(el("div", { class: "msop-state-grid msop-state-head msop-muted", "aria-hidden": "true" },
+          STATE_BOXES.map(([, label]) => el("span", { text: label })), el("span", {}), el("span", {})));
+      }
+      rows.forEach((row, i) => {
+        parts.push(view.stateEdit === row.id ? stateEditor(row, i) : stateReader(row, i, gate));
+      });
+      if (view.stateEdit === "new") parts.push(stateEditor(null, rows.length));
+      return el("section", { class: "msop-pp-card msop-tint-state" }, parts);
+    }
+
+    function stateReader(row, i, gate) {
+      const circle = el("button", gate({ type: "button", role: "checkbox",
+        class: `msop-achieved${row.achieved ? " on" : ""}`,
+        "aria-checked": row.achieved ? "true" : "false",
+        "aria-label": row.achieved ? `Row ${i + 1} achieved` : `Mark row ${i + 1} achieved`,
+        onclick: () => act(() => send("PUT", `/api/msop/state-rows/${row.id}`,
+          { achieved: !row.achieved })) }), row.achieved ? "✓" : "");
+      return el("div", { class: `msop-state-grid msop-state-row${row.achieved ? " msop-state-done" : ""}` },
+        STATE_BOXES.map(([key, label]) => el("div", { class: "msop-state-cell" },
+          el("span", { class: "msop-state-label msop-muted", text: label }),
+          el("div", { class: "msop-state-box msop-pre", "aria-label": `${label}, row ${i + 1}`,
+            text: row[key] || "–" }))),
+        circle,
+        el("div", { class: "msop-state-actions" },
+          button("Edit", () => { view.stateEdit = row.id; view.stateDraft = {}; paint(); }, gate()),
+          button("Delete", () => openDeleteStateRow(row), gate())));
+    }
+
+    function stateEditor(row, i) {
+      const areas = STATE_BOXES.map(([key, label]) => {
+        const area = el("textarea", { rows: 3, maxlength: 1000,
+          "aria-label": `${label}, row ${i + 1}` });
+        area.value = key in view.stateDraft ? view.stateDraft[key] : (row ? row[key] || "" : "");
+        const count = el("span", { class: "msop-muted msop-state-count", "aria-live": "polite" });
+        const sync = () => {
+          view.stateDraft[key] = area.value;
+          count.textContent = area.value.length > 900 ? `${area.value.length} of 1000` : "";
+          save.disabled = !areas.some(([, a]) => a.value.trim());
+        };
+        area.addEventListener("input", sync);
+        return [key, area, el("div", { class: "msop-state-cell" },
+          el("span", { class: "msop-state-label msop-muted", text: label }), area, count), sync];
+      });
+      const problem = el("div", { class: "msop-error", role: "alert" });
+      const save = el("button", { type: "button", class: "msop-primary", text: "Save row",
+        onclick: async () => {
+          problem.textContent = "";
+          const body = {};
+          for (const [key, area] of areas) body[key] = area.value;
+          try {
+            if (row) {
+              body.base = Object.fromEntries(STATE_BOXES.map(([key]) => [key, row[key] || ""]));
+              await send("PUT", `/api/msop/state-rows/${row.id}`, body);
+            } else await send("POST", `/api/msop/projects/${ctx.projectId}/state-rows`, body);
+          } catch (error) {
+            if (error.status === 404) { const text = await missing(); if (text === null) return; }
+            problem.textContent = isStale(error)
+              ? "Someone else changed this while you had it open. Nothing was saved, and what you "
+                + "typed is still here. Copy it, press Cancel, then Edit to see their change."
+              : error.message;
+            return;
+          }
+          view.stateEdit = null;
+          view.stateDraft = {};
+          await reload();
+        } });
+      areas.forEach(([, , , sync]) => sync());
+      return el("div", { class: "msop-state-edit" },
+        el("div", { class: "msop-state-grid" }, areas.map(([, , cell]) => cell), el("span", {}), el("span", {})),
+        problem,
+        el("div", { class: "msop-pp-actions" }, save,
+          button("Cancel", () => { view.stateEdit = null; view.stateDraft = {}; paint(); })));
+    }
+
+    function openDeleteStateRow(row) {
+      dialog({ title: "Delete this row?", label: "Delete row",
+        nodes: [el("p", { text: (row.current_state || "").slice(0, 80) || "(no current state)" }),
+          el("p", { class: "msop-muted", text: "This removes the row and its tick." })],
+        submit: async () => {
+          await send("DELETE", `/api/msop/state-rows/${row.id}`);
+          await reload();
+        } });
     }
 
     // --- timeline ---------------------------------------------------------------
@@ -561,20 +696,22 @@
           ...place(detail.expected_end, today) }));
       }
 
-      // One marker at the expected end; no items, or no end date, no marker.
+      // The ring at the expected end carries the number of targets (decision 023: there is
+      // no separate targets row). No targets, or no end date, no ring.
       const count = detail.expectations.length;
-      const expectRow = el("div", { class: "msop-tl-track" });
       if (count && dayNum(detail.expected_end) !== null) {
-        const label = `${plural(count, "expectation")}, judged at the end of the project`;
-        expectRow.appendChild(el("span", { class: "msop-tl-ring", tabindex: "0", role: "img",
+        const label = `${plural(count, "target")}, judged at the end of the project`;
+        bar.appendChild(el("span", { class: "msop-tl-ring", tabindex: "0", role: "img",
           style: `left:${at(detail.expected_end).toFixed(2)}%`, text: String(count),
           title: detail.expectations.map((e) => e.text).join("\n"), "aria-label": label }));
       }
 
+      // The top row is labelled with the project's own name.
       const rows = [
-        [button(view.fold ? "▸ Project" : "▾ Project", () => { view.fold = !view.fold; paint(); },
-          { class: "msop-link" }), bar],
-        [el("span", { text: "Expectations" }), expectRow]];
+        [el("button", { type: "button", class: "msop-link msop-tl-name", title: detail.name,
+          "aria-expanded": view.fold ? "false" : "true",
+          onclick: () => { view.fold = !view.fold; paint(); } },
+          el("span", { "aria-hidden": "true", text: view.fold ? "▸ " : "▾ " }), detail.name), bar]];
       if (!view.fold) {
         for (const phase of phases) {
           const track = el("div", { class: "msop-tl-track" });
@@ -583,36 +720,74 @@
               title: `${phase.name}: ${day(phase.start_date, today)} to ${day(phase.end_date, today)}`,
               ...place(phase.start_date, phase.end_date) }));
           }
-          rows.push([el("span", { text: `${phase.name} ${phase.tally}` }), track]);
+          rows.push([el("span", { class: "msop-muted", text: phase.name }), track]);
         }
         if (detail.milestones.length) {
           const track = el("div", { class: "msop-tl-track" });
           for (const m of detail.milestones.filter((x) => x.target_date)) {
-            track.appendChild(el("span", { class: `msop-tl-diamond${m.achieved ? " on" : ""}`,
-              tabindex: "0", style: `left:${at(m.target_date).toFixed(2)}%`,
-              title: `${m.name}, ${day(m.target_date, today)}${m.achieved ? ", achieved" : ""}` }));
+            const late = !m.achieved && dayNum(m.target_date) < dayNum(today);
+            const sentence = `${m.name}, ${day(m.target_date, today)}, ${m.achieved ? "achieved"
+              : late ? "not achieved" : "ahead"}`;
+            track.appendChild(el("span", { class: "msop-tl-stem", "aria-hidden": "true",
+              style: `left:${at(m.target_date).toFixed(2)}%` }));
+            track.appendChild(el("span", { class: `msop-tl-diamond${m.achieved ? " on" : ""}${late ? " late" : ""}`,
+              tabindex: "0", role: "img", style: `left:${at(m.target_date).toFixed(2)}%`,
+              title: sentence, "aria-label": sentence }));
           }
           rows.push([el("span", { text: "Milestones" }), track]);
         }
       }
       const todayLine = el("div", { class: "msop-tl-today", style: `left:${at(today).toFixed(2)}%`,
-        title: "Today" });
-      return el("section", { class: "msop-pp-card" },
-        el("div", { class: "msop-pp-card-head" }, el("h3", { text: "Timeline" }),
+        title: "Today" }, el("span", { class: "msop-tl-today-tag", text: "Today" }));
+      // Faint weekly lines, no labels on this page.
+      const weeks = [];
+      for (let d = first + ((8 - new Date(first * 86400000).getUTCDay()) % 7); d <= first + span; d += 7) {
+        weeks.push(el("div", { class: "msop-tl-week", "aria-hidden": "true",
+          style: `left:${(((d - first) / span) * 100).toFixed(2)}%` }));
+      }
+      return el("section", { class: "msop-pp-card msop-tint-timeline" },
+        el("div", { class: "msop-pp-card-head" }, el("h3", { text: "Solution requirements (Timeline)" }),
           button(view.editPlan ? "Done editing" : "Edit phases and milestones",
             () => { view.editPlan = !view.editPlan; view.planError = ""; paint(); }, editGate({}))),
-        el("div", { class: "msop-tl" },
+        // The weekly lines come first, so the bars paint over them; only Today is on top.
+        el("div", { class: `msop-tl msop-tl-s-${detail.status}` },
+          el("div", { class: "msop-tl-overlay", "aria-hidden": "true" }, weeks),
           el("div", { class: "msop-tl-row" }, el("span", {}), ruler),
           rows.map(([label, track]) => el("div", { class: "msop-tl-row" },
             el("div", { class: "msop-tl-label" }, label), track)),
-          el("div", { class: "msop-tl-overlay" }, todayLine)),
+          el("div", { class: "msop-tl-overlay msop-tl-overlay-top" }, todayLine)),
         view.editPlan ? planEditor() : null);
     }
 
-    // Phases (our routes), tasks and milestones (QH's routes, until replaced).
+    // Phases, milestones (our routes) and tasks (QH's routes, until replaced).
+    // Every milestone sits under a phase (decision 026); old ones show under "Not in a phase".
     function planEditor() {
       const on = canEdit();
       const gate = (attrs = {}) => (on ? attrs : { ...attrs, disabled: true, title: REFUSED_EDIT });
+      const milestoneRow = (m) => {
+        const nameIn = el("input", gate({ type: "text", value: m.name, "aria-label": "Milestone name" }));
+        const dateIn = el("input", gate({ type: "date", value: m.target_date || "", "aria-label": "Milestone date" }));
+        const loose = m.phase_id === null || m.phase_id === undefined;
+        const picker = el("select", gate({ "aria-label": `Phase for milestone: ${m.name}` }),
+          loose ? el("option", { value: "", text: "Choose a phase", selected: true }) : null,
+          detail.phases.map((ph) => el("option", { value: String(ph.id), text: ph.name,
+            selected: ph.id === m.phase_id })));
+        return el("div", { class: "msop-plan-row msop-plan-milestone" },
+          el("input", gate({ type: "checkbox", checked: !!m.achieved, "aria-label": `Achieved: ${m.name}`,
+            onchange: (event) => act(() => send("PUT", `/api/msop/milestones/${m.id}`,
+              { achieved: event.target.checked })) })),
+          nameIn, dateIn, picker,
+          button("Save milestone", () => act(() => {
+            const body = { name: nameIn.value, target_date: dateIn.value,
+              base: { name: m.name, target_date: m.target_date || "" } };
+            if (picker.value) {
+              body.phase_id = Number(picker.value);
+              body.base.phase_id = loose ? "" : String(m.phase_id);
+            }
+            return send("PUT", `/api/msop/milestones/${m.id}`, body);
+          }), gate()),
+          button("Delete", () => act(() => send("DELETE", `/api/msop/milestones/${m.id}`)), gate()));
+      };
       const phaseNodes = detail.phases.map((phase) => {
         const nameIn = el("input", gate({ type: "text", value: phase.name, "aria-label": "Phase name" }));
         const startIn = el("input", gate({ type: "date", value: phase.start_date || "", "aria-label": "Phase start" }));
@@ -624,6 +799,9 @@
           el("span", { text: task.name }),
           button("Delete", () => act(() => send("DELETE", `/api/deliverables/${task.id}`)), gate())));
         const taskName = el("input", gate({ type: "text", placeholder: "New task", "aria-label": "New task" }));
+        const mName = el("input", gate({ type: "text", placeholder: "New milestone",
+          "aria-label": `New milestone name in ${phase.name}` }));
+        const mDate = el("input", gate({ type: "date", "aria-label": `New milestone date in ${phase.name}` }));
         return el("div", { class: "msop-plan-phase" },
           el("div", { class: "msop-plan-row" }, nameIn, startIn, endIn,
             el("span", { class: "msop-muted", text: `Tasks ${phase.tally}` }),
@@ -635,60 +813,48 @@
           tasks,
           el("div", { class: "msop-plan-row" }, taskName,
             button("Add task", () => taskName.value.trim() && act(() =>
-              send("POST", `/api/phases/${phase.id}/deliverables`, { name: taskName.value.trim() })), gate())));
+              send("POST", `/api/phases/${phase.id}/deliverables`, { name: taskName.value.trim() })), gate())),
+          detail.milestones.filter((m) => m.phase_id === phase.id).map(milestoneRow),
+          el("div", { class: "msop-plan-row" }, mName, mDate,
+            button("Add milestone", () => mName.value.trim() && act(() =>
+              send("POST", `/api/msop/projects/${ctx.projectId}/milestones`,
+                { name: mName.value, target_date: mDate.value, phase_id: phase.id })), gate())));
       });
       const newName = el("input", gate({ type: "text", placeholder: "New phase", "aria-label": "New phase name" }));
       const newStart = el("input", gate({ type: "date", "aria-label": "New phase start" }));
       const newEnd = el("input", gate({ type: "date", "aria-label": "New phase end" }));
-      const milestoneNodes = detail.milestones.map((m) => {
-        const nameIn = el("input", gate({ type: "text", value: m.name, "aria-label": "Milestone name" }));
-        const dateIn = el("input", gate({ type: "date", value: m.target_date || "", "aria-label": "Milestone date" }));
-        return el("div", { class: "msop-plan-row" },
-          el("input", gate({ type: "checkbox", checked: !!m.achieved, "aria-label": `Achieved: ${m.name}`,
-            onchange: (event) => act(() => send("PUT", `/api/milestones/${m.id}`,
-              { achieved: event.target.checked })) })),
-          nameIn, dateIn,
-          button("Save milestone", () => act(async () => {
-            try {
-              await send("PUT", `/api/milestones/${m.id}`, { name: nameIn.value,
-                target_date: dateIn.value,
-                expect: { name: m.name, target_date: m.target_date || "" } });
-            } catch (problem) {
-              if (problem.status === 409) {
-                throw new Error("Someone else changed this milestone while you had it open. "
-                  + "The page has been refreshed; check it and try again.");
-              }
-              throw problem;
-            }
-          }), gate()),
-          button("Delete", () => act(() => send("DELETE", `/api/milestones/${m.id}`)), gate()));
-      });
-      const mName = el("input", gate({ type: "text", placeholder: "New milestone", "aria-label": "New milestone name" }));
-      const mDate = el("input", gate({ type: "date", "aria-label": "New milestone date" }));
+      const loose = detail.milestones.filter((m) => m.phase_id === null || m.phase_id === undefined);
       return el("div", { class: "msop-plan" },
         on ? null : el("p", { class: "msop-muted", text: REFUSED_EDIT }),
-        el("h4", { text: "Phases and tasks" }),
+        el("h4", { text: "Phases, tasks and milestones" }),
         view.errorBox = el("div", { class: "msop-error", role: "alert", text: view.planError }),
         phaseNodes,
         el("div", { class: "msop-plan-row" }, newName, newStart, newEnd,
           button("Add phase", () => phaseAct(() => send("POST", `/api/msop/projects/${ctx.projectId}/phases`,
             { name: newName.value, start_date: newStart.value, end_date: newEnd.value })), gate())),
-        el("h4", { text: "Milestones" }), milestoneNodes,
-        el("div", { class: "msop-plan-row" }, mName, mDate,
-          button("Add milestone", () => act(() => send("POST", `/api/projects/${ctx.projectId}/milestones`,
-            { name: mName.value, target_date: mDate.value })), gate())));
+        loose.length ? el("div", { class: "msop-plan-loose" },
+          el("h4", { text: "Not in a phase" }),
+          el("p", { class: "msop-muted",
+            text: "These milestones are from before milestones belonged to phases. Pick a phase for each." }),
+          loose.map(milestoneRow)) : null);
     }
 
     function openDeletePhase(phase) {
+      const own = detail.milestones.filter((m) => m.phase_id === phase.id);
       dialog({ title: "Delete this phase?", label: "Delete phase",
         nodes: [el("p", { text: phase.name }),
           phase.tasks.length
             ? el("div", {}, el("p", { class: "msop-muted",
               text: `This also removes ${plural(phase.tasks.length, "task")} and their history:` }),
             el("ul", {}, phase.tasks.map((t) => el("li", { text: t.name }))))
-            : el("p", { class: "msop-muted", text: "It has no tasks." })],
+            : el("p", { class: "msop-muted", text: "It has no tasks." }),
+          own.length
+            ? el("div", {}, el("p", { class: "msop-muted",
+              text: `This also removes ${plural(own.length, "milestone")}:` }),
+            el("ul", {}, own.map((m) => el("li", { text: m.name }))))
+            : el("p", { class: "msop-muted", text: "It has no milestones." })],
         submit: async () => {
-          await send("DELETE", `/api/phases/${phase.id}`);
+          await send("DELETE", `/api/msop/phases/${phase.id}`);
           await reload();
         } });
     }
@@ -696,24 +862,25 @@
     // --- expectations -----------------------------------------------------------
 
     const SHAPE = { met: "✓", not_met: "✕", not_assessed: "○" };
-    const STATE_LABEL = { met: "Met", not_met: "Not met", not_assessed: "Not assessed" };
+    const STATE_LABEL = window.MSOP.ASSESSMENT_LABEL;
 
     function expectations() {
       const list = detail.expectations;
       let summary;
-      if (!list.length) summary = "No expectations yet";
+      if (!list.length) summary = "No targets yet";
       else if (detail.status === "completed") {
         const met = list.filter((e) => e.state === "met").length;
         summary = `${detail.pct_met === null || detail.pct_met === undefined ? "" : detail.pct_met + "% "}${met} of ${list.length} met`;
-      } else summary = `${plural(list.length, "expectation")}, judged at the end`;
+      } else summary = `${plural(list.length, "target")}, judged at the end`;
       const gateKx = (attrs = {}) => (isKx ? attrs : { ...attrs, disabled: true, title: REFUSED_KX });
-      return el("section", { class: "msop-pp-card" },
-        el("div", { class: "msop-pp-card-head" }, el("h3", { text: "Expectations" }),
+      return el("section", { class: "msop-pp-card msop-tint-targets" },
+        el("div", { class: "msop-pp-card-head" }, el("h3", { text: "Project targets and goals" }),
           el("span", { class: "msop-muted", text: summary }), el("span", { class: "msop-spacer" }),
-          button("Add expectation", openAddExpectation, gateKx())),
+          button("Add target", openAddExpectation, gateKx()),
+          templateMenu(gateKx)),
         list.length ? el("div", { class: "msop-ex-row msop-ex-head msop-muted" },
-          el("span", {}), el("span", { text: "Expectation" }), el("span", { text: "Assessment" }),
-          el("span", { text: "KX comment" }), el("span", {}), el("span", {})) : null,
+          el("span", {}), el("span", { text: "Target" }), el("span", { text: "Assessment" }),
+          el("span", { text: "Supervisor comment" }), el("span", {}), el("span", {})) : null,
         list.map((e) => {
           const select = el("select", gateKx({ "aria-label": `Assessment: ${e.text}` }),
             Object.keys(STATE_LABEL).map((s) => el("option", { value: s, text: STATE_LABEL[s],
@@ -721,7 +888,10 @@
           select.addEventListener("change", () => act(() =>
             send("PUT", `/api/msop/expectations/${e.id}`, { state: select.value })));
           const comment = el("input", gateKx({ type: "text", value: e.kx_comment || "",
-            "aria-label": `KX comment: ${e.text}`, maxlength: 2000 }));
+            "aria-label": `Supervisor comment: ${e.text}`, maxlength: 2000 }));
+          // A box with typing in it counts as "in use" for a live refresh (T-083 I2).
+          comment.addEventListener("input", () =>
+            comment.toggleAttribute("data-editing", comment.value !== comment.defaultValue));
           comment.addEventListener("change", () => act(() =>
             send("PUT", `/api/msop/expectations/${e.id}`, { kx_comment: comment.value })));
           return el("div", { class: "msop-ex-row" },
@@ -733,9 +903,76 @@
         }));
     }
 
+    // "Add from template" (decision 023): a small list of the saved wordings. Choosing one adds
+    // a target with that wording at once, then opens it for adjusting; Cancel keeps the wording.
+    function templateMenu(gate, kind = {
+      url: "/api/msop/target-templates", itemText: (t) => t.text, empty: "No templates yet.",
+      linkText: "Add templates in Settings", add: addTargetFromTemplate }) {
+      const trigger = el("button", gate({ type: "button", class: "msop-quiet", "aria-haspopup": "menu",
+        "aria-expanded": "false", text: "Add from template" }));
+      const menu = el("div", { class: "msop-menu", role: "menu", hidden: true });
+      const close = () => {
+        menu.hidden = true;
+        trigger.setAttribute("aria-expanded", "false");
+        document.removeEventListener("click", outside, true);
+      };
+      function outside(event) { if (!menu.contains(event.target) && event.target !== trigger) close(); }
+      async function choose(template) {
+        close();
+        try { await kind.add(template); } catch (problem) { window.MSOP.say(problem.message); }
+      }
+      trigger.addEventListener("click", async () => {
+        if (!menu.hidden) { close(); return; }
+        clear(menu);
+        let items = [];
+        try { items = await api(kind.url); } catch (_) { /* the empty line shows */ }
+        if (!items.length) {
+          menu.appendChild(el("div", { class: "msop-muted msop-menu-empty", text: kind.empty }));
+          if (me.is_manager || me.is_admin) {
+            menu.appendChild(el("a", { href: "#/settings/templates", text: kind.linkText }));
+          }
+        }
+        for (const t of items) {
+          menu.appendChild(el("button", { type: "button", role: "menuitem", class: "msop-menu-item",
+            text: kind.itemText(t), onclick: () => choose(t) }));
+        }
+        menu.hidden = false;
+        trigger.setAttribute("aria-expanded", "true");
+        document.addEventListener("click", outside, true);
+        const first = menu.querySelector("button, a");
+        if (first) first.focus();
+      });
+      menu.addEventListener("keydown", (event) => {
+        const nodes = [...menu.querySelectorAll("button, a")];
+        const at = nodes.indexOf(document.activeElement);
+        if (event.key === "Escape") { event.stopPropagation(); close(); trigger.focus(); }
+        else if (event.key === "ArrowDown" && nodes.length) { event.preventDefault(); nodes[(at + 1) % nodes.length].focus(); }
+        else if (event.key === "ArrowUp" && nodes.length) { event.preventDefault(); nodes[(at + nodes.length - 1) % nodes.length].focus(); }
+      });
+      return el("span", { class: "msop-menu-wrap" }, trigger, menu);
+    }
+
+    async function addTargetFromTemplate(template) {
+      const made = await send("POST", `/api/msop/projects/${ctx.projectId}/expectations`, { text: template.text });
+      await reload();
+      window.MSOP.say(`Added: ${template.text.slice(0, 60)}`);
+      openEditExpectation(made);
+    }
+
+    // A state row template copies its four boxes into a new row, then opens the row for
+    // adjusting (decision 024). The row keeps no link to the template.
+    async function addStateRowFromTemplate(template) {
+      const made = await send("POST", `/api/msop/projects/${ctx.projectId}/state-rows`,
+        Object.fromEntries(STATE_BOXES.map(([key]) => [key, template[key] || ""])));
+      view.stateEdit = made.id;
+      view.stateDraft = {};
+      await reload();
+      window.MSOP.say("Row added from the template.");
+    }
+
     function openAddExpectation() {
       const text = el("textarea", { rows: 3, maxlength: 500, required: true });
-      dialog({ title: "Add expectation", label: "Add", nodes: [labelled("Expectation", text)],
+      dialog({ title: "Add target", label: "Add", nodes: [labelled("Target", text)],
         ready: () => !!text.value.trim(),
         submit: async () => {
           await send("POST", `/api/msop/projects/${ctx.projectId}/expectations`,
@@ -747,7 +984,7 @@
     function openEditExpectation(e) {
       const text = el("textarea", { rows: 3, maxlength: 500, required: true });
       text.value = e.text;
-      dialog({ title: "Edit expectation", label: "Save", nodes: [labelled("Expectation", text)],
+      dialog({ title: "Edit target", label: "Save", nodes: [labelled("Target", text)],
         ready: () => !!text.value.trim(),
         submit: async () => {
           await send("PUT", `/api/msop/expectations/${e.id}`, { text: text.value.trim() });
@@ -763,15 +1000,15 @@
     function openDeleteExpectation(e) {
       const before = pctMet(detail.expectations);
       const after = pctMet(detail.expectations.filter((x) => x.id !== e.id));
-      const goes = `Project goes from ${before === null ? "no expectations" : before + "%"} to `
-        + `${after === null ? "no expectations" : after + "% met"}`;
-      dialog({ title: "Delete this expectation?", label: "Delete expectation",
+      const goes = `Project goes from ${before === null ? "no targets" : before + "%"} to `
+        + `${after === null ? "no targets" : after + "% met"}`;
+      dialog({ title: "Delete this target?", label: "Delete target",
         nodes: [el("p", { text: e.text }), el("p", { text: goes }),
           el("p", { class: "msop-muted", text: "This removes it from the project and from Performance Tracking." })],
         submit: async () => {
           await send("DELETE", `/api/msop/expectations/${e.id}`);
           await reload();
-          window.MSOP.say(after === null ? "Deleted. No expectations yet." : `Deleted. Now ${after}% met.`);
+          window.MSOP.say(after === null ? "Deleted. No targets yet." : `Deleted. Now ${after}% met.`);
         } });
     }
 
@@ -814,7 +1051,7 @@
           ["Status", STATUS_LABEL[detail.status]],
           ["Start", day(detail.start_date, today)],
           ["First expected end", day(detail.first_expected_end, today)],
-          ["Expectations", String(detail.expectations.length)]];
+          ["Targets", String(detail.expectations.length)]];
         if (detail.cancelled_on) {
           rows.push(["Cancelled", `${day(detail.cancelled_on, today)}, ${detail.cancel_reason}`]);
         }
@@ -822,13 +1059,13 @@
           el("dt", { class: "msop-muted", text: k }), el("dd", { text: v })])));
         body.push(dependencies());
         body.push(el("div", { class: "msop-pp-actions" },
-          button("Edit details", openDetailsDialog, editGate({})),
+          button("Edit details", () => openDetailsDialog(), editGate({})),
           detail.cancelled_on
             ? button("Reopen", () => act(() => send("POST", `/api/msop/projects/${ctx.projectId}/reopen`)), editGate({}))
             : button("Cancel project", openCancelDialog, editGate({})),
           isKx ? button("Delete project", openDeleteProject) : null));
       }
-      return el("section", { class: "msop-pp-card" },
+      return el("section", { class: "msop-pp-card msop-tint-details" },
         el("button", { type: "button", class: "msop-pp-card-head msop-fold-head",
           "aria-expanded": view.detailsOpen ? "true" : "false",
           onclick: () => { view.detailsOpen = !view.detailsOpen; paint(); } },
@@ -837,34 +1074,37 @@
         el("span", { class: "msop-muted", text: "Edit, cancel or reopen the project" })), body);
     }
 
-    function openDetailsDialog() {
+    function openDetailsDialog(focusDelay) {
       const loaded = { name: detail.name, start_date: detail.start_date,
-        account_name: detail.account || "", blocked_reason: detail.blocked_reason || "" };
+        account_name: detail.account || "", blocked_reason: detail.blocked_reason || "",
+        delay_reason: detail.delay_reason || "" };
       const nameIn = el("input", { type: "text", required: true, value: detail.name });
       const startIn = el("input", { type: "date", required: true, value: detail.start_date });
-      const accountIn = el("input", { type: "text", list: "msop-account-list", value: detail.account || "" });
-      const datalist = el("datalist", { id: "msop-account-list" });
+      const accountIn = window.MSOP.accountPicker(detail.account || "", "Account");
       const blocked = el("textarea", { rows: 2 });
       blocked.value = detail.blocked_reason || "";
-      const fill = () => api(`/api/msop/accounts?q=${encodeURIComponent(accountIn.value)}`).then((found) => {
-        clear(datalist);
-        for (const a of found) datalist.appendChild(el("option", { value: typeof a === "string" ? a : a.name }));
-      }).catch(() => {});
-      accountIn.addEventListener("input", fill);
-      fill();
+      const delayIn = el("textarea", { rows: 2, maxlength: 1000, "aria-label": "Reason for delay" });
+      delayIn.value = detail.delay_reason || "";
       dialog({ title: "Edit details", label: "Save",
         nodes: [labelled("Name", nameIn), labelled("Start", startIn),
-          labelled("Account", accountIn), datalist,
-          labelled("Blocked (leave empty when not blocked)", blocked)],
+          labelled("Account", accountIn),
+          labelled("Blocked (leave empty when not blocked)", blocked),
+          labelled("Reason for delay (shown while the project is Delayed)", delayIn)],
         ready: () => !!nameIn.value.trim() && !!startIn.value,
         submit: async () => {
-          await fresh(() => send("PUT", `/api/msop/projects/${ctx.projectId}`, {
-            name: nameIn.value, start_date: startIn.value, account_name: accountIn.value,
-            blocked_reason: blocked.value,
+          // The account goes only when the list was loaded and the person changed it (T-083 I3).
+          const body = { name: nameIn.value, start_date: startIn.value,
+            blocked_reason: blocked.value, delay_reason: delayIn.value,
             base: { name: loaded.name, start_date: loaded.start_date,
-              account_name: loaded.account_name, blocked_reason: loaded.blocked_reason } }));
+              blocked_reason: loaded.blocked_reason, delay_reason: loaded.delay_reason } };
+          if (accountIn.dataset.loaded === "1" && accountIn.value !== loaded.account_name) {
+            body.account_name = accountIn.value;
+            body.base.account_name = loaded.account_name;
+          }
+          await fresh(() => send("PUT", `/api/msop/projects/${ctx.projectId}`, body));
           await reload();
         } });
+      if (focusDelay === true) delayIn.focus();
     }
 
     function openCancelDialog() {
@@ -884,7 +1124,7 @@
       dialog({ title: "Delete this project?", label: "Delete project",
         nodes: [el("p", { text: detail.name }),
           el("p", { class: "msop-muted",
-            text: "This removes the project with its expectations, deadline log and comments. It cannot be undone." })],
+            text: "This removes the project with its targets, deadline log and comments. It cannot be undone." })],
         submit: async () => {
           await send("DELETE", `/api/projects/${ctx.projectId}`);
           if (ctx.changed) ctx.changed();
@@ -894,17 +1134,76 @@
 
     // --- comments ---------------------------------------------------------------
 
+    // One comment. The author edits or deletes their own; a supervisor deletes any (decision 024).
+    // A refusal shows under the comment. An edit is checked against the text it started from.
+    function commentNode(c) {
+      const mine = c.author_id === me.id;
+      const holder = el("div", { class: "msop-comment" });
+      const problem = el("div", { class: "msop-error", role: "alert" });
+      const fail = async (error) => {
+        if (error.status === 404) { await liveRefresh({}); return; }
+        problem.textContent = isStale(error)
+          ? "Someone else changed this comment while you had it open. Nothing was saved. Press Cancel to see their version."
+          : error.message;
+      };
+      function draw() {
+        clear(holder);
+        holder.removeAttribute("data-editing");
+        const head = el("div", {}, el("strong", { text: c.author }), " ",
+          el("span", { class: "msop-muted", text: localTime(c.created_at, today) }),
+          c.edited_at ? el("span", { class: "msop-muted", text: " (edited)" }) : null);
+        const actions = el("div", { class: "msop-comment-actions" },
+          mine ? el("button", { type: "button", class: "msop-quiet", text: "Edit",
+            "aria-label": "Edit your comment", onclick: edit }) : null,
+          mine || me.is_manager ? el("button", { type: "button", class: "msop-quiet", text: "Delete",
+            "aria-label": mine ? "Delete your comment" : `Delete the comment by ${c.author}`,
+            onclick: remove }) : null);
+        // MSOP.append skips null; a bare holder.append(null) would print the word "null".
+        window.MSOP.append(holder, [head, el("div", { class: "msop-pre" }, window.MSOP.linkify(c.body)),
+          mine || me.is_manager ? actions : null, problem]);
+      }
+      function edit() {
+        problem.textContent = "";
+        holder.setAttribute("data-editing", "1");
+        clear(holder);
+        const box = el("textarea", { rows: 3, maxlength: 4000, "aria-label": "Edit your comment" });
+        box.value = c.body;
+        holder.append(box, el("div", { class: "msop-comment-actions" },
+          el("button", { type: "button", class: "msop-primary", text: "Save", onclick: async () => {
+            problem.textContent = "";
+            const body = box.value.trim();
+            if (!body) { problem.textContent = "Write a message first."; box.focus(); return; }
+            try {
+              Object.assign(c, await send("PUT", `/api/msop/comments/${c.id}`, { body, base: c.body }));
+            } catch (error) { await fail(error); return; }
+            draw();
+            if (ctx.changed) ctx.changed();
+          } }),
+          el("button", { type: "button", class: "msop-quiet", text: "Cancel", onclick: draw })), problem);
+        box.focus();
+      }
+      function remove() {
+        problem.textContent = "";
+        dialog({ title: "Delete this comment?", label: "Delete comment",
+          nodes: [el("p", { class: "msop-pre", text: c.body.slice(0, 200) }),
+            el("p", { class: "msop-muted", text: "It disappears from the list. The change history keeps a note that it was deleted." })],
+          submit: async () => {
+            await send("DELETE", `/api/msop/comments/${c.id}`);
+            comments = comments.filter((x) => x.id !== c.id);
+            paint();
+            if (ctx.changed) ctx.changed();
+          } });
+      }
+      draw();
+      return holder;
+    }
+
     function commentsPanel() {
       const can = canEdit();
       const list = el("div", { class: "msop-comments-list", tabindex: "0",
         "aria-label": "Comments" });
       if (!comments.length) list.appendChild(el("p", { class: "msop-muted", text: "No comments yet." }));
-      for (const c of comments) {
-        list.appendChild(el("div", { class: "msop-comment" },
-          el("div", {}, el("strong", { text: c.author }), " ",
-            el("span", { class: "msop-muted", text: localTime(c.created_at, today) })),
-          el("div", { class: "msop-pre", text: c.body })));
-      }
+      for (const c of comments) list.appendChild(commentNode(c));
       const box = el("textarea", { rows: 3, "aria-label": "Write a message",
         placeholder: can ? "Write a message" : "Only this project's assignees can write",
         disabled: !can });
@@ -946,7 +1245,7 @@
           : root.querySelector(".msop-comments button");
         if (target) target.focus();
       }
-      const panel = el("aside", { class: view.enlarged ? "msop-comments msop-comments-full" : "msop-comments",
+      const panel = el("aside", { class: view.enlarged ? "msop-comments msop-tint-comments msop-comments-full" : "msop-comments msop-tint-comments",
         ...(view.enlarged ? { role: "dialog", "aria-modal": "true", "aria-label": "Comments" } : {}) },
         el("div", { class: "msop-foot-row" }, el("h3", { text: "Comments" }), enlargeButton), list,
         el("div", { class: "msop-comments-write" }, box, problem,
@@ -977,14 +1276,46 @@
 
     // --- assemble ---------------------------------------------------------------
 
+    // Live editing (decision 023): a change by someone else to this project, or to a Settings
+    // list its words come from, refreshes the page unless something here is being typed in.
+    async function liveRefresh(options) {
+      if (options.discard) {
+        view.editObjective = false; view.stateEdit = null; view.stateDraft = {};
+        view.editPlan = false;
+        document.querySelectorAll(".msop-overlay").forEach((node) => node.remove());
+      }
+      const y = window.scrollY;
+      try {
+        [detail, comments] = await Promise.all([
+          api(`/api/msop/projects/${ctx.projectId}`),
+          api(`/api/msop/projects/${ctx.projectId}/comments`)]);
+      } catch (problem) {
+        if (problem.status === 404) { gone(); return; }
+        throw problem;
+      }
+      paint();
+      window.scrollTo(0, y);
+      if (ctx.changed) ctx.changed();
+    }
+    window.MSOP.live.set({
+      projectId: ctx.projectId,
+      phrase: () => "This project was changed by",
+      affects: (m) => m.kind === "settings" || m.kind === "people" || m.kind === "reconnect"
+        || ((m.kind === "project" || m.kind === "deleted")
+          && (m.project_id === null || m.project_id === ctx.projectId)),
+      inUse: () => !!document.querySelector(".msop-overlay, [data-editing]") || view.editObjective
+        || view.stateEdit !== null || view.editPlan || !!(view.draft || "").trim(),
+      refresh: liveRefresh,
+    });
+
     function paint() {
       if (stale()) return;
       clear(root);
       root.appendChild(el("div", { class: "msop-pp" },
         el("div", { class: "msop-pp-main" },
-          header(), datesRow(), moveLog(), peopleRow(),
+          header(), governanceBox(), datesRow(), moveLog(), peopleRow(),
           canEdit() ? null : el("p", { class: "msop-muted", text: `${REFUSED_EDIT}.` }),
-          objective(), timeline(), expectations(), details()),
+          objective(), stateTable(), expectations(), timeline(), details()),
         commentsPanel()));
     }
     paint();

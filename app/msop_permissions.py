@@ -6,9 +6,10 @@ guard in `msop_routes` looks the project up and asks `can_edit_project`.
 
 import re
 
-REFUSED_EDIT = "Only this project's assignees and KX can edit it"
-REFUSED_PEOPLE = "Only this project's Lead and KX can change its people"
-REFUSED_MANAGER = "Only KX can do this"
+REFUSED_EDIT = "Only this project's assignees and supervisors can edit it"
+REFUSED_PEOPLE = "Only this project's Lead and supervisors can change its people"
+REFUSED_SETTINGS = "Only supervisors and the admin can change this."
+REFUSED_MANAGER = "Only a supervisor can do this"
 
 
 def can_edit_project(person, assignee_ids):
@@ -18,6 +19,11 @@ def can_edit_project(person, assignee_ids):
 def can_edit_people_list(person, lead_id):
     """Decision 015: the project's current Lead and managers, not every assignee."""
     return bool(person["is_manager"]) or person["id"] == lead_id
+
+
+def can_edit_settings(person):
+    """Settings lists (accounts, templates, update standard, labels): supervisors and the admin."""
+    return bool(person["is_manager"]) or bool(person["is_admin"])
 
 
 def can_write_expectations(person):

@@ -2,6 +2,7 @@
 
 import csv
 import io
+import hashlib
 import re
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -11,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app import auth, db, msop_auth, msop_permissions, msop_rules, msop_store
+from app import auth, db, msop_auth, msop_locks, msop_permissions, msop_rules, msop_store
 
 SQLITE_MAX_ID = 2 ** 63 - 1
 MAX_WINDOW_YEARS = 10  # decision 020
@@ -66,6 +67,7 @@ def person_from_request(request):
         return None
     if session["ver"] != msop_store.session_version(person["id"]):
         return None  # signed out, or the password changed, since this cookie was issued
+    msop_store.ACTOR.set(person["id"])   # "Last updated by", for whatever write follows
     return person
 
 
@@ -148,6 +150,30 @@ async def write_refusal(request):
     return None
 
 
+def lock_refusal(request):
+    """423 when the section this write belongs to is held by somebody else (decision 025)."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    found = msop_locks.section_for(request.method, request.url.path)
+    person = person_from_request(request)
+    if found is None or person is None:
+        return None
+    entity, entity_id, section = found
+    project_id = entity_id
+    if entity not in (None, "project"):
+        if entity_id >= 2**62:
+            return None
+        project_id = msop_store.project_id_of(entity, entity_id)
+        if project_id is None:
+            return None
+    elif entity == "project" and entity_id >= 2**62:
+        return None
+    detail = msop_locks.LOCKS.refusal(project_id, section, person["id"])
+    if detail:
+        return JSONResponse({"detail": detail}, status_code=423)
+    return None
+
+
 def require_admin(request):
     person = current_person(request)
     if not person["is_admin"]:
@@ -224,8 +250,10 @@ def sign_out(request: Request, response: Response):
 @router.get("/api/msop/me")
 def read_me(request: Request):
     person = current_person(request)
-    return {key: person[key] for key in
-            ("id", "handle", "display_name", "is_manager", "is_admin")}
+    me = {key: person[key] for key in ("id", "handle", "display_name", "is_manager", "is_admin")}
+    sent = request.headers.get("x-msop-client", "")
+    me["echo"] = echo_tag(sent) if re.fullmatch(r"[A-Za-z0-9-]{1,40}", sent) else ""
+    return me
 
 
 @router.put("/api/msop/me/password")
@@ -333,6 +361,7 @@ class ProjectEditIn(BaseModel):
     account_name: str | None = None
     start_date: str | None = None
     blocked_reason: str | None = None
+    delay_reason: str | None = None
     # What the form was loaded with, per field: a field that has moved since is
     # refused with 409 (T-077 I2). Left out, nothing is compared.
     base: dict[str, str | None] | None = None
@@ -357,9 +386,21 @@ class StakeholdersIn(BaseModel):
     base: list[str] | None = None
 
 
+MOVED_FIELDS = ("Problem statement and End goal now live in Current and desired state. "
+                "Reload the page.")
+
+
+def _refuse_moved_fields(body):
+    """A tab left open from before decision 023 still sends the old Objective fields; they
+    are no longer read anywhere, so saving them would lose the text without a word (T-083 N8)."""
+    if {"end_goal", "problem_statement"} & body.model_fields_set:
+        raise HTTPException(status_code=422, detail=MOVED_FIELDS)
+
+
 @router.post("/api/msop/projects", status_code=201)
 def create_project(body: ProjectIn, request: Request):
     person = current_person(request)
+    _refuse_moved_fields(body)
     if not body.name.strip():
         raise HTTPException(status_code=422, detail="name: is required")
     if body.lead_id is None:
@@ -370,8 +411,9 @@ def create_project(body: ProjectIn, request: Request):
         raise HTTPException(status_code=403,
                             detail="You can only start a project with yourself as Lead.")
     try:
+        account_name = msop_store.pick_account(body.account_name)
         return msop_store.create_project(
-            body.name.strip(), body.lead_id, start, end, body.account_name,
+            body.name.strip(), body.lead_id, start, end, account_name,
             body.goal, body.end_goal, body.problem_statement, at=date.today(),
             author=person["handle"])
     except msop_store.ProjectError as error:
@@ -381,6 +423,7 @@ def create_project(body: ProjectIn, request: Request):
 @router.put("/api/msop/projects/{project_id}")
 def edit_project(project_id: int, body: ProjectEditIn, request: Request):
     person = _require_edit(request, project_id)
+    _refuse_moved_fields(body)
     fields = body.model_dump(
         exclude_none=True,
         exclude={"base", "stakeholders", "stakeholders_base"})
@@ -390,9 +433,15 @@ def edit_project(project_id: int, body: ProjectEditIn, request: Request):
             raise HTTPException(status_code=422, detail="name: is required")
     if "blocked_reason" in fields:
         fields["blocked_reason"] = fields["blocked_reason"].strip()
+    if "delay_reason" in fields:
+        fields["delay_reason"] = fields["delay_reason"].strip()
+        _limit("delay_reason", fields["delay_reason"], MAX_DELAY_REASON)
     if "start_date" in body.model_fields_set:  # null is refused, not skipped
         fields["start_date"] = _iso_date("start_date", body.start_date)
     try:
+        if "account_name" in fields:     # a pick from the list; the project's own account stays valid
+            current = msop_store.project_detail(project_id)["account"] or ""
+            fields["account_name"] = msop_store.pick_account(fields["account_name"], current)
         return msop_store.update_project(project_id, fields, at=date.today(),
                                          author=person["handle"], base=body.base,
                                          stakeholders=body.stakeholders,
@@ -435,6 +484,174 @@ def replace_stakeholders(project_id: int, body: StakeholdersIn, request: Request
 def read_accounts(request: Request, q: str = ""):
     current_person(request)
     return msop_store.account_names(q)
+
+
+# --- Settings lists (decision 023): read by everyone signed in, written by supervisors and
+# the admin. The rights are checked before anything else, so a refusal never hints at what exists. ---
+
+def _require_settings(request):
+    person = current_person(request)
+    if not msop_permissions.can_edit_settings(person):
+        raise HTTPException(status_code=403, detail=msop_permissions.REFUSED_SETTINGS)
+    return person
+
+
+def _settings_call(work):
+    try:
+        return work()
+    except msop_store.ProjectError as error:
+        _project_error(error)
+
+
+class AccountIn(BaseModel):
+    name: str = ""
+
+
+class AccountEditIn(BaseModel):
+    name: str | None = None
+    retired: bool | None = None
+    # What the row was loaded with: a changed field is a 409 (T-083 I4). Left out, no check.
+    base: dict[str, str | bool | None] | None = None
+
+
+@router.get("/api/msop/account-list")
+def read_account_list(request: Request):
+    current_person(request)
+    return msop_store.list_accounts()
+
+
+@router.post("/api/msop/accounts", status_code=201)
+def add_account(body: AccountIn, request: Request):
+    _require_settings(request)
+    return _settings_call(lambda: msop_store.create_account(body.name))
+
+
+@router.put("/api/msop/accounts/{account_id}")
+def edit_account(account_id: int, body: AccountEditIn, request: Request):
+    _require_settings(request)
+    return _settings_call(lambda: msop_store.update_account(account_id, body.name, body.retired, body.base))
+
+
+class TemplateIn(BaseModel):
+    text: str = ""
+    base: str | None = None      # the wording the edit started from (T-083 I4)
+
+
+@router.get("/api/msop/target-templates")
+def read_templates(request: Request):
+    current_person(request)
+    return msop_store.list_templates()
+
+
+@router.post("/api/msop/target-templates", status_code=201)
+def add_template(body: TemplateIn, request: Request):
+    _require_settings(request)
+    return _settings_call(lambda: msop_store.create_template(body.text))
+
+
+@router.put("/api/msop/target-templates/{template_id}")
+def edit_template(template_id: int, body: TemplateIn, request: Request):
+    _require_settings(request)
+    return _settings_call(lambda: msop_store.update_template(template_id, body.text, body.base))
+
+
+@router.delete("/api/msop/target-templates/{template_id}")
+def remove_template(template_id: int, request: Request):
+    _require_settings(request)
+    _settings_call(lambda: msop_store.delete_template(template_id))
+    return {"ok": True}
+
+
+class StateRowTemplateIn(BaseModel):
+    current_state: str = ""
+    negative_effects: str = ""
+    desired_state: str = ""
+    business_outcomes: str = ""
+    base: dict[str, str | None] | None = None     # the boxes the edit started from
+
+
+def _template_boxes(body):
+    boxes = {k: (getattr(body, k) or "").strip() for k in msop_store.STATE_BOXES}
+    for key, value in boxes.items():
+        _limit(key, value, MAX_STATE_BOX)
+    if not any(boxes.values()):
+        raise HTTPException(status_code=422, detail="current_state: write something in at least one box")
+    return boxes
+
+
+@router.get("/api/msop/state-row-templates")
+def read_state_row_templates(request: Request):
+    current_person(request)
+    return msop_store.list_state_row_templates()
+
+
+@router.post("/api/msop/state-row-templates", status_code=201)
+def add_state_row_template(body: StateRowTemplateIn, request: Request):
+    _require_settings(request)
+    return msop_store.create_state_row_template(_template_boxes(body))
+
+
+@router.put("/api/msop/state-row-templates/{template_id}")
+def edit_state_row_template(template_id: int, body: StateRowTemplateIn, request: Request):
+    _require_settings(request)
+    boxes = _template_boxes(body)
+    return _settings_call(lambda: msop_store.update_state_row_template(template_id, boxes, body.base))
+
+
+@router.delete("/api/msop/state-row-templates/{template_id}")
+def remove_state_row_template(template_id: int, request: Request):
+    _require_settings(request)
+    _settings_call(lambda: msop_store.delete_state_row_template(template_id))
+    return {"ok": True}
+
+
+class GovernanceIn(BaseModel):
+    text: str = ""
+    base: str | None = None      # the text the edit started from (T-083 I4)
+
+
+MAX_STANDARD = 200
+
+
+@router.get("/api/msop/governance")
+def read_governance(request: Request):
+    current_person(request)
+    found = msop_store.get_setting("update_standard")
+    return {"text": found["value"], "updated_by": found["updated_by"],
+            "updated_at": found["updated_at"]}
+
+
+@router.put("/api/msop/governance")
+def save_governance(body: GovernanceIn, request: Request):
+    person = _require_settings(request)
+    text = body.text.strip()
+    if len(text) > MAX_STANDARD:
+        raise HTTPException(status_code=422, detail=f"Use {MAX_STANDARD} characters or fewer.")
+    if body.base is not None and body.base.strip() != msop_store.get_setting("update_standard")["value"]:
+        raise HTTPException(status_code=409, detail=msop_store.STALE_MESSAGE)
+    msop_store.set_setting("update_standard", text, person["id"])
+    return read_governance(request)
+
+
+class LabelsIn(BaseModel):
+    statuses: dict[str, str] | None = None
+    assessments: dict[str, str] | None = None
+    # {"statuses": {key: shown}, "assessments": {...}} as loaded: a key whose name has changed
+    # since is a 409 (T-083 I4). Left out, no check.
+    base: dict[str, dict[str, str]] | None = None
+
+
+@router.get("/api/msop/labels")
+def read_labels(request: Request):
+    current_person(request)
+    return msop_store.get_labels()
+
+
+@router.put("/api/msop/labels")
+def save_labels(body: LabelsIn, request: Request):
+    _require_settings(request)
+    _settings_call(lambda: msop_store.set_labels(body.statuses, body.assessments, body.base))
+    return msop_store.get_labels()
 
 
 @router.get("/api/msop/stakeholders")
@@ -494,11 +711,103 @@ def edit_phase(phase_id: int, body: PhaseIn, request: Request):
         _project_error(error)
 
 
+# --- milestones under phases (decision 026) ---
+
+class MilestoneIn(BaseModel):
+    name: str = ""
+    target_date: str = ""
+    phase_id: int | None = None
+
+
+class MilestoneEditIn(BaseModel):
+    name: str | None = None
+    target_date: str | None = None
+    phase_id: int | None = None
+    achieved: bool | None = None
+    base: dict[str, str | None] | None = None
+
+
+def _milestone_date(value):
+    return _iso_date("target_date", value) if (value or "").strip() else ""
+
+
+@router.post("/api/msop/projects/{project_id}/milestones", status_code=201)
+def add_milestone(project_id: int, body: MilestoneIn, request: Request):
+    person = _require_edit(request, project_id)
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="name: is required")
+    target = _milestone_date(body.target_date)
+    try:
+        return msop_store.create_milestone(project_id, body.phase_id, name, target,
+                                           at=date.today(), author=person["handle"])
+    except msop_store.ProjectError as error:
+        _project_error(error)
+
+
+def _milestone_project(request, milestone_id):
+    project_id = msop_store.project_id_of("milestone", milestone_id) \
+        if not id_out_of_range(str(milestone_id)) else None
+    if project_id is None:
+        current_person(request)
+        raise HTTPException(status_code=404, detail="No such milestone.")
+    return _require_edit(request, project_id)
+
+
+@router.put("/api/msop/milestones/{milestone_id}")
+def edit_milestone(milestone_id: int, body: MilestoneEditIn, request: Request):
+    person = _milestone_project(request, milestone_id)
+    fields = {}
+    if "name" in body.model_fields_set:
+        fields["name"] = (body.name or "").strip()
+        if not fields["name"]:
+            raise HTTPException(status_code=422, detail="name: is required")
+    if "target_date" in body.model_fields_set:
+        fields["target_date"] = _milestone_date(body.target_date)
+    if "phase_id" in body.model_fields_set:      # null is refused: a milestone is never moved out
+        if body.phase_id is None:
+            raise HTTPException(status_code=422, detail="phase_id: choose a phase of this project")
+        fields["phase_id"] = body.phase_id
+    if body.achieved is not None:
+        fields["achieved"] = body.achieved
+    try:
+        return msop_store.update_milestone(milestone_id, fields, body.base, at=date.today(),
+                                           author=person["handle"])
+    except msop_store.ProjectError as error:
+        _project_error(error)
+
+
+@router.delete("/api/msop/milestones/{milestone_id}")
+def remove_milestone(milestone_id: int, request: Request):
+    person = _milestone_project(request, milestone_id)
+    try:
+        msop_store.delete_milestone(milestone_id, at=date.today(), author=person["handle"])
+    except msop_store.ProjectError as error:
+        _project_error(error)
+    return {"ok": True}
+
+
+@router.delete("/api/msop/phases/{phase_id}")
+def remove_phase(phase_id: int, request: Request):
+    project_id = msop_store.project_id_of("phase", phase_id) \
+        if not id_out_of_range(str(phase_id)) else None
+    if project_id is None:
+        current_person(request)
+        raise HTTPException(status_code=404, detail="No such phase.")
+    person = _require_edit(request, project_id)
+    try:
+        removed = msop_store.delete_phase(phase_id, at=date.today(), author=person["handle"])
+    except msop_store.ProjectError as error:
+        _project_error(error)
+    return {"ok": True, "milestones_removed": removed}
+
+
 # --- expectations (Task 6): KX only. Reading is open through the project detail. ---
 
 # Length limits (T-047 N5). Pydantic's own 422 would name the field in a list, so
 # these are checked by hand to give the "field: reason" detail every route uses.
 MAX_COMMENT, MAX_EXPECTATION_TEXT, MAX_KX_COMMENT = 4000, 500, 2000
+MAX_DELAY_REASON = 1000
 
 
 def _limit(field, value, maximum):
@@ -569,7 +878,75 @@ def remove_expectation(expectation_id: int, request: Request):
     return {"ok": True}
 
 
-# --- deadline moves, actual end, cancel, reopen (Task 7). Assignees and KX. ---
+# --- the Current and desired state table (decision 023): assignees and supervisors. ---
+
+MAX_STATE_BOX = 1000
+
+
+class StateRowIn(BaseModel):
+    current_state: str = ""
+    negative_effects: str = ""
+    desired_state: str = ""
+    business_outcomes: str = ""
+
+
+class StateRowEditIn(BaseModel):
+    current_state: str | None = None
+    negative_effects: str | None = None
+    desired_state: str | None = None
+    business_outcomes: str | None = None
+    achieved: bool | None = None
+    base: dict[str, str | None] | None = None
+
+
+def _state_row_project(row_id):
+    row = msop_store.get_state_row(row_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="No such row.")
+    return row["project_id"]
+
+
+@router.post("/api/msop/projects/{project_id}/state-rows", status_code=201)
+def add_state_row(project_id: int, body: StateRowIn, request: Request):
+    person = _require_edit(request, project_id)
+    boxes = {k: v.strip() for k, v in body.model_dump().items()}
+    for key, value in boxes.items():
+        _limit(key, value, MAX_STATE_BOX)
+    if not any(boxes.values()):
+        raise HTTPException(status_code=422, detail="current_state: write something in at least one box")
+    return msop_store.create_state_row(project_id, boxes, person["handle"], at=date.today())
+
+
+@router.put("/api/msop/state-rows/{row_id}")
+def edit_state_row(row_id: int, body: StateRowEditIn, request: Request):
+    person = current_person(request)
+    project_id = _state_row_project(row_id)
+    _require_edit(request, project_id)
+    fields = body.model_dump(exclude_none=True, exclude={"base"})
+    for key in msop_store.STATE_BOXES:
+        if key in fields:
+            fields[key] = fields[key].strip()
+            _limit(key, fields[key], MAX_STATE_BOX)
+    try:
+        return msop_store.update_state_row(row_id, fields, body.base, person["handle"],
+                                           at=date.today())
+    except msop_store.ProjectError as error:
+        _project_error(error)
+
+
+@router.delete("/api/msop/state-rows/{row_id}")
+def remove_state_row(row_id: int, request: Request):
+    person = current_person(request)
+    project_id = _state_row_project(row_id)
+    _require_edit(request, project_id)
+    try:
+        msop_store.delete_state_row(row_id, person["handle"], at=date.today())
+    except msop_store.ProjectError as error:
+        _project_error(error)
+    return {"ok": True}
+
+
+# --- deadline moves, actual end, cancel, reopen (Task 7). Assignees and supervisors. ---
 
 class DeadlineIn(BaseModel):
     to_date: str = ""
@@ -633,6 +1010,74 @@ def reopen_project(project_id: int, request: Request):
     return msop_store.project_detail(project_id)
 
 
+_LIVE_SETTINGS = {"accounts": "accounts", "target-templates": "templates",
+                  "state-row-templates": "templates",
+                  "governance": "governance", "labels": "labels"}
+
+
+def live_project_id(method, path):
+    """The project an /api write is about, found before it runs (a delete would take the
+    row with it), or None. Written for the live-editing message only, so it never refuses
+    anything: an id SQLite cannot hold is just "no project" here, and the route answers 404."""
+    if method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    path = path.rstrip("/")
+    match = re.fullmatch(r"/api/(?:msop/)?projects/(\d+)(?:/.*)?", path)
+    if match:
+        return None if id_out_of_range(match.group(1)) else int(match.group(1))
+    for pattern, entity in ((r"/api/msop/state-rows/(\d+)", "state_row"),
+                            (r"/api/msop/comments/(\d+)", "comment"),
+                            (r"/api/msop/expectations/(\d+)", "expectation"),
+                            (r"/api/msop/phases/(\d+)", "phase"),
+                            (r"/api/msop/milestones/(\d+)", "milestone"),
+                            (r"/api/phases/(\d+)(?:/.*)?", "phase"),
+                            (r"/api/milestones/(\d+)", "milestone"),
+                            (r"/api/deliverables/(\d+)", "deliverable")):
+        match = re.fullmatch(pattern, path)
+        if match:
+            if id_out_of_range(match.group(1)):
+                return None
+            return msop_store.project_id_of(entity, int(match.group(1)))
+    return None
+
+
+def echo_tag(client_id):
+    """A one-way tag of a page's id. The page learns its own from /me and skips messages with it."""
+    return hashlib.sha256(f"msop-echo:{client_id}".encode()).hexdigest()[:20]
+
+
+def live_message(method, path, person, project_id, stamp, client=""):
+    """What /ws tells every open page after a write: the kind of change, the project, who
+    and when. **No project data**: a page asks for what it shows with its own calls, so the
+    ordinary rights checks apply (decision 023). None for a read, or a write nobody else
+    needs to hear about (sign-in and sign-out, a password, one person's read marks)."""
+    if method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    path = path.rstrip("/")
+    if (path.startswith(("/api/msop/session", "/api/msop/me/", "/api/msop/alerts/"))
+            or not path.startswith("/api/")):
+        return None
+    message = {"type": "changed", "scope": "msop", "kind": "project", "project_id": project_id,
+               "by": (person["display_name"] or person["handle"]), "by_id": person["id"],
+               "at": stamp}
+    # Which open page made the write, so that page can tell its own echo from somebody
+    # else's change. A random label the page chose; never a person or a cookie.
+    # Sent on as a one-way tag (T-083 N9), so nobody can copy another page's id from a message
+    # and send writes in its name to have them hidden from it.
+    if client and re.fullmatch(r"[A-Za-z0-9-]{1,40}", client):
+        message["client"] = echo_tag(client)
+    head = path.split("/")[3] if path.startswith("/api/msop/") and len(path.split("/")) > 3 else ""
+    if head in _LIVE_SETTINGS:
+        message.update(kind="settings", list=_LIVE_SETTINGS[head], project_id=None)
+    elif head == "people":
+        message.update(kind="people", project_id=None)
+    elif method == "DELETE" and re.fullmatch(r"/api/projects/\d+", path):
+        message["kind"] = "deleted"
+    elif method == "POST" and path == "/api/msop/projects":
+        message["kind"] = "created"
+    return message
+
+
 async def activity_project_id(request):
     """The project a guarded QH write belongs to, found before the write runs
     (a delete would take the row with it). None for anything else."""
@@ -662,6 +1107,52 @@ def add_comment(project_id: int, body: CommentIn, request: Request):
         raise HTTPException(status_code=422, detail="body: is required")
     _limit("body", body.body.strip(), MAX_COMMENT)
     return msop_store.add_comment(project_id, person, body.body.strip(), at=date.today())
+
+
+class CommentEditIn(BaseModel):
+    body: str = ""
+    base: str | None = None      # the text the edit started from (decision 021 stale check)
+
+
+REFUSED_COMMENT_EDIT = "Only the author can edit a comment."
+REFUSED_COMMENT_DELETE = "Only the author or a supervisor can delete a comment."
+
+
+def _comment_or_404(comment_id):
+    comment = msop_store.get_comment(comment_id)
+    if comment is None:
+        raise HTTPException(status_code=404, detail="No such comment.")
+    return comment
+
+
+@router.put("/api/msop/comments/{comment_id}")
+def edit_comment(comment_id: int, body: CommentEditIn, request: Request):
+    person = current_person(request)
+    comment = _comment_or_404(comment_id)
+    if comment["author_id"] != person["id"]:
+        raise HTTPException(status_code=403, detail=REFUSED_COMMENT_EDIT)
+    text = body.body.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="body: is required")
+    _limit("body", text, MAX_COMMENT)
+    try:
+        return msop_store.edit_comment(comment_id, text, body.base, person["handle"],
+                                       at=date.today())
+    except msop_store.ProjectError as error:
+        _project_error(error)
+
+
+@router.delete("/api/msop/comments/{comment_id}")
+def remove_comment(comment_id: int, request: Request):
+    person = current_person(request)
+    comment = _comment_or_404(comment_id)
+    if comment["author_id"] != person["id"] and not person["is_manager"]:
+        raise HTTPException(status_code=403, detail=REFUSED_COMMENT_DELETE)
+    try:
+        msop_store.delete_comment(comment_id, person["handle"], at=date.today())
+    except msop_store.ProjectError as error:
+        _project_error(error)
+    return {"ok": True}
 
 
 # --- the bell (Task 9, decision 010): everyone signed in; read state per person. ---
@@ -763,9 +1254,9 @@ def read_overview(request: Request, assignees: list[int] = Query([]),
 
 
 OVERVIEW_HEADER = [
-    "Project", "Status", "Account", "Owner", "Other assignees", "Expectations met",
-    "Expectations total", "Expectations met %", "Expected end", "First expected end",
-    "Times moved", "Actual end", "Cancelled on", "Cancel reason", "Blockers"]
+    "Project", "Status", "Account", "Owner", "Other assignees", "Targets met",
+    "Targets total", "Targets met %", "Expected end", "First expected end",
+    "End date changes", "Actual end", "Cancelled on", "Cancel reason", "Blockers", "Reason for delay"]
 
 
 @router.get("/api/msop/overview.csv")
@@ -773,16 +1264,17 @@ def read_overview_csv(request: Request, assignees: list[int] = Query([]),
                       statuses: list[str] = Query([]), accounts: list[str] = Query([]),
                       show_old_completed: bool = False):
     _, _, shown = _shown(request, assignees, statuses, accounts, show_old_completed)
+    names = msop_store.label_map()
     rows = []
     for group in _grouped_by_status(shown):
         for p in group["projects"]:
             others = "; ".join(a["name"] for a in p["assignees"] if a["role"] != "lead")
             rows.append([
-                p["name"], STATUS_LABEL[p["status"]], p["account"], p["owner"], others,
+                p["name"], names["status"][p["status"]], p["account"], p["owner"], others,
                 p["expectations_met"], p["expectations_total"], p["pct_met"],
                 p["expected_end"], p["first_expected_end"], p["deadline_moves"]["count"],
                 p["actual_end"], p["cancelled_on"], p["cancel_reason"],
-                p["blocked_reason"]])
+                p["blocked_reason"], p["delay_reason"]])
     return _csv("project-status.csv", OVERVIEW_HEADER, rows)
 
 
@@ -872,7 +1364,7 @@ def read_gantt(request: Request, assignees: list[int] = Query([]),
             "bar_end": end, "ended": p["ended"], "segments": _segments(p),
             "days_to_deadline": p["days_to_deadline"],
             "deadline_moves": p["deadline_moves"], "blocked_reason": p["blocked_reason"],
-            "assignees": p["assignees"], "milestones": p["milestones"],
+            "delay_reason": p["delay_reason"], "assignees": p["assignees"], "milestones": p["milestones"],
             "pct_met": p["pct_met"], "expectations_total": p["expectations_total"],
             "expectations": [{"text": e["text"], "state": e["state"]}
                              for e in p["expectations"]],
@@ -942,14 +1434,15 @@ def read_expectations_csv(request: Request, assignees: list[int] = Query([]),
                           show_old_completed: bool = False, projects: list[int] = Query([]),
                           states: list[str] = Query([])):
     _, _, shown = _shown(request, assignees, statuses, accounts, show_old_completed)
+    names = msop_store.label_map()
     rows = [[g["person"]["display_name"], p["name"], p["account"],
-             STATUS_LABEL[p["status"]], ("Lead" if p["role"] == "lead" else p["role"]), e["text"],
-             ASSESSMENT_LABEL[e["state"]], e["kx_comment"], e["assessed_on"]]
+             names["status"][p["status"]], ("Lead" if p["role"] == "lead" else p["role"]), e["text"],
+             names["assessment"][e["state"]], e["kx_comment"], e["assessed_on"]]
             for g in _expectation_groups(shown, assignees, projects, states)
             for p in g["projects"] for e in p["expectations"]]
-    return _csv("project-expectations.csv",
+    return _csv("project-targets-and-goals.csv",
                 ["Person", "Project", "Account", "Project status", "Role on project",
-                 "Expectation", "Assessment", "KX comment", "Assessed on"], rows)
+                 "Target", "Assessment", "Supervisor comment", "Assessed on"], rows)
 
 
 def _performance(request, year, statuses, accounts):
@@ -999,7 +1492,7 @@ def read_performance_csv(request: Request, year: int | None = Query(None, ge=200
     return _csv(f"performance-tracking-{year}.csv",
                 ["Person", "Year", "Projects", "Accounts", "Projects completed",
                  "Completed on time", "% projects completed on time",
-                 "Expectations assessed", "Expectations met", "% expectations met"],
+                 "Targets assessed", "Targets met", "% targets met"],
                 [[r["person"]["display_name"], year, len(r["projects"]),
                   "; ".join(r["accounts"]), r["completed"], r["on_time"],
                   r["pct_on_time"], r["assessed"], r["met"], r["pct_met"]]

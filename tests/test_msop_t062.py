@@ -139,12 +139,12 @@ def test_n6_a_completed_tile_with_no_items_says_so_once():
                      text)
 
 
-# --- N7: Performance Tracking is the third tab --------------------------------
+# --- N7: the tab order follows the 10 Dec spec (T-083 QS4: Targets before Performance) ---
 
 def test_n7_tab_order_follows_the_spec():
     text = source("msop_shell.js")
     order = [text.index(f'label: "{n}"') for n in
-             ("Project Status", "Gantt Chart", "Performance Tracking", "Project Expectations")]
+             ("Project Status", "Gantt Chart", "Project Targets and Goals", "Performance Tracking")]
     assert order == sorted(order)
 
 
@@ -174,7 +174,7 @@ def test_i2_create_project_dialog_posts_to_our_route_and_shows_the_422_text():
     assert '"/api/msop/projects"' in text
     assert 'method: "POST"' in text
     assert "lead_id" in text and "expected_end" in text and "account_name" in text
-    assert "datalist" in text  # account suggestions
+    assert "accountPicker" in text  # the account is picked from the Settings list
     assert "msop-error" in text
 
 

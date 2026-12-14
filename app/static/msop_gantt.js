@@ -119,7 +119,7 @@
   // --- one lane -------------------------------------------------------------------
 
   const SHAPE = { met: "✓", not_met: "✕", not_assessed: "○" };
-  const STATE_WORD = { met: "Met", not_met: "Not met", not_assessed: "Not assessed" };
+  const STATE_WORD = window.MSOP.ASSESSMENT_LABEL;
 
   function movedText(lane) {
     const moves = lane.deadline_moves || { count: 0, days: 0 };
@@ -144,11 +144,11 @@
   }
 
   function expectationsLine(lane) {
-    if (!lane.expectations_total) return "No expectations yet";
+    if (!lane.expectations_total) return "No targets yet";
     if (lane.status === "completed") {
-      return `${lane.pct_met}% expectations met`;
+      return `${lane.pct_met}% targets met`;
     }
-    return `${plural(lane.expectations_total, "expectation")}, judged at the end`;
+    return `${plural(lane.expectations_total, "target")}, judged at the end`;
   }
 
   function segmentSentence(seg, today) {
@@ -157,6 +157,11 @@
     return `Moved on ${day(seg.moved_on, today)} by ${seg.moved_by} from ${day(seg.from, today)} `
       + `to ${day(seg.to, today)}${gap === null ? "" : ` (${signed(gap)} d)`}. `
       + `Reason: ${seg.reason || "No reason recorded"}`;
+  }
+
+  // The reason for delay as a red line for a hover box; nothing unless the lane is Delayed.
+  function delayTip(lane) {
+    return lane.status === "delayed" ? window.MSOP.delayLine(lane.delay_reason) : null;
   }
 
   // Draws the bar, its markers and today's line inside `track` (a positioned box).
@@ -210,7 +215,7 @@
         if (i === 0 && !cut.cutLeft) node.classList.add("msop-g-first");
         if (hi === stop && num(end) <= num(stop) && !cut.cutRight) node.classList.add("msop-g-last");
         opener(node);
-        window.MSOP.addTip(node, () => [el("div", { text: segmentSentence(seg, today) })]);
+        window.MSOP.addTip(node, () => [el("div", { text: segmentSentence(seg, today) }), delayTip(lane)]);
         track.appendChild(node);
       });
       if (num(end) > num(finalEnd)) {
@@ -221,7 +226,7 @@
         if (place(node, iso(num(finalEnd) + 1), iso(num(end) + 1))) {
           node.classList.add("msop-g-last");
           opener(node);
-          window.MSOP.addTip(node, () => [el("div", { text: label })]);
+          window.MSOP.addTip(node, () => [el("div", { text: label }), delayTip(lane)]);
           track.appendChild(node);
         }
       }
@@ -234,7 +239,7 @@
           "aria-label": segmentSentence(seg, today) });
         if (!place(node, seg.to, iso(num(seg.to) + 1))) return;
         opener(node);
-        window.MSOP.addTip(node, () => [el("div", { text: segmentSentence(seg, today) })]);
+        window.MSOP.addTip(node, () => [el("div", { text: segmentSentence(seg, today) }), delayTip(lane)]);
         track.appendChild(node);
       });
     }
@@ -253,7 +258,7 @@
     if (status !== "cancelled" && lane.expectations_total && inWindow) {
       const label = expectationsLine(lane);
       const marker = el("div", { class: "msop-g-marker", role: "img", tabindex: "0",
-        "aria-label": `${plural(lane.expectations_total, "expectation")}, judged at the end of the project`,
+        "aria-label": `${plural(lane.expectations_total, "target")}, judged at the end of the project`,
         text: String(lane.expectations_total) });
       marker.style.left = `${at(markDay)}%`;
       window.MSOP.addTip(marker, () => {
@@ -326,6 +331,9 @@
       text: isOpen ? "▾" : "▸", onclick: toggle });
     const nameBtn = el("button", { type: "button", class: "msop-link msop-g-name", text: l.name,
       onclick: open });
+    if (l.status === "delayed") {
+      window.MSOP.addTip(nameBtn, () => [el("strong", { text: l.name }), delayTip(l)]);
+    }
     const track = el("div", { class: "msop-g-track" });
     paintTrack(track, l, w, today, toggle, isOpen);
     if (isOpen) paintPhases(track, l, w, today);
@@ -346,10 +354,33 @@
         moved ? el("div", { class: moved.red ? "msop-red" : "", text: moved.text }) : null,
         el("div", { class: "msop-muted", text: expectationsLine(l) }),
         l.blocked_reason ? el("div", { text: `Blocked: ${l.blocked_reason}` }) : null,
+        l.status === "delayed" && l.delay_reason
+          ? el("div", { class: "msop-red", text: `Delayed: ${l.delay_reason}` }) : null,
       ];
       row.appendChild(el("div", { class: "msop-g-details" }, lines));
     }
     return row;
+  }
+
+  // The legend (decision 023, spec section 7): always shown, a plain list with a sample
+  // drawn beside each word. The status words are the same ones the lanes use.
+  function legend() {
+    const swatch = (cls, text) => el("span", { class: cls, "aria-hidden": "true", text });
+    const entry = (sample, text) => el("li", {}, sample, el("span", { text }));
+    return el("ul", { class: "msop-g-legend", "aria-label": "Legend" },
+      entry(swatch("msop-lg-bar msop-lg-notstarted"), STATUS_LABEL.not_started),
+      entry(swatch("msop-lg-bar msop-lg-active"), STATUS_LABEL.active),
+      entry(swatch("msop-lg-bar msop-lg-delayed"), STATUS_LABEL.delayed),
+      entry(swatch("msop-lg-bar msop-lg-late"), "Past the expected end"),
+      entry(swatch("msop-lg-bar msop-lg-completed"), STATUS_LABEL.completed),
+      entry(swatch("msop-lg-bar msop-lg-cancelled"), STATUS_LABEL.cancelled),
+      entry(swatch("msop-lg-bar msop-lg-phase"), "Phase"),
+      entry(el("span", { "aria-hidden": "true" }, swatch("msop-lg-dia on"), swatch("msop-lg-dia"),
+        swatch("msop-lg-dia late")), "Milestone: achieved, ahead, past its date"),
+      entry(swatch("msop-lg-due"), "Due date (finished early)"),
+      entry(swatch("msop-lg-back"), "Deadline moved earlier"),
+      entry(swatch("msop-lg-ring", "5"), "Targets and goals (number of targets)"),
+      entry(swatch("msop-lg-today"), "Today"));
   }
 
   // --- the screen -----------------------------------------------------------------
@@ -483,6 +514,7 @@
     root.appendChild(error);
     root.appendChild(stats);
     root.appendChild(controls);
+    root.appendChild(legend());
     root.appendChild(lanesBox);
 
     function draw() {

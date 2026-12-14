@@ -200,12 +200,13 @@ def test_project_edit_failure_part_way_saves_nothing(client, world, monkeypatch)
     monkeypatch.setattr(msop_store, "touch_activity", boom)
     plain = TestClient(app, raise_server_exceptions=False)
     sign_in(plain, "ann")
+    msop_store.create_account("Fake Co")
     response = plain.put(detail_url(world), json={
-        "name": "Renamed", "end_goal": "A new end goal", "account_name": "Fake Co"})
+        "name": "Renamed", "goal": "A new goal", "account_name": "Fake Co"})
     assert response.status_code == 500
     project = db.get_project(world["project"])
     assert project["name"] == "Fake rollout"
-    assert project["end_goal"] != "A new end goal"
+    assert project["goal"] != "A new goal"
 
 
 # --- N7: a second cancel is refused --------------------------------------------

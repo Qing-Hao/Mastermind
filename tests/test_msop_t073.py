@@ -167,7 +167,7 @@ def test_performance_screen_never_calls_the_data_route_for_a_non_manager():
     mount = text[text.index("async function mount"):]
     guard = mount.index("is_manager")
     assert guard < mount.index("api(")
-    assert "Performance Tracking is visible to KX only" in text
+    assert "Performance Tracking is visible to supervisors only" in text
     before = mount[guard:mount.index("api(")]
     assert "locked(root)" in before and "return" in before
 
@@ -175,15 +175,17 @@ def test_performance_screen_never_calls_the_data_route_for_a_non_manager():
 def test_the_shell_routes_performance_and_people_to_their_screens():
     text = js("msop_shell.js")
     assert "window.MSOP.performance.mount" in text
-    assert "window.MSOP.people.mount" in text
+    assert "window.MSOP.settings.mount" in text         # People is Settings' first tab (decision 023)
+    assert '"#/settings/people"' in text                # the old address still lands there
+    assert "window.MSOP.people.mount" in js("msop_settings.js")
     assert "This screen comes in a later build step" not in text
 
 
-def test_the_people_menu_entry_is_for_the_admin_only():
+def test_the_people_tab_is_for_the_admin_only_and_settings_for_staff():
     text = js("msop_shell.js")
-    assert '"#/people"' in text
-    # Delete the filter and People shows for everyone: this line is the rule.
-    assert "TABS.filter((tab) => !tab.admin || state.me.is_admin)" in text
+    # Delete the filter and Settings shows for everyone: this line is the rule.
+    assert "TABS.filter((tab) => !tab.staff || state.me.is_admin || state.me.is_manager)" in text
+    assert "const tabs = TABS.filter((t) => !t.admin || me.is_admin)" in js("msop_settings.js")
     people = js("msop_people.js")
     mount = people[people.index("async function mount"):]
     assert mount.index("is_admin") < mount.index("api(")

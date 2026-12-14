@@ -98,8 +98,7 @@ def test_task_tally(client, world):
 
 def test_project_detail_has_everything_for_the_screens(client, world):
     add_phase(client, world["project"])
-    client.post(f"/api/projects/{world['project']}/milestones",
-                json={"name": "Go live", "target_date": "2026-12-01"})
+    db.create_milestone(world["project"], "Go live", target_date="2026-12-01")
     client.put(f"/api/msop/projects/{world['project']}/stakeholders",
                json={"names": ["Fake Client"]})
     detail = client.get(f"/api/msop/projects/{world['project']}").json()
@@ -135,8 +134,12 @@ def test_milestone_write_counts_as_activity(client, world):
     with db.connect() as connection:
         connection.execute("UPDATE project SET last_activity_on = '2020-01-01'"
                            " WHERE id = ?", (world["project"],))
-    response = client.post(f"/api/projects/{world['project']}/milestones",
-                           json={"name": "Go live"})
+    phase = add_phase(client, world["project"]).json()
+    with db.connect() as connection:
+        connection.execute("UPDATE project SET last_activity_on = '2020-01-01'"
+                           " WHERE id = ?", (world["project"],))
+    response = client.post(f"/api/msop/projects/{world['project']}/milestones",
+                           json={"name": "Go live", "phase_id": phase["id"]})
     assert response.status_code == 201, response.text
     assert activity(world["project"]) > "2020-01-01"
 
