@@ -98,6 +98,8 @@ _ROUTES = [
     (r"POST", r"/api/projects/(\d+)/milestones", "project", "timeline"),
     (r"PUT|DELETE", r"/api/milestones/(\d+)", "milestone", "timeline"),
     (r"DELETE", r"/api/phases/(\d+)", "phase", "timeline"),
+    (r"POST", r"/api/phases/(\d+)/deliverables", "phase", "timeline"),
+    (r"PUT|DELETE", r"/api/deliverables/(\d+)", "deliverable", "timeline"),
     (r"POST", r"/api/msop/projects/(\d+)/expectations", "project", "targets"),
     (r"PUT|DELETE", r"/api/msop/expectations/(\d+)", "expectation", "targets"),
     (r"POST", r"/api/msop/projects/(\d+)/state-rows", "project", "state"),
@@ -164,6 +166,12 @@ def _valid(message):
 
 def handle(kind, message, client, conn, clients):
     person = getattr(client, "person", None)
+    if person is not None and kind in ("lock", "beat"):
+        # Rights are read again each time: a demoted or disabled person loses them at once.
+        from app import msop_store
+        person = msop_store.get_person(person["id"])
+        if person is None or person.get("disabled"):
+            return
     person_id = person["id"] if person else 0
     if kind == "open":
         before = client.open_project if getattr(client, "opened", False) else False
@@ -178,12 +186,12 @@ def handle(kind, message, client, conn, clients):
     project_id, section = _valid(message)
     if project_id is False:
         return
+    if kind in ("lock", "beat") and person and not may_lock(person, project_id, section):
+        _send(client, {"type": "refused", "project_id": project_id, "section": section,
+                       "message": "You cannot edit this section."})
+        return
     if kind == "lock":
         supervisor = bool(person and person["is_manager"])
-        if section in SETTINGS_SECTIONS and person and not (person["is_manager"] or person["is_admin"]):
-            _send(client, {"type": "refused", "project_id": None, "section": section,
-                           "message": "Only supervisors and the admin can change this."})
-            return
         previous = LOCKS.holder(project_id, section)
         ok, hold = LOCKS.take(project_id, section, conn, person_id, who_name(client),
                               takeover=bool(message.get("takeover")), supervisor=supervisor)
@@ -225,6 +233,27 @@ def sweep(clients):
                 _send(page, {"type": "expired", "project_id": project_id, "section": section})
 
 
+def _too_big(text):
+    from app.msop_routes import id_out_of_range     # late: msop_routes imports this module
+    return id_out_of_range(text)
+
+
+def may_lock(person, project_id, section):
+    """Same rights as the write route for the section; the project must exist."""
+    from app import msop_permissions, msop_store
+    if section in SETTINGS_SECTIONS:
+        if section == "settings:people":
+            return bool(person["is_admin"])
+        return msop_permissions.can_edit_settings(person)
+    if not msop_store.project_exists(project_id):
+        return False
+    if section == "people":
+        return msop_permissions.can_edit_people_list(person, msop_store.lead_id(project_id))
+    if section == "targets":
+        return msop_permissions.can_write_expectations(person)
+    return msop_permissions.can_edit_project(person, msop_store.assignee_ids(project_id))
+
+
 def section_for(method, path):
     """(entity, entity id, section) for a write that is locked, else None."""
     path = path.rstrip("/")
@@ -232,5 +261,7 @@ def section_for(method, path):
         if method in methods.split("|"):
             found = re.fullmatch(pattern, path)
             if found:
+                if entity and _too_big(found.group(1)):
+                    return None     # matches no row; the route answers 404
                 return (entity, int(found.group(1)) if entity else None, section)
     return None

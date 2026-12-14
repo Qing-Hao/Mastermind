@@ -268,6 +268,12 @@ def project_id_of(entity, entity_id):
     return row[0] if row else None
 
 
+def project_exists(project_id):
+    with db.connect() as connection:
+        return connection.execute(
+            "SELECT 1 FROM project WHERE id = ?", (project_id,)).fetchone() is not None
+
+
 def assignee_ids(project_id):
     with db.connect() as connection:
         rows = connection.execute(

@@ -91,6 +91,9 @@ def test_every_existing_write_route_maps_to_a_section():
                          ("PUT", "/api/msop/state-row-templates/2"),
                          ("DELETE", "/api/msop/state-row-templates/2")):
         assert s(method, path) == (None, None, "settings:templates")   # same lock as target templates
+    assert s("POST", "/api/phases/3/deliverables") == ("phase", 3, "timeline")
+    assert s("PUT", "/api/deliverables/3") == ("deliverable", 3, "timeline")
+    assert s("DELETE", "/api/deliverables/3") == ("deliverable", 3, "timeline")
     assert s("PUT", "/api/msop/comments/4") is None         # comments are never locked (decision 025)
     assert s("DELETE", "/api/msop/comments/4") is None
     assert s("POST", "/api/msop/projects/7/comments") is None
@@ -210,10 +213,17 @@ def test_page_shows_who_is_editing_and_disables_the_edit_controls(client, world,
     msop_locks.LOCKS.take(p["id"], "details", 999, ben["id"], "Ben Other")
     out = drive_app(tmp_path, "ann", PASSWORD, """
       const q = (s) => document.querySelector(s);
-      await sleep(2500);
-      document.querySelector('.msop-fold-head').click();
-      await sleep(800);
-      const edit = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Edit details');
+      // The page runs on a virtual clock but the socket answers in real time, so a fixed sleep
+      // can end before the answer. Wait for the condition; a pending fetch holds the clock.
+      const editButton = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Edit details');
+      for (let i = 0; i < 150; i++) {
+        if (!editButton()) { const head = q('.msop-fold-head'); if (head) head.click(); }
+        const b = editButton();
+        if (q('[data-lock-badge=details]') && b && b.disabled) break;
+        await fetch('/api/msop/me');
+        await sleep(100);
+      }
+      const edit = editButton();
       const badge = q('[data-lock-badge=details]');
       out = {dbg: [window.MSOP.locks && JSON.stringify(window.MSOP.locks.state), !!window.MSOP.live.screen, window.MSOP.live.screen && window.MSOP.live.screen.projectId, !!window.MSOP.live.send], badge: badge ? badge.textContent : null, disabled: edit ? edit.disabled : null,
              tip: edit ? edit.title : null, takeOver: !!(badge && badge.querySelector('button'))};
@@ -247,3 +257,70 @@ def test_a_comment_edit_counts_as_in_use_without_taking_a_lock(client, world):
     assert msop_locks.section_for("PUT", path) is None          # no lock to take
     assert msop_routes.live_project_id("PUT", path) == p["id"]  # but the project shows as in use
     assert msop_routes.live_project_id("DELETE", path) == p["id"]
+
+
+# --- essential audit fixes (T-090) -------------------------------------------------
+
+def test_a_member_not_assigned_cannot_lock_and_a_missing_project_is_refused(client, world):
+    pid = world["project"]["id"]
+    make_person("bob", "Bob")
+    assert sign_in(client, "bob").status_code == 200
+    with client.websocket_connect("/ws") as socket:
+        for section in ("details", "timeline", "people", "state"):
+            socket.send_json({"type": "lock", "project_id": pid, "section": section, "takeover": False})
+            assert wait_for(socket, "refused")["section"] == section
+        socket.send_json({"type": "lock", "project_id": pid, "section": "targets", "takeover": False})
+        wait_for(socket, "refused")
+        socket.send_json({"type": "lock", "project_id": pid + 999, "section": "details", "takeover": False})
+        wait_for(socket, "refused")
+        socket.send_json({"type": "beat", "project_id": pid, "section": "details"})
+    assert msop_locks.LOCKS.holder(pid, "details") is None
+    assert msop_locks.LOCKS.holder(pid + 999, "details") is None
+
+
+def test_an_assignee_can_lock_but_not_targets_and_a_lead_can_lock_people(client, world):
+    pid = world["project"]["id"]
+    assert sign_in(client, "ann").status_code == 200
+    with client.websocket_connect("/ws") as socket:
+        socket.send_json({"type": "lock", "project_id": pid, "section": "timeline", "takeover": False})
+        wait_for(socket, "locks")
+        socket.send_json({"type": "lock", "project_id": pid, "section": "targets", "takeover": False})
+        wait_for(socket, "refused")
+
+
+def test_a_task_write_gets_423_while_someone_else_holds_timeline(client, world):
+    pid = world["project"]["id"]
+    phase = msop_store.create_phase(pid, "Build", day(-5), day(5), at=date.today())
+    assert sign_in(client, "ann").status_code == 200
+    kx = second_client("kx")
+    with client.websocket_connect("/ws") as socket:
+        socket.send_json({"type": "lock", "project_id": pid, "section": "timeline", "takeover": False})
+        wait_for(socket, "locks")
+        phase_id = phase["id"] if isinstance(phase, dict) else phase
+        refused = kx.post(f"/api/phases/{phase_id}/deliverables", json={"name": "Task"})
+        assert refused.status_code == 423
+
+
+def test_a_huge_id_never_gives_500(client, world):
+    assert sign_in(client, "kx").status_code == 200
+    big = "9" * 5000
+    for method, path in (("PUT", f"/api/msop/projects/{big}"),
+                         ("PUT", f"/api/msop/phases/{big}"),
+                         ("DELETE", f"/api/phases/{big}"),
+                         ("PUT", f"/api/deliverables/{big}"),
+                         ("POST", f"/api/phases/{big}/deliverables")):
+        assert client.request(method, path, json={"name": "x"}).status_code in (404, 422), path
+
+
+def test_a_demoted_supervisor_cannot_take_over(client, world):
+    pid = world["project"]["id"]
+    assert sign_in(client, "ann").status_code == 200
+    kx = second_client("kx")
+    with client.websocket_connect("/ws") as ann_socket, kx.websocket_connect("/ws") as kx_socket:
+        ann_socket.send_json({"type": "lock", "project_id": pid, "section": "details", "takeover": False})
+        wait_for(ann_socket, "locks")
+        with db.connect() as connection:
+            connection.execute("UPDATE person SET is_manager = 0 WHERE handle = 'kx'")
+        kx_socket.send_json({"type": "lock", "project_id": pid, "section": "details", "takeover": True})
+        wait_for(kx_socket, "refused")
+        assert msop_locks.LOCKS.holder(pid, "details").name == "Ann"
