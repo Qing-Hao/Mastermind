@@ -49,6 +49,9 @@
     };
   }
 
+  // A box that was saved or emptied is no longer "being typed in": its lock goes (msop_locks.js).
+  const settled = (box) => { box.defaultValue = box.value; box.removeAttribute("data-editing"); };
+
   // A save refused as stale (409, decision 021): say so plainly and read the list again.
   const isStale = (problem) => problem.status === 409;
 
@@ -82,6 +85,7 @@
         await send("POST", "/api/msop/accounts", { name: input.value });
       } catch (e) { problem.show(wording(e)); return; }
       input.value = "";
+      settled(input);
       window.MSOP.say("Account added.");
       await ctx.changed();
       await reload();
@@ -217,6 +221,7 @@
         problem.show(wording(e)); return;
       }
       area.value = "";
+      settled(area);
       window.MSOP.say("Template added.");
       await reload();
     }
@@ -258,6 +263,7 @@
 
     function confirmDelete(t) {
       window.MSOP.dialog({ title: "Delete this template?", label: "Delete template",
+        lock: { section: "settings:templates" },
         nodes: [el("p", { class: "msop-pre", text: t.text }),
           el("p", { class: "msop-muted", text: "Targets already added from it are not changed." })],
         submit: async () => {
@@ -313,7 +319,7 @@
       problem.clear();
       const body = Object.fromEntries(STATE_BOXES.map(([key]) => [key, adding[key].value]));
       try { await send("POST", URL, body); } catch (e) { problem.show(wording(e)); return; }
-      for (const key in adding) adding[key].value = "";
+      for (const key in adding) { adding[key].value = ""; settled(adding[key]); }
       window.MSOP.say("State row template added.");
       await reload();
     }
@@ -364,6 +370,7 @@
 
     function confirmDelete(t) {
       window.MSOP.dialog({ title: "Delete this state row template?", label: "Delete template",
+        lock: { section: "settings:templates" },
         nodes: [el("p", { class: "msop-pre", text: summary(t) }),
           el("p", { class: "msop-muted", text: "Rows already added from it are not changed." })],
         submit: async () => {
@@ -426,6 +433,7 @@
         return;
       }
       saved = await api("/api/msop/governance");
+      settled(area);
       window.MSOP.say("Update standard saved.");
       sync();
     });
@@ -557,7 +565,7 @@
     buttons.forEach((b) => strip.appendChild(b));
     // Live editing never replaces a field being typed in: a changed field is marked, and so is
     // a row open for editing (live.inUse reads the mark).
-    const panel = el("div", { id: "msop-tabpanel", role: "tabpanel",
+    const panel = el("div", { id: "msop-tabpanel", role: "tabpanel", "data-lock-section": `settings:${current.key}`,
       "aria-labelledby": `msop-tab-${current.key}`, class: "msop-tabpanel" });
     // On the panel, which is made again with each draw, so listeners never pile up (T-083 N5).
     panel.addEventListener("input", (event) => {

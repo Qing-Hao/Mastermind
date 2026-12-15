@@ -145,6 +145,7 @@
     function openAdd(project) {
       const text = el("textarea", { rows: 3, maxlength: 500, required: true });
       window.MSOP.dialog({ title: `Add target to ${project.name}`, label: "Add",
+        lock: { section: "targets", project: project.id },
         nodes: [window.MSOP.labelled("Target", text)],
         ready: () => !!text.value.trim(),
         submit: async () => {
@@ -159,10 +160,11 @@
         } });
     }
 
-    function openEdit(e) {
+    function openEdit(project, e) {
       const text = el("textarea", { rows: 3, maxlength: 500, required: true });
       text.value = e.text;
       window.MSOP.dialog({ title: "Edit target", label: "Save",
+        lock: { section: "targets", project: project.id },
         nodes: [window.MSOP.labelled("Target", text)],
         ready: () => !!text.value.trim(),
         submit: async () => {
@@ -183,6 +185,7 @@
       const goes = `Project goes from ${before === null ? "no targets" : before + "%"} to `
         + `${after === null ? "no targets" : after + "% met"}`;
       window.MSOP.dialog({ title: "Delete this target?", label: "Delete target",
+        lock: { section: "targets", project: project.id },
         nodes: [el("p", { text: e.text }), el("p", { text: goes }),
           el("p", { class: "msop-muted",
             text: "This removes it from the project and from Performance Tracking." })],
@@ -221,7 +224,7 @@
       registry.rows.get(e.id).push({ item: e, project, shape, text, select, comment });
       return el("div", { class: "msop-ex-row" }, shape, text, select, comment,
         el("button", { type: "button", class: "msop-quiet", text: "Edit",
-          ...gateKx(), onclick: () => openEdit(e) }),
+          ...gateKx(), onclick: () => openEdit(project, e) }),
         el("button", { type: "button", class: "msop-quiet", text: "Delete",
           ...(isKx ? {} : { disabled: true, title: REFUSED_DELETE }),
           onclick: () => openDelete(project, e) }));
@@ -230,10 +233,10 @@
     function block(project) {
       const summary = el("span", { class: "msop-muted", text: blockSummary(project) });
       registry.summaries.push(() => { summary.textContent = blockSummary(project); });
-      return el("section", { class: "msop-pp-card msop-ex-block" },
+      return el("section", { class: "msop-pp-card msop-ex-block", "data-lock-project": String(project.id) },
         el("div", { class: "msop-pp-card-head" },
           statusIcon(project.status), el("span", { text: STATUS_LABEL[project.status] }),
-          el("button", { type: "button", class: "msop-link msop-strong", text: project.name,
+          el("button", { type: "button", class: "msop-link msop-strong", text: project.name, "data-lock-keep": "1",
             onclick: () => ctx.open(project.id) }),
           summary,
           project.account ? el("span", { class: "msop-muted", text: project.account }) : null,

@@ -73,6 +73,12 @@ class Locks:
         return [{"section": section, "name": hold.name, "person_id": hold.person_id}
                 for (pid, section), hold in list(self.holds.items()) if pid == project_id]
 
+    def all_projects(self):
+        """Every project-section hold (Settings holds are not project holds)."""
+        return [{"project_id": pid, "section": section, "name": hold.name,
+                 "person_id": hold.person_id}
+                for (pid, section), hold in list(self.holds.items()) if pid is not None]
+
     def refusal(self, project_id, section, person_id):
         """The 423 text for a write by `person_id`, or None."""
         hold = self.holder(project_id, section)
@@ -150,6 +156,16 @@ def _announce(project_id, clients, also=None):
         pages.append(also)       # the page that asked hears the answer even before it said "open"
     for page in pages:
         _send(page, message)
+    _tell_watchers(clients)
+
+
+def _tell_watchers(clients):
+    """The Targets screen shows every project: it hears the project holds as one list."""
+    watchers = [c for c in list(clients.values()) if getattr(c, "watching", False)]
+    if watchers:
+        message = {"type": "locks_all", "locks": LOCKS.all_projects()}
+        for page in watchers:
+            _send(page, message)
 
 
 def _valid(message):
@@ -179,6 +195,7 @@ def handle(kind, message, client, conn, clients):
         if project_id is not None and not (isinstance(project_id, int) and 0 < project_id < 2**62):
             return
         client.opened, client.open_project = True, project_id
+        client.watching = message.get("watch") == "projects"
         if before is not False and before != project_id:
             _announce(before, clients)
         _announce(project_id, clients)
@@ -221,6 +238,7 @@ def closed(conn, clients):
         _announce(project_id, clients)
     if page is not None and getattr(page, "opened", False):
         page.opened = False
+        page.watching = False
         _announce(page.open_project, clients)
 
 
@@ -229,7 +247,8 @@ def sweep(clients):
     for project_id, section in LOCKS.expire():
         _announce(project_id, clients)
         for page in list(clients.values()):
-            if getattr(page, "opened", False) and page.open_project == project_id:
+            here = getattr(page, "opened", False) and page.open_project == project_id
+            if here or getattr(page, "watching", False):
                 _send(page, {"type": "expired", "project_id": project_id, "section": section})
 
 

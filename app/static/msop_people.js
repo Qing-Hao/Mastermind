@@ -66,6 +66,7 @@
       const admin = el("input", { type: "checkbox" });
       const sso = el("input", { type: "text", autocomplete: "off", maxlength: 200 });
       window.MSOP.dialog({ title: "Create a person", label: "Create person",
+        lock: { section: "settings:people" },
         nodes: [window.MSOP.labelled("Handle (the sign-in name, no spaces)", handle),
           window.MSOP.labelled("Display name", name), password.node,
           window.MSOP.labelled("Keycloak username (optional, for company sign-in)", sso),
@@ -91,7 +92,7 @@
       const password = passwordField("New password");
       const verb = person.has_password ? "Reset" : "Set";
       window.MSOP.dialog({ title: `${verb} password for ${person.display_name}`,
-        label: `${verb} password`, nodes: [password.node,
+        label: `${verb} password`, lock: { section: "settings:people" }, nodes: [password.node,
           el("p", { class: "msop-muted",
             text: "They are signed out everywhere and use this password next time." })],
         ready: () => !!password.input.value,
@@ -112,7 +113,7 @@
       const input = el("input", { type: "text", autocomplete: "off", maxlength: 200,
         value: person.sso_username || "" });
       window.MSOP.dialog({ title: `Keycloak username for ${person.display_name}`,
-        label: "Save username",
+        label: "Save username", lock: { section: "settings:people" },
         nodes: [window.MSOP.labelled("Keycloak username", input),
           el("p", { class: "msop-muted",
             text: "They sign in with the company account using this name. Changing it links them afresh at their next company sign-in. Leave it empty for password sign-in only." })],
@@ -127,7 +128,7 @@
     function openDisable(person) {
       const disabling = !person.disabled;
       window.MSOP.dialog({ title: disabling ? `Disable ${person.display_name}?`
-        : `Enable ${person.display_name}?`, label: disabling ? "Disable person" : "Enable person",
+        : `Enable ${person.display_name}?`, lock: { section: "settings:people" }, label: disabling ? "Disable person" : "Enable person",
         nodes: [el("p", { text: disabling
           ? "They can no longer sign in. Their projects and history stay."
           : "They can sign in again." })],

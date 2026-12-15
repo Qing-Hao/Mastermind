@@ -56,7 +56,8 @@
 
   // A modal with a form. `submit` may throw: its message is shown inside the dialog.
   // `nodes` are the fields. `ready` (optional) returns false to keep Save disabled.
-  function openDialog({ title, nodes, label, submit, ready, wide, extra, onMissing }) {
+  // `lock` ({ section, project }) names the section lock the form belongs to (msop_locks.js).
+  function openDialog({ title, nodes, label, submit, ready, wide, extra, onMissing, lock }) {
     const opener = document.activeElement;
     const problem = el("div", { class: "msop-error", role: "alert" });
     const overlay = el("div", { class: "msop-overlay" });
@@ -71,6 +72,10 @@
       el("div", { class: "msop-dialog-actions" }, extra || null,
         el("button", { type: "button", class: "msop-quiet", text: "Cancel", onclick: close }),
         save));
+    if (lock) {
+      form.setAttribute("data-lock-section", lock.section);
+      if (lock.project !== undefined && lock.project !== null) form.setAttribute("data-lock-project", String(lock.project));
+    }
     const check = () => { save.disabled = ready ? !ready() : false; };
     form.addEventListener("input", check);
     form.addEventListener("change", check);
