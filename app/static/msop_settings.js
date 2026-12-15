@@ -382,7 +382,7 @@
 
     panel.appendChild(el("p", { class: "msop-muted",
       text: "A state row template holds the four boxes of a Current and desired state row. "
-        + "A supervisor can add one to a project in one step. Changing a template does not change rows already added." }));
+        + "Anyone who can edit a project can add one in one step. Changing a template does not change rows already added." }));
     panel.appendChild(el("div", { class: "msop-settings-add" }, ...addBoxes,
       el("button", { type: "button", class: "msop-primary", text: "Add state row template", onclick: add })));
     panel.appendChild(problem.node);

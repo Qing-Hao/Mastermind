@@ -468,7 +468,9 @@
       window.MSOP.live.set({
         affects: () => true,
         inUse: () => !!document.querySelector(".msop-overlay, [data-editing]"),
-        refresh: async () => {
+        refresh: async (options) => {
+          // "Load their version" closes any open form too (T-099).
+          if (options && options.discard) document.querySelectorAll(".msop-overlay").forEach((node) => node.remove());
           const y = window.scrollY;
           await route(root, listNode, tabNodes, bell);
           window.scrollTo(0, y);

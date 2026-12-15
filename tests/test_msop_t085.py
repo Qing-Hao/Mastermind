@@ -235,6 +235,36 @@ def test_the_change_history_keeps_the_edit_and_the_delete(client, world):
         (f"comment:{c['id']}:deleted", "After", "", "kx")]
 
 
+def test_a_demoted_supervisor_can_no_longer_delete_someone_elses_comment(client, world):
+    p = project_with(world, "ben")
+    as_(client, "ben")
+    c = post_comment(client, p["id"], "Ben's note")
+    as_(client, "kx")
+    msop_store.change_person(world["kx"]["id"], is_manager=False)
+    assert client.delete(f"/api/msop/comments/{c['id']}").status_code == 403
+    assert len(client.get(comments_url(p["id"])).json()) == 1
+
+
+def test_a_disabled_author_cannot_edit_their_comment(client, world):
+    p = project_with(world, "ben")
+    as_(client, "ben")
+    c = post_comment(client, p["id"], "Before")
+    msop_store.set_disabled(world["ben"]["id"], True)
+    assert client.put(f"/api/msop/comments/{c['id']}", json={"body": "After"}).status_code == 401
+    msop_store.set_disabled(world["ben"]["id"], False)
+    as_(client, "ben")
+    assert client.get(comments_url(p["id"])).json()[0]["body"] == "Before"
+
+
+def test_editing_a_deleted_comment_is_a_404(client, world):
+    p = project_with(world)
+    as_(client, "ann")
+    c = post_comment(client, p["id"])
+    assert client.delete(f"/api/msop/comments/{c['id']}").status_code == 200
+    assert client.put(f"/api/msop/comments/{c['id']}",
+                      json={"body": "Too late", "base": "Kickoff done"}).status_code == 404
+
+
 def test_signed_out_cannot_edit_or_delete(client, world):
     assert client.put("/api/msop/comments/1", json={"body": "x"}).status_code == 401
     assert client.delete("/api/msop/comments/1").status_code == 401
@@ -322,6 +352,16 @@ def test_a_gantt_segment_has_one_thin_boundary_and_none_is_drawn_over_a_bar():
     css = (STATIC / "msop.css").read_text(encoding="utf-8")
     assert "border-right: 1px solid #fff" in css      # one 1 px line per deadline change
     assert not re.search(r"\.msop-g-[a-z-]*(week|grid)", css)
+
+
+def test_the_state_row_template_help_says_anyone_who_can_edit_a_project_can_add_one():
+    """T-099 N4: any assignee can add a state row from a template; target templates stay
+    supervisor only and keep their wording."""
+    text = js("msop_settings.js")
+    state_help = text[text.index("A state row template holds"):][:400]
+    assert "Anyone who can edit a project can add one in one step." in state_help
+    assert "A supervisor can add one to a project in one step." in text      # the target wording stays
+    assert text.count("A supervisor can add one to a project in one step.") == 1
 
 
 # --- in a browser (skipped where there is none) -------------------------------------------

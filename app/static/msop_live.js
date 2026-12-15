@@ -63,13 +63,20 @@
     const who = whoName(message);
     const gone = message.kind === "deleted";
     const buttons = [];
-    if (!gone) {
-      buttons.push(el("button", { type: "button", class: "msop-quiet", text: "Keep editing",
-        onclick: hideNotice }));
+    // A form that someone took the lock from cannot be kept: it is read-only (T-099).
+    const locks = window.MSOP.locks;
+    if (!gone && !(locks && locks.lostNow())) {
+      buttons.push(el("button", { type: "button", class: "msop-quiet", "data-live-keep": "1",
+        text: "Keep editing", onclick: hideNotice }));
     }
-    buttons.push(el("button", { type: "button", class: "msop-quiet",
+    // data-lock-keep: a read-only (taken over) form must not disable its own notice's buttons.
+    buttons.push(el("button", { type: "button", class: "msop-quiet", "data-lock-keep": "1",
       text: gone ? "Close" : "Load their version",
-      onclick: async () => { hideNotice(); await screen.refresh({ discard: true }); } }));
+      onclick: async () => {
+        hideNotice();
+        if (locks) locks.forgetLost();      // the read-only form is thrown away with the rest
+        await screen.refresh({ discard: true });
+      } }));
     notice = el("div", { class: "msop-live-notice", role: "status" },
       el("span", { text: sentence(message, who, screen) }), buttons);
     place(notice);

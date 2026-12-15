@@ -1145,12 +1145,26 @@
       const mine = c.author_id === me.id;
       const holder = el("div", { class: "msop-comment" });
       const problem = el("div", { class: "msop-error", role: "alert" });
-      const fail = async (error) => {
-        if (error.status === 404) { await liveRefresh({}); return; }
-        problem.textContent = isStale(error)
-          ? "Someone else changed this comment while you had it open. Nothing was saved. Press Cancel to see their version."
-          : error.message;
+      // After a refused edit the page's own copy is out of date: Cancel reads the list again.
+      let outOfDate = false;
+      const fail = (error) => {
+        if (error.status === 404) {
+          outOfDate = true;
+          problem.textContent = "This comment was deleted. Your text is kept so you can copy it.";
+        } else if (isStale(error)) {
+          outOfDate = true;
+          problem.textContent = "Someone else changed this comment while you had it open. Nothing was saved. Press Cancel to see their version.";
+        } else {
+          problem.textContent = error.message;
+        }
       };
+      async function cancelEdit() {
+        if (!outOfDate) { draw(); return; }
+        try {
+          comments = await api(`/api/msop/projects/${ctx.projectId}/comments`);
+          paint();
+        } catch (_) { draw(); }
+      }
       function draw() {
         clear(holder);
         holder.removeAttribute("data-editing");
@@ -1180,11 +1194,11 @@
             if (!body) { problem.textContent = "Write a message first."; box.focus(); return; }
             try {
               Object.assign(c, await send("PUT", `/api/msop/comments/${c.id}`, { body, base: c.body }));
-            } catch (error) { await fail(error); return; }
+            } catch (error) { fail(error); return; }
             draw();
             if (ctx.changed) ctx.changed();
           } }),
-          el("button", { type: "button", class: "msop-quiet", text: "Cancel", onclick: draw })), problem);
+          el("button", { type: "button", class: "msop-quiet", text: "Cancel", onclick: cancelEdit })), problem);
         box.focus();
       }
       function remove() {
@@ -1193,7 +1207,10 @@
           nodes: [el("p", { class: "msop-pre", text: c.body.slice(0, 200) }),
             el("p", { class: "msop-muted", text: "It disappears from the list. The change history keeps a note that it was deleted." })],
           submit: async () => {
-            await send("DELETE", `/api/msop/comments/${c.id}`);
+            // Already deleted by someone else: it is gone either way, so the list just catches up.
+            try { await send("DELETE", `/api/msop/comments/${c.id}`); } catch (error) {
+              if (error.status !== 404) throw error;
+            }
             comments = comments.filter((x) => x.id !== c.id);
             paint();
             if (ctx.changed) ctx.changed();

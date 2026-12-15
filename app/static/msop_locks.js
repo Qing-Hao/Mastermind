@@ -290,6 +290,7 @@
           : `${mine.lost.name} took over this section. Your text is kept below so you can copy it.`;
         note(host, "lost", text, null);
         setLocked(host, mine.lost.name, true);
+        for (const keep of document.querySelectorAll("[data-live-keep]")) keep.remove();
         if (host === dialogNode()) {
           const cancel = host.querySelector(".msop-dialog-actions .msop-quiet");
           if (cancel && cancel.textContent === "Cancel") cancel.textContent = "Close";
@@ -398,5 +399,11 @@
   watcher.observe(document.body, { childList: true, subtree: true,
     attributes: true, attributeFilter: ["data-editing"] });
   setInterval(scan, 1000);
-  window.MSOP.locks = { scan, state, timing };
+  // T-099: a form whose lock was taken over (or refused) is read-only, so the live notice
+  // must not offer "Keep editing"; "Load their version" drops the claim along with the form.
+  const lostNow = () => [...state.mine.values()].some((mine) => mine.lost);
+  function forgetLost() {
+    for (const [key, mine] of [...state.mine]) if (mine.lost) state.mine.delete(key);
+  }
+  window.MSOP.locks = { scan, state, timing, lostNow, forgetLost };
 })();
