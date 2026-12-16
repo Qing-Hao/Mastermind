@@ -11,7 +11,37 @@ from datetime import datetime, timedelta, timezone
 
 DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "roadmap.db")
 
+# What a project's Goal asks for, until somebody edits it on the page. Each `## `
+# heading is one box on every project's Goal; the text under it is that box's
+# hint. Markdown rather than YAML so it reads the way `templates/sprint.md` does
+# and needs no parser beyond a line split -- the page does the split. **It
+# shapes the page and nothing else**: no rule reads it, nothing is required, and
+# a project's goal is still one text column. PROMPT.md amendment 13.
+DEFAULT_PROJECT_TEMPLATE = (
+    "## Goal\n"
+    "Why does this project exist? One sentence.\n"
+    "\n"
+    "## Objective\n"
+    "What will be measurably different when it is done?\n"
+    "\n"
+    "## Success criteria\n"
+    "How will we know? Name the evidence.\n"
+)
+
+
+def sql_text(value):
+    """`value` as a SQL string literal, for a column DEFAULT."""
+    return "'" + value.replace("'", "''") + "'"
+
+
 SETTINGS_TABLE = """
+-- `project_template` (the last column) holds the headings every project's Goal
+-- is drawn as -- see `DEFAULT_PROJECT_TEMPLATE`. Not secret and not
+-- deployment-only, so it has no private prefix and travels in `/api/export` with
+-- the dataset. Its comment sits up here, not beside it: on SQLite 3.45 and older
+-- (the Docker image ships 3.40), DROP COLUMN on a table's last column breaks if
+-- a comment directly above that column contains a comma. See `phase`, and the
+-- test `test_no_last_column_sits_under_a_comment_with_a_comma`.
 CREATE TABLE IF NOT EXISTS settings (
     id                                INTEGER PRIMARY KEY CHECK (id = 1),
     default_velocity_points_per_sprint INTEGER NOT NULL DEFAULT 20,
@@ -60,9 +90,17 @@ CREATE TABLE IF NOT EXISTS settings (
     -- environment and deliberately not a column: this row travels in
     -- `/api/export`, so a column would carry the feature into a deployment that
     -- was never meant to reach the internet.
-    issues_repos                      TEXT    NOT NULL DEFAULT ''
+    issues_repos                      TEXT    NOT NULL DEFAULT '',
+    project_template                  TEXT    NOT NULL DEFAULT {project_template},
+    -- The year review (PROMPT.md amendment 16): a project whose planned SP is at
+    -- least this is big, and each review of a done sprint row is credited this
+    -- much review effort. Both are read by the review page only -- no rule,
+    -- stage or warning -- and both travel in the export, being the team's own
+    -- yardsticks rather than anything about this deployment.
+    review_big_points                 INTEGER NOT NULL DEFAULT 15,
+    review_credit                     REAL    NOT NULL DEFAULT 1.0
 );
-"""
+""".format(project_template=sql_text(DEFAULT_PROJECT_TEMPLATE))
 
 # Kept apart from the rest of the schema, and parameterised by name, because
 # `migrate_stage_check` has to build an identical table under a temporary name.
@@ -123,7 +161,8 @@ CREATE TABLE IF NOT EXISTS {name} (
     -- vocabulary here is likelier to gain a word than either of those, and
     -- narrowing or widening a CHECK means rebuilding this table -- see
     -- `migrate_stage_check`, which has cost a real dataset once. `KINDS` below
-    -- is the list, and `main.clean_kind` is the boundary that enforces it.
+    -- is the baseline the picker always offers, and since amendment 14 any other
+    -- word the team types is a kind too -- `main.clean_kind` tidies it.
     -- **That decision has already paid for itself**: `migration` was added the
     -- day after the field shipped, and it cost one tuple and no migration at
     -- all.
@@ -133,6 +172,11 @@ CREATE TABLE IF NOT EXISTS {name} (
     -- from it. '' is nobody named yet. Nothing derives from it, and nothing
     -- filters, groups or totals by it. PROMPT.md amendment 10.
     owner             TEXT NOT NULL DEFAULT '',
+    -- What to keep in mind about this project, read first when it is opened.
+    -- One free-text box, not a list and not a thread: a conversation is a
+    -- comment, and comments are a separate decision. Nothing derives from it.
+    -- PROMPT.md amendment 13.
+    notes             TEXT NOT NULL DEFAULT '',
     created_at        TEXT NOT NULL,
     updated_at        TEXT NOT NULL
 );
@@ -145,6 +189,15 @@ REST_OF_SCHEMA = """
 -- amendment 10. The comment sits up here rather than beside the column because
 -- the column is last: SQLite's DROP COLUMN cuts the definition out of this text,
 -- and a comment left between it and the closing parenthesis breaks the rewrite.
+--
+-- `baseline_start` / `baseline_end` are the promise: the phase's start and the
+-- day it was due (its last working day, `validation.phase_due`) as they stood
+-- when the project was committed, or when this phase was first dated on a
+-- committed project. Filled once and never overwritten except by the explicit
+-- re-baseline, which carries a reason. `delivered_on` is the day it was actually
+-- finished -- today when the status is set to done, editable after, '' while
+-- open. A readout reads all three; no rule, stage or date does. PROMPT.md
+-- amendment 15.
 CREATE TABLE IF NOT EXISTS phase (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id     INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
@@ -156,6 +209,9 @@ CREATE TABLE IF NOT EXISTS phase (
     status         TEXT NOT NULL DEFAULT 'planned'
                    CHECK (status IN ('planned', 'in_progress', 'done')),
     sort_order     INTEGER NOT NULL DEFAULT 0,
+    baseline_start TEXT NOT NULL DEFAULT '',
+    baseline_end   TEXT NOT NULL DEFAULT '',
+    delivered_on   TEXT NOT NULL DEFAULT '',
     challenge      TEXT NOT NULL DEFAULT ''
 );
 
@@ -214,7 +270,11 @@ CREATE TABLE IF NOT EXISTS milestone (
     description TEXT NOT NULL DEFAULT '',
     target_date TEXT NOT NULL DEFAULT '',
     achieved    INTEGER NOT NULL DEFAULT 0 CHECK (achieved IN (0, 1)),
-    sort_order  INTEGER NOT NULL DEFAULT 0
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    -- The promised target and the day it was reached: `phase`'s baseline and
+    -- `delivered_on`, for a checkpoint. PROMPT.md amendment 15.
+    baseline_target TEXT NOT NULL DEFAULT '',
+    achieved_on     TEXT NOT NULL DEFAULT ''
 );
 
 -- What a quarter is for, in the team's own words. The one thing on the roadmap
@@ -356,6 +416,12 @@ CREATE TABLE IF NOT EXISTS issues_audit (
 --   **cleared by `import_all`**: ids are preserved across an import, so a log
 --   carried onto another dataset would attach real names to rows that now mean
 --   something else.
+--
+-- `reason` is why, in the words of whoever moved it. Required for a date on a
+-- committed project (PROMPT.md amendment 15) and '' everywhere else. Shown beside
+-- the row it explains; nothing derives from it. The comment sits up here rather
+-- than beside the column because SQLite 3.45 and older cut a last column's
+-- DROP COLUMN at a comma inside the comment above it.
 CREATE TABLE IF NOT EXISTS item_version (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     entity    TEXT NOT NULL,
@@ -364,7 +430,8 @@ CREATE TABLE IF NOT EXISTS item_version (
     old_value TEXT NOT NULL DEFAULT '',
     new_value TEXT NOT NULL DEFAULT '',
     author    TEXT NOT NULL DEFAULT '',
-    at        TEXT NOT NULL
+    at        TEXT NOT NULL,
+    reason    TEXT NOT NULL DEFAULT ''
 );
 
 -- Who saved a sprint file, when, and what the save replaced. **The other half of
@@ -413,7 +480,7 @@ SCHEMA = SETTINGS_TABLE + PROJECT_TABLE.format(name="project") + REST_OF_SCHEMA
 # retired in some earlier release is left behind rather than failing the copy.
 PROJECT_COLUMNS = (
     "id", "name", "description", "goal", "start_date", "velocity_override",
-    "stage", "track", "tier", "kind", "owner", "created_at", "updated_at",
+    "stage", "track", "tier", "kind", "owner", "notes", "created_at", "updated_at",
 )
 
 # Phase-level dependency rows, translated up to the projects they belonged to.
@@ -444,6 +511,8 @@ ADDED_COLUMNS = [
     # builds, and calling them all one thing would be inventing the answer.
     ("project", "kind", "TEXT NOT NULL DEFAULT ''"),
     ("settings", "department_name", "TEXT NOT NULL DEFAULT ''"),
+    ("settings", "review_big_points", "INTEGER NOT NULL DEFAULT 15"),
+    ("settings", "review_credit", "REAL NOT NULL DEFAULT 1.0"),
     # Existing deliverables predate the tick, so they default to not done --
     # the safe read, since nothing recorded that they were finished.
     ("deliverable", "done", "INTEGER NOT NULL DEFAULT 0"),
@@ -484,6 +553,25 @@ ADDED_COLUMNS = [
     # anything, and naming somebody on its behalf would be inventing it.
     ("project", "owner", "TEXT NOT NULL DEFAULT ''"),
     ("phase", "challenge", "TEXT NOT NULL DEFAULT ''"),
+    # Existing projects arrive with no notes, and the settings row arrives with
+    # the default template -- so a goal written before it reads as "Earlier goal"
+    # beside three empty boxes, and nothing already written is moved or split.
+    ("project", "notes", "TEXT NOT NULL DEFAULT ''"),
+    ("settings", "project_template",
+     "TEXT NOT NULL DEFAULT " + sql_text(DEFAULT_PROJECT_TEMPLATE)),
+    # Amendment 15. Existing rows arrive with no baseline and no actual date,
+    # and **no backfill writes one**: a file written before promises were
+    # recorded cannot say what was promised, and stamping today's plan as the
+    # promise would invent it. The first date change on a committed project, or
+    # the project crossing the commit line, fills the baseline from the dates as
+    # they stood -- see `validation.baseline_fill`. Ticks already set stay
+    # without an actual date, which reads as "finished, day not recorded".
+    ("phase", "baseline_start", "TEXT NOT NULL DEFAULT ''"),
+    ("phase", "baseline_end", "TEXT NOT NULL DEFAULT ''"),
+    ("phase", "delivered_on", "TEXT NOT NULL DEFAULT ''"),
+    ("milestone", "baseline_target", "TEXT NOT NULL DEFAULT ''"),
+    ("milestone", "achieved_on", "TEXT NOT NULL DEFAULT ''"),
+    ("item_version", "reason", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 # Columns retired after the first release. Deliverables stopped carrying their
@@ -508,10 +596,14 @@ DROPPED_COLUMNS = [
 STAGES = ("idea", "planned", "active", "done")
 # 0 is "untiered", not a fourth tier -- see the column comment.
 TIERS = (0, 1, 2, 3)
-# '' is "unclassified", not a fifth kind -- see the column comment. This order is
-# the order the map's chips and the portfolio's readout draw in, and '' sits last
-# for the reason tier 0 does: the absence of a decision sorts after every
-# decision.
+# The **baseline** kinds -- the six every picker offers whether or not a project
+# uses them. Since 2026-12-08 (PROMPT.md amendment 14) the team may type any other
+# word and it becomes a kind the way a new track does; `main.clean_kind` tidies
+# rather than refuses. '' is "unclassified", not one more kind -- see the column
+# comment. This order is the order the map's chips and the portfolio's readout
+# draw the baseline in; kinds the team added follow them alphabetically, and ''
+# sits last for the reason tier 0 does: the absence of a decision sorts after
+# every decision.
 KINDS = ("research", "new", "enhancement", "feature", "fix", "migration", "")
 
 # How long a writer waits for another writer's lock before giving up. Named
@@ -782,7 +874,12 @@ PRIVATE_PREFIXES = ("sso_", "issues_")
 
 
 def settings_for_export(settings):
-    """The settings row minus sign-in and Issues configuration. See `export_all`."""
+    """The settings row minus sign-in and Issues configuration. See `export_all`.
+
+    Also what every page is sent: anything that leaves the server for the main
+    page goes through this, because those prefixes carry the client secret, the
+    session key and the Issues tokens.
+    """
     return {key: value for key, value in settings.items()
             if not key.startswith(PRIVATE_PREFIXES)}
 
@@ -793,6 +890,8 @@ def update_settings(fields):
         "sprint_length_days",
         "v1_tolerance_pct",
         "department_name",
+        "review_big_points",
+        "review_credit",
         # Sign-in configuration. `sso_enabled` is writable here because arming
         # goes through this one door, but the only caller that passes it is the
         # callback of a real sign-in -- never the settings page.
@@ -815,6 +914,8 @@ def update_settings(fields):
         # carries forward a token the page sent back as a mask, and writes the
         # change log in the same breath.
         "issues_repos",
+        # The Goal's headings. Shapes the project page and nothing else.
+        "project_template",
     }
     updates = {key: value for key, value in fields.items() if key in allowed}
     if updates:
@@ -933,26 +1034,30 @@ def changed_fields(before, after, columns):
     return found
 
 
-def record_version(connection, entity, entity_id, changes, author, stamp=None):
+def record_version(connection, entity, entity_id, changes, author, stamp=None,
+                   reason=""):
     """Log field changes on an open connection, inside the caller's transaction.
 
     `changes` is what `changed_fields` returns. One row per field, all sharing a
     stamp, so grouping by (entity, entity_id, at) recovers the whole edit.
+    `reason` lands on every row of the edit -- a date and the weeks moved
+    together for one cause, and the tip on either should say it.
     """
     if not changes or entity not in VERSIONED:
         return 0
     stamp = stamp or now_iso()
     connection.executemany(
         "INSERT INTO item_version (entity, entity_id, field, old_value, new_value,"
-        "                          author, at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [(entity, entity_id, field, old, new, author or "", stamp)
+        "                          author, at, reason) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [(entity, entity_id, field, old, new, author or "", stamp, reason or "")
          for field, old, new in changes],
     )
     return len(changes)
 
 
-def update_versioned(table, entity, row_id, updates, author, touch_updated_at=False):
+def update_versioned(table, entity, row_id, updates, author, touch_updated_at=False,
+                     reason=""):
     """UPDATE one row and log what actually moved, in a single transaction.
 
     The before-state is read on the connection the write lands on. That is the
@@ -980,7 +1085,7 @@ def update_versioned(table, entity, row_id, updates, author, touch_updated_at=Fa
             f"UPDATE {table} SET {assignments} WHERE id = ?",
             list(written.values()) + [row_id],
         )
-        record_version(connection, entity, row_id, changes, author)
+        record_version(connection, entity, row_id, changes, author, reason=reason)
 
 
 # The `field` a creation is logged under. Empty, so it can never collide with a
@@ -1032,6 +1137,26 @@ def list_versions(entity, entity_id, field="", limit=VERSION_LOG_LIMIT):
     return rows_to_dicts(rows)
 
 
+def versions_in_year(year, fields):
+    """Every logged change to `fields` in calendar `year`, oldest first.
+
+    The year review's "slips, and why" list (PROMPT.md amendment 16) -- the one
+    reader of version rows besides the hover tip, and like the tip it derives
+    nothing: it lists what was moved and the sentence given at the time. Rows
+    without a reason are read too, because an undo is recognised by the change
+    it reverses, and the change it reverses may not have needed one.
+    """
+    fields = list(fields)
+    if not fields:
+        return []
+    holes = ",".join("?" for _ in fields)
+    with connect() as connection:
+        rows = connection.execute(
+            f"SELECT * FROM item_version WHERE field IN ({holes}) AND substr(at, 1, 4) = ? "
+            "ORDER BY at, id", fields + [f"{int(year):04d}"]).fetchall()
+    return rows_to_dicts(rows)
+
+
 def blame(entity, entity_ids):
     """Who last touched each field of these rows: {entity_id: {field: row}}.
 
@@ -1052,7 +1177,7 @@ def blame(entity, entity_ids):
             [entity] + ids,
         ).fetchall()
         rows = connection.execute(
-            "SELECT entity_id, field, author, at, old_value, new_value "
+            "SELECT entity_id, field, author, at, old_value, new_value, reason "
             "FROM item_version WHERE id IN ("
             "    SELECT MAX(id) FROM item_version "
             f"    WHERE entity = ? AND entity_id IN ({holes}) "
@@ -1277,29 +1402,30 @@ def get_project(project_id):
 
 
 def create_project(name, start_date, description="", goal="", velocity_override=None,
-                   stage="active", track="", tier=0, kind="", owner="", author=""):
+                   stage="active", track="", tier=0, kind="", owner="", notes="",
+                   author=""):
     timestamp = now_iso()
     with connect() as connection:
         cursor = connection.execute(
             """INSERT INTO project (name, description, goal, start_date,
                                     velocity_override, stage, track, tier, kind,
-                                    owner, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                    owner, notes, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (name, description, goal, start_date, velocity_override, stage, track,
-             tier, kind, owner, timestamp, timestamp),
+             tier, kind, owner, notes, timestamp, timestamp),
         )
         project_id = cursor.lastrowid
     record_creation("project", project_id, name, author)
     return get_project(project_id)
 
 
-def update_project(project_id, fields, author=""):
+def update_project(project_id, fields, author="", reason=""):
     allowed = {"name", "description", "goal", "start_date", "velocity_override",
-               "stage", "track", "tier", "kind", "owner"}
+               "stage", "track", "tier", "kind", "owner", "notes"}
     updates = {key: value for key, value in fields.items() if key in allowed}
     if updates:
         update_versioned("project", "project", project_id, updates, author,
-                         touch_updated_at=True)
+                         touch_updated_at=True, reason=reason)
     return get_project(project_id)
 
 
@@ -1397,12 +1523,13 @@ def create_phase(project_id, name, start_date, duration_weeks, effort_points,
     return get_phase(phase_id)
 
 
-def update_phase(phase_id, fields, author=""):
+def update_phase(phase_id, fields, author="", reason=""):
     allowed = {"name", "description", "start_date", "duration_weeks",
-               "effort_points", "status", "sort_order", "challenge"}
+               "effort_points", "status", "sort_order", "challenge",
+               "baseline_start", "baseline_end", "delivered_on"}
     updates = {key: value for key, value in fields.items() if key in allowed}
     if updates:
-        update_versioned("phase", "phase", phase_id, updates, author)
+        update_versioned("phase", "phase", phase_id, updates, author, reason=reason)
     return get_phase(phase_id)
 
 
@@ -1577,20 +1704,22 @@ def create_milestone(project_id, name, description="", target_date="",
     return get_milestone(milestone_id)
 
 
-def update_milestone(milestone_id, fields, author=""):
-    allowed = {"name", "description", "target_date", "achieved", "sort_order"}
+def update_milestone(milestone_id, fields, author="", reason=""):
+    allowed = {"name", "description", "target_date", "achieved", "sort_order",
+               "baseline_target", "achieved_on"}
     updates = {key: value for key, value in fields.items() if key in allowed}
     if "achieved" in updates:
         updates["achieved"] = as_flag(updates["achieved"])
     if updates:
-        update_versioned("milestone", "milestone", milestone_id, updates, author)
+        update_versioned("milestone", "milestone", milestone_id, updates, author,
+                         reason=reason)
     return get_milestone(milestone_id)
 
 
 SHIFT_COLUMNS = {"phase": "start_date", "milestone": "target_date"}
 
 
-def shift_dates(project_id, moves, author="", orders=()):
+def shift_dates(project_id, moves, author="", orders=(), reason="", fill=None):
     """Re-date several rows of one project in one transaction, or none of them.
 
     `moves` is a list of (kind, id, expected, new): `kind` is "phase" or
@@ -1601,7 +1730,12 @@ def shift_dates(project_id, moves, author="", orders=()):
     half its rows would be worse than one that landed on none.
 
     Each row moved is logged in `item_version` under the same stamp, so the
-    hover tip on each date names who shifted it.
+    hover tip on each date names who shifted it -- and `reason`, which on a
+    committed project says which edit the shift followed (amendment 15). A row
+    with no baseline yet gets one from the date it held before the move:
+    `fill(kind, before, after)` returns the columns to add, and the caller
+    passes `validation.baseline_fill` bound to the project's stage, so the rule
+    stays in the module that holds rules.
 
     `orders` is a list of (kind, id, sort_order) written in the same transaction
     -- the banner's "re-place by date", or an undo putting the order back. Not
@@ -1622,10 +1756,17 @@ def shift_dates(project_id, moves, author="", orders=()):
                 stale.append({"kind": kind, "id": row_id,
                               "current": row[column] if row is not None else None})
                 continue
-            changes = changed_fields(dict(row), {column: new}, [column])
+            before = dict(row)
+            written = {column: new}
+            if fill:
+                written.update(fill(kind, before, {**before, column: new}))
+            changes = changed_fields(before, written, list(written))
+            assignments = ", ".join(f"{key} = ?" for key in written)
             connection.execute(
-                f"UPDATE {kind} SET {column} = ? WHERE id = ?", (new, row_id))
-            record_version(connection, kind, row_id, changes, author, stamp)
+                f"UPDATE {kind} SET {assignments} WHERE id = ?",
+                list(written.values()) + [row_id])
+            record_version(connection, kind, row_id, changes, author, stamp,
+                           reason=reason)
         if not stale:
             for kind, row_id, sort_order in orders:
                 connection.execute(
@@ -1634,6 +1775,50 @@ def shift_dates(project_id, moves, author="", orders=()):
         if stale:
             connection.rollback()
     return stale
+
+
+def set_baselines(project_id, baselines, author="", reason=""):
+    """Write baseline columns on many rows of one project, in one transaction.
+
+    `baselines` is a list of (kind, id, columns). The caller decides which rows
+    and what values -- a commit-line crossing fills only the empty ones, the
+    explicit re-baseline replaces all of them -- and each row is logged with
+    `reason` under one stamp, so a re-baseline reads as one act.
+    """
+    with connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        stamp = now_iso()
+        written = 0
+        for kind, row_id, columns in baselines:
+            if kind not in SHIFT_COLUMNS or not columns:
+                continue
+            row = connection.execute(
+                f"SELECT * FROM {kind} WHERE id = ? AND project_id = ?",
+                (row_id, project_id)).fetchone()
+            if row is None:
+                continue
+            changes = changed_fields(dict(row), columns, list(columns))
+            if not changes:
+                continue
+            assignments = ", ".join(f"{key} = ?" for key in columns)
+            connection.execute(
+                f"UPDATE {kind} SET {assignments} WHERE id = ?",
+                list(columns.values()) + [row_id])
+            record_version(connection, kind, row_id, changes, author, stamp,
+                           reason=reason)
+            written += 1
+    return written
+
+
+def log_project_event(project_id, field, new_value, author="", reason=""):
+    """One version row on a project that is not a column write: a re-baseline.
+
+    Logged so the project's own history says when the promise was reset, by
+    whom and why -- the rows it reset each carry the same reason as well.
+    """
+    with connect() as connection:
+        record_version(connection, "project", project_id,
+                       [(field, "", new_value)], author, reason=reason)
 
 
 def delete_milestone(milestone_id):
@@ -1814,12 +1999,21 @@ def export_all():
         # Unlike `person` and `item_version` both travel: an owner is planning
         # text the team typed, like a goal, and the export is the plan -- so an
         # export now names who answers for each project. PROMPT.md amendment 10.
-        "version": 13,
+        # 14 added project.notes and settings.project_template; a pre-14 file
+        # arrives with no notes and leaves this deployment's template as it is.
+        # PROMPT.md amendment 13.
+        # 15 added the promise and the delivery (amendment 15): phase
+        # baseline_start / baseline_end / delivered_on, milestone baseline_target
+        # / achieved_on. They travel -- they are what was promised and when it
+        # landed, which is the plan's own record. A pre-15 file arrives with no
+        # baseline and no actual date, the honest reading. The reasons do not
+        # travel: they live in `item_version`, which never does.
+        "version": 15,
         "exported_at": now_iso(),
         # Sign-in configuration is stripped rather than exported. It describes
         # this deployment's gate, not the dataset -- an issuer and an allowlist
         # mean nothing on the machine an export is carried to, and an export is
-        # the file that gets emailed. `import_all` names its four settings
+        # the file that gets emailed. `import_all` names its six settings
         # columns explicitly, so a restore leaves the gate exactly as it found
         # it. The version does not move: what a consumer reads is unchanged.
         #
@@ -1918,7 +2112,7 @@ def import_all(payload):
         connection.execute("DELETE FROM phase")
         connection.execute("DELETE FROM project")
 
-        # The four dataset settings, named one by one. The `sso_*` columns are
+        # The six dataset settings, named one by one. The `sso_*` columns are
         # deliberately absent: importing somebody's plan must not reconfigure --
         # or disarm -- the gate on this machine.
         settings = payload.get("settings") or {}
@@ -1926,22 +2120,31 @@ def import_all(payload):
             connection.execute(
                 """UPDATE settings SET default_velocity_points_per_sprint = ?,
                                        sprint_length_days = ?, v1_tolerance_pct = ?,
-                                       department_name = ?
+                                       department_name = ?, review_big_points = ?,
+                                       review_credit = ?
                    WHERE id = 1""",
                 (
                     settings.get("default_velocity_points_per_sprint", 20),
                     settings.get("sprint_length_days", 14),
                     settings.get("v1_tolerance_pct", 5.0),
                     settings.get("department_name", ""),
+                    settings.get("review_big_points", 15),
+                    settings.get("review_credit", 1.0),
                 ),
             )
+            # A file from before the template carries none, and leaves this
+            # deployment's own alone rather than blanking it.
+            if settings.get("project_template") is not None:
+                connection.execute(
+                    "UPDATE settings SET project_template = ? WHERE id = 1",
+                    (settings["project_template"],))
 
         for project in payload.get("projects", []):
             connection.execute(
                 """INSERT INTO project (id, name, description, goal, start_date,
                                         velocity_override, stage, track, tier,
-                                        kind, owner, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                        kind, owner, notes, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     project["id"], project["name"], project.get("description", ""),
                     project.get("goal", ""),
@@ -1959,6 +2162,8 @@ def import_all(payload):
                     project.get("kind") or "",
                     # Anything before 13 named nobody.
                     project.get("owner") or "",
+                    # Anything from before notes existed had none.
+                    project.get("notes") or "",
                     # A version-9 file carries `draft_complete`. It is read and
                     # discarded rather than translated: the milestone list is
                     # what answers that question now, and inventing a checkpoint
@@ -1973,8 +2178,9 @@ def import_all(payload):
             connection.execute(
                 """INSERT INTO phase (id, project_id, name, description, start_date,
                                       duration_weeks, effort_points, status, sort_order,
-                                      challenge)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                      challenge, baseline_start, baseline_end,
+                                      delivered_on)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     phase["id"], phase["project_id"], phase["name"],
                     phase.get("description", ""), phase["start_date"],
@@ -1982,6 +2188,10 @@ def import_all(payload):
                     phase.get("status", "planned"), phase.get("sort_order", 0),
                     # Anything before 13 raised nothing.
                     phase.get("challenge") or "",
+                    # Anything before 15 promised nothing on record.
+                    phase.get("baseline_start") or "",
+                    phase.get("baseline_end") or "",
+                    phase.get("delivered_on") or "",
                 ),
             )
 
@@ -2007,14 +2217,17 @@ def import_all(payload):
         for milestone in payload.get("milestones", []):
             connection.execute(
                 """INSERT INTO milestone (id, project_id, name, description,
-                                          target_date, achieved, sort_order)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                                          target_date, achieved, sort_order,
+                                          baseline_target, achieved_on)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     milestone["id"], milestone["project_id"], milestone["name"],
                     milestone.get("description", ""),
                     milestone.get("target_date", ""),
                     as_flag(milestone.get("achieved", 0)),
                     milestone.get("sort_order", 0),
+                    milestone.get("baseline_target") or "",
+                    milestone.get("achieved_on") or "",
                 ),
             )
 

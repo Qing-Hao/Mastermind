@@ -473,10 +473,15 @@ the text above, **the amendment wins** — the code follows the amendments.
 
    **Coalesced on purpose.** The editor autosaves, so one snapshot per write would
    give forty copies of one afternoon — a history nobody can read through is not a
-   history. One snapshot per file per ten minutes per author, and the most recent
-   is always kept. Capped at `MASTERMIND_SPRINT_KEEP` per file (default 50, `0`
-   for unlimited), environment-only for the reason
-   `MASTERMIND_VERSION_KEEP_DAYS` is.
+   history. One snapshot per file per ten minutes, **whoever is saving**, and the
+   most recent is always kept. *(Changed 2026-12-11; it was per author. Two people
+   typing in one file alternate their autosaves, so per author opened a copy on
+   nearly every save, and a minute of editing together filled the cap and pushed
+   out the older history. A version now lists everybody who saved into it, which
+   is all the app can honestly say about whose line was whose inside ten
+   minutes; `sprint_edit` still records each save's author.)* Capped at
+   `MASTERMIND_SPRINT_KEEP` per file (default 50, `0` for unlimited),
+   environment-only for the reason `MASTERMIND_VERSION_KEEP_DAYS` is.
 
    The lines this must not cross:
 
@@ -664,6 +669,245 @@ the text above, **the amendment wins** — the code follows the amendments.
     no remembered answer, which would be a per-user preference); and **nothing
     derives from it** (it is a write of dates, logged in `item_version` like any
     other).
+
+13. **A project has notes, and its goal follows a template.** *(Added
+    2026-12-08.)*
+
+    The request: practices change, and the requester would rather change a
+    template than wait for the app to change — *"instead of keep update the app,
+    I would rather to go with able to change the template, just the frontend
+    change accordingly with it."* The goal is to be standardised as goal,
+    objective and success criteria, modelled on how Forgejo builds issue forms
+    from a template. And separately, one place for what to keep in mind about a
+    project, *"expected when I first view the project"*, kept apart from
+    comments so it is not lost in a thread.
+
+    **`project.notes`** is one free-text box on the project page, under Details
+    and beside the Goal. (It was first drawn above the Goal; on 2026-12-10 the
+    requester chose this layout instead, to close the gap the taller Goal left
+    under Details -- read-first gave way to no wasted space.)
+    One per project; more than one is a conversation, and comments are a
+    separate decision not yet taken.
+
+    **`settings.project_template`** is markdown: each `## ` heading is a box on
+    every project's Goal, and the text under it is that box's hint. Markdown
+    rather than Forgejo's YAML because it reads the way `templates/sprint.md`
+    does and needs no parser beyond a line split. Edited on the project page,
+    beside the boxes it shapes, and saved for every project at once.
+
+    **The goal is still one stored string.** The boxes are written back into it
+    as `## Heading` sections, as a Forgejo form writes markdown into an issue
+    body, so export, `item_version`, the 409 and presence keep working on one
+    field. A goal written before the template, or under a heading the template
+    has since renamed, is drawn as an extra box with its text and **never moved,
+    split or renamed on anybody's behalf**; an empty box writes nothing. An extra
+    box carries one button per template box, **Move this text into**: the whole
+    text is appended below what that box already says, and the extra box goes.
+    A write somebody presses for, on promotion's footing (non-negotiable 5) --
+    nothing is split or sorted for them.
+
+    **The Goal is one hold, not one per box.** Every project save writes and
+    expects the whole goal, so per-box holds let two people type in two boxes
+    and handed the second a 409 that wiped their box. A caret in any box now
+    holds the Goal whole, and everyone else sees every box read-only. When a
+    Goal save is refused anyway (a race, or a Take), the boxes that person had
+    changed come back with their text and a "Not saved" line: leaving a Goal
+    box writes it over the stored goal knowingly, and **Keep theirs** drops it.
+    Never saved for them, never merged.
+
+    **The template is guarded like a field.** Its editor states the template it
+    opened with, and a save that finds another one stored is a 409 naming
+    "Project template": nothing is written, the draft stays in the box, and a
+    second Save replaces it knowingly. The refusal carries back only the page's
+    own settings fields -- never the `sso_` row it shares a table with. The other
+    settings fields send no expectation and are unguarded, as before.
+
+    The lines: **nothing derives from either** (no rule, stage, date or
+    warning); **nothing is required** — non-negotiable 2 allows two write-time
+    refusals and an empty box is neither, so it is not even highlighted; and
+    **one template, not one per project or per kind**, at the requester's
+    choice. Both travel in `/api/export`, which is **version 14** for them; an
+    older file without a template leaves the deployment's own in place.
+
+    Seen and agreed by the requester before merge, including what every existing
+    project looks like on the first morning: its goal in an "Earlier goal" box
+    above empty template boxes, with the move buttons to sort it.
+
+14. **Kinds are the team's own words.** *(Added 2026-12-08. Overturns
+    amendment 5's closed list; keeps every other line amendment 5 drew.)*
+
+    The request, in the requester's words: *"right now is static, I would
+    suggest to go same mechanism as track where it will auto track repeatable
+    as selection, if there is new direction they can add on, but can set
+    current as the baseline."* Offered a managed list on the settings page
+    instead, the requester declined it for upkeep: *"I want minimal
+    maintenance ... let the user decide how to use it ... a fast pace dynamic
+    app to let people adopt."*
+
+    So `project.kind` takes any word, the way `track` does. The Kind field is
+    the track's picker, flat: the six words amendment 5 named are **the
+    baseline** and are always offered, at a count of zero when nothing uses
+    them; anything else the team has typed is offered beside them with its
+    count; typing a new word offers "new kind". `main.clean_kind` tidies
+    instead of refusing -- whitespace collapsed, lower-cased, a slash dropped
+    (the track's nesting mark) -- because the grouping key is the raw string
+    and "Ops" beside "ops" would be two kinds of one thing. Too long is the one
+    refusal left. No migration: the column never had a CHECK.
+
+    What changed to keep it from regressing: the Map's kind filter holds the
+    kinds it **hides** rather than the ones it shows, so a word typed after the
+    page loaded is drawn rather than silently filtered out; a kind with no
+    label of its own is its own label, and its first four letters are its tag;
+    the key lists added kinds as *"added by the team"*; the work mix and the
+    chips draw the baseline in its order, added kinds alphabetically, then
+    unclassified.
+
+    **Accepted knowingly:** a free word can be used as a status ("on hold",
+    "blocked"). Amendment 5 warned against exactly that, and the requester
+    chose adoption over the guard. The guard that remains is the one that
+    matters -- **nothing derives from a kind**: no rule, stage, date or default
+    reads it, and nothing sums points across it.
+
+15. **A committed date moves only with a reason, against a promise that
+    stays put.** *(Added 2026-12-08. Adds a third write-time refusal to
+    non-negotiable 2; widens amendment 8 by one column; reopens FR-6.)*
+
+    The request, in the requester's words: *"add reasoning of that changing
+    the dates, this can showcase of actual delivery date shall be comply if not
+    you shall need to justify it."* Asked whether the reason should be required
+    or merely asked for, the requester chose **required**. Asked what "comply"
+    compares against, the requester chose **the dates as they stood when the
+    project was committed**. Asked for an admin who alone could take a project
+    back from committed to idea -- to close the loophole of un-committing,
+    re-dating and re-committing -- the requester accepted the role-free answer
+    below instead: *"comes with reason then. No need admin role."*
+
+    **The reason.** On a project whose stored stage is not `idea`, a write that
+    changes a date somebody could already see -- a phase's start or weeks (weeks
+    only on a dated phase), a checkpoint's target, the project's start, or
+    clearing any of them -- is refused with 422 `needs_reason` unless it carries
+    a `reason`. So is taking a committed project back to an idea, the shift
+    banner's Move and its Undo, and the re-baseline. Giving an undated row its
+    first date is a decision, not a change, and needs none. The page asks once,
+    in one dialog owned by `api()`, and resends; cancelling saves nothing. The
+    shift sends its own reason naming the phase it followed -- the edited phase
+    carries the real one, which is what the requester asked for. The reason is
+    `item_version.reason`, shown on the field's hover tip and in its history.
+
+    **Why this is the third refusal, and still not a scheduling opinion.** Any
+    date at all is accepted once the sentence is there. What is refused is a
+    write that is missing something the team decided every such write must
+    carry -- the same footing as the two that already exist, which refuse
+    malformed writes rather than inconvenient dates.
+
+    **The promise.** `phase.baseline_start` / `baseline_end` (the day it was
+    due: its last working day, `validation.phase_due`) and
+    `milestone.baseline_target`. Filled when a project crosses the commit line
+    **in either direction**, and on a committed row's first date change (from
+    the date it held *before* the change) or first dating. **Never overwritten**
+    except by **Reset baseline** (`POST /api/projects/{id}/baseline`), which
+    needs a reason, rewrites every row from the plan as it stands, and logs one
+    `baseline` row on the project. That is the loophole closed without a role:
+    un-committing needs a reason and leaves the promise exactly where it was.
+
+    **The delivery.** `phase.delivered_on` and `milestone.achieved_on`: today
+    when the status is set to done or the checkpoint is ticked, editable after
+    (Monday's tick for Friday's work), cleared when reopened. **No backfill**:
+    rows finished before this arrives say "finished, day not recorded", and
+    rows promised before it have no baseline until they first move.
+
+    **What is read off them.** `slip` (planned due minus promised) and `late`
+    (delivered minus promised), in days, under each phase's end and beside each
+    checkpoint. A readout -- **no rule, stage, warning or date reads any of
+    this**, and non-negotiable 1 is untouched: nothing moves because it is late.
+
+    The lines:
+
+    - **A reason is required, never judged.** No list of acceptable reasons, no
+      category, no approval. Free text only, at the requester's choice.
+    - **No role.** Anybody signed in can move a date with a reason, un-commit
+      with a reason, and reset the baseline with a reason. Who did is on record.
+    - **Amendment 8's bounds otherwise hold.** The reason lives in
+      `item_version`, which still does not travel in `/api/export`; the
+      baselines and actual dates are planning data and **do** travel (version
+      15). Listing reasons beside the slips they explain -- the yearly review
+      this was asked for alongside -- is the first thing to read a version row
+      for something other than its own field's tip, and it is that review's
+      decision to argue, not this one's.
+    - **Known gap:** Undo after a Portfolio drop clears the dates it placed but
+      not the baseline the placement recorded; a re-placement then reads as a
+      slip from the undone drop. Reset baseline clears it.
+
+16. **A year in review, for the team and for each person.** *(Added
+    2026-12-08. Overturns non-negotiable 8's "nothing sums points across a
+    window" and amendment 11's "no total crosses files" for this page; narrows
+    amendment 10's "nothing per owner", amendment 6's "no per-person page" and
+    amendment 8's "no other reader of a version row"; narrows non-negotiable 7
+    by one outbound call.)*
+
+    The request: *"a page where I can see all users on their responsibility
+    through the year ... how many projects they had picked up (ownership),
+    including big and small projects by story points, with a threshold of 15
+    that I can adjust, how many were completed, the projects they were involved
+    in ... platform or interrupt work as well. Then ... what the team achieved."*
+    Asked what it is for, the requester answered **performance reviews and 1:1s,
+    backed by numbers, not impressions alone**. The answers that shaped it:
+
+    - **Two sources of SP.** The project's planned SP (its phases' points) is
+      the *plan* and decides big or small. A sprint row's SP is *what happened*.
+    - **Big** = planned SP at or above a threshold, default 15, edited on the
+      page (`settings.review_big_points`).
+    - **Owned** = named in `project.owner` (by handle or display name).
+    - **A row counts only once its Status reads done.** `Finished` joins the
+      done words. The Status column picks from what the files already say.
+    - **SP goes to the PIC only.** Two PICs split it by the share written after
+      each name -- `@QingHao 60% @Bernard 40%` -- or equally with no shares.
+      **Shares must add up to 100%**; a cell that does not is flagged where it
+      is typed, and the row counts for nobody, the team included, until fixed.
+    - **A reviewer gets review credit, never SP**: one review per done row,
+      worth `settings.review_credit` (default 1), shown on its own.
+    - **Platform and interrupt work are shown apart**, as ops contribution.
+      Interrupts count when written down (the table has no Status), in hours;
+      a time in days is counted as an item and left out of the hours rather than
+      converted by a constant nobody chose.
+    - **Calendar year**, by the day a sprint ends. Undated sprint files are left
+      out and counted.
+    - **Delivered** = every checkpoint reached, on the last one's `achieved_on`,
+      compared with the promise (amendment 15) or, where none was recorded, with
+      the plan -- and said so. **The requester will tune this definition against
+      real data after go-live.**
+    - **One hidden page**, `#/review/<team or handle>/<year>`, in no menu, with a
+      Team / person picker. The team view and a person's view are different
+      analyses on the same page. **No key, no permission**: everyone who opens it
+      sees the same thing.
+    - **AI review suggestions** on both views, from the page's own figures,
+      through an OpenAI-compatible endpoint (`app/ai.py`, over `httpx`). Off
+      without `OPENAI_API_KEY`, which is environment-only. It describes patterns
+      and suggests questions; it is told not to rate anybody.
+    - **Save as PDF** is the browser's print, with the shell hidden.
+
+    **What it overturns, knowingly.** Points are summed across sprint files and
+    per person -- the thing non-negotiable 8 forbade as a points-per-day
+    constant in disguise. It is allowed here because it is a *look back* that
+    nothing plans from: no capacity, no forecast, no velocity warning reads it.
+    Counting by owner (amendment 10) and a page per person (amendment 6) are what
+    was asked for. The slips list reads version rows (amendment 8) to show each
+    moved date beside its reason -- the use amendment 15 deferred to this page.
+
+    **What still holds, and each is where it would become the tracker:**
+
+    - **Nothing is stored.** No review table, no snapshot of a year, no cached
+      figure; every open derives it again. The AI reply is reused in memory
+      while the figures are unchanged, and forgotten on restart.
+    - **Nothing derives from it.** No rule, stage, date, warning or chart outside
+      this page reads a review figure, a share or a review credit.
+    - **Nothing remembers who looks.** No per-person view settings, no "seen",
+      no notification. A hidden page is not a permission.
+    - **No assignee column, no person-keyed row.** Shares are text in a PIC cell;
+      `person` gains nothing.
+    - **The AI sends the page's figures off the machine** -- handles, project
+      names, reasons. That is the one outbound call this adds, and the key is
+      what switches it on.
 
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.

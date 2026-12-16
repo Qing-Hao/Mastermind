@@ -18,9 +18,20 @@
 // and its stub `getElementById` mints a fresh node for *any* id, so a null never
 // arises there.
 //
+// **A second question, same harness: does a `change` the code fires reach a
+// handler?** Several boxes are written by code rather than typed in -- the Goal
+// boxes compose into the hidden `#project-goal` and fire `change` on it -- and
+// the save listens for that event. Bind the save to a different element (the
+// boxes' container, say, which `PROJECT_FIELDS` names for presence) and nothing
+// fails: the event fires into nothing and the edit is never written. Every
+// `$("id").dispatchEvent(new Event("change"))` in app.js or editor.js must
+// therefore name an id that `bindEvents()` gave an `onchange` or a `change`
+// listener.
+//
 // What it cannot tell you: whether a handler does the right thing, or whether
-// the element it found is the one intended. Only that every id has an element.
-// An eyeball is still the last step.
+// the element it found is the one intended. Only that every id has an element,
+// and every fired `change` has somewhere to go. An eyeball is still the last
+// step.
 
 const fs = require("fs");
 const path = require("path");
@@ -55,9 +66,43 @@ function stubNode() {
   return node;
 }
 
+// One node per id, so a handler bound to one element is told apart from one
+// bound to another. It records `onchange =` and `addEventListener("change")`;
+// everything else stays as permissive as `stubNode`.
+function idNode(id, bound) {
+  const inner = stubNode();
+  const node = new Proxy(function () {}, {
+    get: (target, key) => {
+      if (key === "addEventListener") {
+        return (type) => { if (type === "change") bound.add(id); };
+      }
+      return inner[key];
+    },
+    set: (target, key, value) => {
+      if (key === "onchange" && typeof value === "function") bound.add(id);
+      return true;
+    },
+    apply: () => inner,
+    construct: () => inner,
+  });
+  return node;
+}
+
+// Every id the code fires `change` on by hand.
+function firedChanges(sources) {
+  const fired = new Set();
+  const pattern = /\$\("([^"]+)"\)\.dispatchEvent\(new Event\("change"/g;
+  for (const source of sources) {
+    for (const match of source.matchAll(pattern)) fired.add(match[1]);
+  }
+  return fired;
+}
+
 function run() {
   const ids = pageIds();
   const missing = new Set();
+  const bound = new Set();
+  const nodes = new Map();
   const node = stubNode();
 
   const context = {
@@ -75,7 +120,8 @@ function run() {
         // The whole point. A browser hands back null here; recording it and
         // carrying on finds every missing id in one run instead of the first.
         if (!ids.has(id)) missing.add(id);
-        return node;
+        if (!nodes.has(id)) nodes.set(id, idNode(id, bound));
+        return nodes.get(id);
       },
     },
     window: { addEventListener: () => {}, matchMedia: () => node },
@@ -106,20 +152,32 @@ function run() {
   vm.runInContext(editor, context, { filename: "editor.js" });
   vm.runInContext(source.slice(0, boot), context, { filename: "app.js" });
 
-  return missing;
+  const unheard = [...firedChanges([editor, source])].filter((id) => !bound.has(id));
+  return { missing, unheard };
 }
 
 let missing;
+let unheard;
 try {
-  missing = run();
+  ({ missing, unheard } = run());
 } catch (failure) {
   // A throw is a finding too -- the wiring did not survive its own execution.
   console.error(`threw while wiring: ${failure.message}`);
   process.exit(1);
 }
 
+if (unheard.length) {
+  console.log(`change fired with no handler bound (${unheard.length}):`);
+  for (const id of unheard.sort()) console.log(`  ${id}`);
+  console.log("");
+  console.log("Code writes these boxes and fires `change` so the edit is saved, "
+    + "but nothing listens on them: the edit is never written.");
+  if (missing.size === 0) process.exit(1);
+}
+
 if (missing.size === 0) {
-  console.log("wiring clean: every id the frontend asks for exists in index.html");
+  console.log("wiring clean: every id the frontend asks for exists in index.html, "
+    + "and every change the code fires has a handler");
   process.exit(0);
 }
 

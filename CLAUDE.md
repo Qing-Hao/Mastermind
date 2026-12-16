@@ -51,7 +51,8 @@ framework and no session store, and `MASTERMIND_SSO=off` removes it entirely.
   `TestClient` only happens to share it.
 - `requirements/ai.txt` — `pydantic-ai`, for `scripts/sprint_review.py` only.
   Lazily imported; the app installs, serves and passes its tests without it. The
-  model key is read from the environment and **never** the database.
+  model key is read from the environment and **never** the database. The year
+  review's AI box does not need it: `app/ai.py` makes its one call over `httpx`.
 - `app/static/vendor/mermaid.min.js` — the one vendored frontend file, pinned
   11.16.1, 3.4MB, lazy-loaded. Vendored rather than fetched because the app works
   offline; a test enforces that no frontend file names an external origin.
@@ -60,6 +61,7 @@ framework and no session store, and `MASTERMIND_SSO=off` removes it entirely.
 .\.venv\Scripts\python.exe -m pip install -r requirements\dev.txt   # runtime + pytest
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000   # http://127.0.0.1:8000
 .\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m pytest -q tests\test_business_cases.py   # the business cases alone
 
 node scripts\map_sweep.js            # map: label/circle collisions, 1000-1530px
 node scripts\map_sweep.js --tree     # map: the track hierarchy as drawn
@@ -69,6 +71,7 @@ node scripts\map_sweep.js --tracks "AI Agent"     # ...focused, as the legend fi
 node scripts\wire_check.js           # frontend: ids the JS asks for, index.html lacks
 node scripts\css_check.js            # frontend: the [hidden] trap, dead tokens, dead ids
 node scripts\lock_check.js           # frontend: holds, locked nodes, cell writes, undo
+node scripts\blame_check.js          # frontend: a field's "who changed this" tip names its own row
 
 .\.venv\Scripts\python.exe -m pip install -r requirements\ai.txt          # optional, sprint review only
 .\.venv\Scripts\python.exe scripts\sprint_review.py --history 3
@@ -123,26 +126,33 @@ numbering, and decisions-first. A new `*_check.js` joins it by existing.
 | `app/markdown.py` | Splits a markdown file into blocks, renders one to HTML, serialises a table back. **Pure functions, no I/O** — the `validation.py` genre. **Knows nothing about sprints, and must not.** |
 | `app/auth.py` | The OIDC sign-in flow and its pure predicates — `is_allowed`, the claim checks, the signed cookie. The `validation.py` genre, different subject: scheduling rules do not live here and OIDC does not live there. **A gate, not an account model.** |
 | `app/issues.py` | The issue reader: three host adapters, the URL/header/state shapes, normalising three payloads into one, and the configuration change log's diff. The `auth.py` genre — pure functions plus one `http_client` seam. **Reads only; nothing here writes to a host, and it knows nothing about roadmaps or sprints.** |
+| `app/ai.py` | The year review's AI suggestions: the digest of the page's figures, the prompt, one OpenAI-compatible call over `httpx` behind an `http_client` seam, an in-memory reuse. The `issues.py` genre. Off without `OPENAI_API_KEY`. |
 | `app/config.py` | Reads `.env` into `os.environ` at import of `app.main`, via `python-dotenv` with `override=False`. Environment beats file; does nothing under pytest, because the real `.env` holds the client secret and often `MASTERMIND_SSO=off`. |
 | `app/main.py` | FastAPI routes. Thin — assembly and HTTP only, no business logic. |
 | `app/static/index.html` | The shell. Deleting an element here is a migration — see Working style. |
 | `app/static/signin.html`, `sso.html` | The gate's own two documents: the sign-in page and the Sign-in configuration page. Separate from the shell **so they work when the shell cannot** — no project, gate never armed, or gate armed and broken. |
-| `app/static/app.js` | Frontend: shell, four views (Project / Portfolio / Map / Sprint), all charts. ~2,800 lines. |
+| `app/static/app.js` | Frontend: shell, the views (Project / Portfolio / Map / Sprint / Issues, and the hidden Year review), all charts. ~15,700 lines. |
 | `app/static/editor.js` | The Sprint tab's block editor. Its own file because `app.js` is already large; it reads `state`, `api`, `$` and `element` from there. **Knows nothing about sprints as a concept** — see the gate below. |
 | `app/static/style.css` | One theme. Designed above the first chart rule, data-driven below it — see Working style. |
+| `app/static/releases.json` | The release notes, newest first. The newest entry **is** the version shown beside the logo (`YYYY.MM.N`, date-shaped) — there is no second copy of the number. |
 | `app/static/vendor/` | Third-party JS. Currently one file. Nothing else in the repo is vendored. |
 | `tests/test_validation.py` | Rules, pure. |
 | `tests/test_markdown.py` | The block model, mirroring `app/markdown.py`. The round trip is the gate. |
 | `tests/test_api.py` | Acceptance criteria, via `TestClient` + `tmp_path` db. |
+| `tests/test_ai.py` | The AI suggestions, mirroring `app/ai.py`. Offline — the provider is `httpx.MockTransport` behind the one seam. |
 | `tests/test_issues.py` | The issue reader, mirroring `app/issues.py`. Offline — the hosts are `httpx.MockTransport` behind the one seam. |
+| `tests/test_business_cases.py` | The business cases the team relies on, one test each, end to end through the API: where a project stands, what the rules report, that no date moves by itself, the export round trip, two people in one field, one sprint at a time, and who changed what. **The one test file that mirrors no module** (agreed 2026-12-11) — it cuts across all of them on purpose. A red case here means a change altered what the tool promises; discuss before editing the case. |
 | `tests/test_sprint_review.py` | Sprint script — pure helpers + one `TestModel` run. Offline. |
+| `tests/test_review_dry_run.py` | The year review's dry run — chiefly that the inputs are byte-identical afterwards. |
 | `templates/sprint.md` | The sprint template. **Tracked by git**, unlike `sprints/`. Copied to `sprints/NN.md` on create, and editable in the Sprint tab like a sprint file. |
 | `sprints/NN.md` | One markdown file per fortnight. Gitignored. **The markdown file is the one record** — there is no sprint table and no sidecar store. |
 | `scripts/sprint_review.py` | Post-sprint LLM review. Optional dep, lazy import, CLI only. |
+| `scripts/review_dry_run.py` | Runs the year review over **copies** of a database and a sprint folder, and lists what the page would miscount: status spellings, skipped tables, unknown `@names`, bad splits, unmatched owners. Writes nothing it reads. |
 | `scripts/map_sweep.js` | The map's collision sweep and tree dump. Node, no deps — loads the real `app.js` behind a stub DOM. **The map has no test suite; this is its verification.** It drives the real filters rather than reimplementing them. |
-| `scripts/wire_check.js` | Runs `bindEvents()` behind a stub DOM and names every id the frontend asks for that `index.html` does not define. Node, no deps. |
+| `scripts/wire_check.js` | Runs `bindEvents()` behind a stub DOM and names every id the frontend asks for that `index.html` does not define, and every id the code fires `change` on that no handler listens to (the hidden `#project-goal` the Goal boxes write). Node, no deps. |
 | `scripts/css_check.js` | The `[hidden]`-versus-`display` trap, a `var()` with neither definition nor fallback, a rule for an id nothing creates, brace balance. Node, no deps. |
-| `scripts/lock_check.js` | Two people in one sprint file: which node a hold names, what a locked one refuses, what a save owes as cells rather than blocks, a remote cell write merging into a grid being typed in, which edits `Ctrl+Z` can take back without writing over somebody else's, and what a Total row refuses. Loads both frontend files in one scope behind a stub DOM. Node, no deps. |
+| `scripts/lock_check.js` | Two people in one sprint file: which node a hold names, what a locked one refuses, what a save owes as cells rather than blocks, a remote cell write merging into a grid being typed in, which edits `Ctrl+Z` can take back without writing over somebody else's, what a Total row refuses, and a templated goal writing back what it read without losing what is being typed. Loads both frontend files in one scope behind a stub DOM. Node, no deps. |
+| `scripts/blame_check.js` | The hover tip `drawBlame` writes from `/api/blame`: a project with no history shows none on the fields `index.html` reuses, a late read's answer is dropped, a field's own hint is never taken. Loads both frontend files behind a stub DOM and answers each read when the check says. Node, no deps. |
 | `Dockerfile`, `compose.yaml`, `.env.example` | How it is served to the team. One worker — the connection registry is process memory. Three mounts: `data/`, `sprints/`, `templates/`, each irreplaceable for its own reason — all three are directories, because a save renames over its target and `rename` onto a single-file bind mount is `EBUSY`. |
 | `.design/*.dc.html` | The UI as artboards, plus `canvas.json`. Source only; the published canvas beside them is gitignored. |
 | `data/roadmap.db` | The dataset. Gitignored. Backups — `init_db`'s and hand-made ones — go in `data/backups/`, never beside the live file. |
@@ -151,7 +161,7 @@ numbering, and decisions-first. A new `*_check.js` joins it by existing.
 
 **Keep this shape.** Extend an existing module rather than adding a file; propose
 a structure change before adding anything top-level. Test files mirror the module
-they cover — a new rule is tested in `test_validation.py`, not a new file.
+they cover — a new rule is tested in `test_validation.py`, not a new file. A new business case — a promise the team relies on, not a rule — goes in `test_business_cases.py`.
 
 Two placement rules that are easy to get wrong:
 
@@ -175,9 +185,11 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    The "move the later items too?" banner (PROMPT.md amendment 12) is the same
    footing: it lists every date it would write and moves nothing until Move.
 2. **Write-time refusals are for malformed data only, never for scheduling
-   opinions.** There are exactly two: a dependency cycle (409) and a sprint file
-   overlapping one on disk (409). Both refuse to *write* something bad; neither
-   repairs something good.
+   opinions.** There are exactly three: a dependency cycle (409), a sprint file
+   overlapping one on disk (409), and — *added 2026-12-08, PROMPT.md amendment
+   15* — a committed date moved without a reason (422 `needs_reason`). Each
+   refuses to *write* something missing or bad; none repairs something good, and
+   the third accepts any date at all once the sentence is there.
 3. **Weeks and points are entered independently.** Neither derives the other.
 4. **Deliverables are planning units, not tasks.** Name + description + a `done`
    tick. No estimate, no assignee, no dates, no history. Charts may *draw* the
@@ -188,9 +200,10 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    someone presses the button.
 
    **`kind` is a label of the same family as `tier`** *(added 2026-09-03)* —
-   `research`, `new`, `enhancement`, `feature`, `fix`, `migration`, `''`. The
-   list may gain a word (`db.KINDS`, no `CHECK`); it is not meant to grow into a
-   status enum.
+   `research`, `new`, `enhancement`, `feature`, `fix`, `migration`, `''` are
+   the baseline (`db.KINDS`, no `CHECK`); since 2026-12-08 the team may type any
+   other word, picked like a track (PROMPT.md amendment 14). That a free word
+   can be misused as a status was accepted knowingly; what still holds is below.
    Nothing derives from it: no
    rule, no stage, no date, no default. Nothing sums points across it — that is
    the points-per-day constant the capacity design forbids. And it describes the
@@ -313,8 +326,9 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    Also: `templates/sprint.md` is not snapshotted (git is its history); a restore
    is a write and logs itself; nothing is ever listed across files, because that
    is the activity feed still refused. Capped by `MASTERMIND_SPRINT_KEEP` per file
-   (default 50, `0` unlimited), coalesced to one snapshot per file per ten minutes
-   per author.
+   (default 50, `0` unlimited), coalesced to one snapshot per file per ten minutes,
+   whoever is saving *(per author until 2026-12-11, when two people in one file
+   filled the cap within a minute; PROMPT.md amendment 9)*.
 
    **Narrowed a sixth time 2026-10-27 — a project names who answers for it, and
    a phase can raise a challenge.** `project.owner` is free text for management
@@ -325,6 +339,22 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    owner** (no filter, grouping, total or "my projects"); **no severity or
    resolved tick**; and **no chart reads who raised a challenge** — amendment 8's
    "no chart reads a version row" holds. Both travel in `/api/export`.
+
+   **Widened 2026-12-08 — a date change carries why.** `item_version.reason`
+   is required for a committed date (amendment 15); `phase` and `milestone` gain
+   a **baseline** that is never overwritten except by an explicit, reasoned
+   reset, and an **actual** date set by the tick. Nothing derives from any of
+   it, and there is **no role** — anybody can do each thing with a reason.
+
+   **Narrowed again 2026-12-08 — a year in review, per team and per person.**
+   One hidden page (`#/review/<team|handle>/<year>`, in no menu, no key) counts
+   what each person owned and did and what the team delivered, derived on read
+   from the plan, the sprint files and the reasons in `item_version`. PROMPT.md
+   amendment 16 carries the rules and the argument. The lines: **nothing is
+   stored**, **nothing outside the page reads a review figure**, **nothing
+   remembers who looks**, and a PIC share is **text in the cell**, never a
+   column. Its AI box is the one outbound call the app makes besides Issues —
+   off unless `OPENAI_API_KEY` is set, and it sends the page's figures.
 
    **A readout is not a notification, and the difference is memory.** The overdue
    bell (`GET /api/late`) counts what is past its date, derived on read from the
@@ -353,7 +383,8 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    the recovery hatch, unreachable from inside a gate that is broken;
    `MASTERMIND_PUBLIC` decides whether the Sign-in page is itself gated, and as a
    column it could lock away the page that edits it. The AI provider key stays
-   environment-only too — it belongs to a CLI script with no page.
+   environment-only too — `OPENAI_API_KEY`, read by the CLI script and by the
+   review page's AI box, never a column.
 8. **Still not to be built without asking** (PROMPT.md Phase 2): sprint generation
    from a project's date range, `sprint_goal` as a column, allocating deliverables
    into sprints against velocity, the delivery forecast. And **nothing sums points
@@ -365,6 +396,11 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    knows nothing about points. The lines: **nothing reads a Total cell** (no rule,
    warning, chart or readout; a velocity warning is not built and needs its own
    decision), and **no total crosses files**.
+
+   **The year review is the one exception to both** *(2026-12-08, PROMPT.md
+   amendment 16)*: it sums done sprint rows across a calendar year, per person.
+   A look back that nothing plans from — no capacity, forecast or velocity
+   warning may read it, and that is the line to hold.
 
 ## How a change lands
 
@@ -403,7 +439,33 @@ requester comes back to each with its context forgotten. Claude does the review.
   untouched, because their colours are data** — the split is marked in
   `style.css` and the test is whether a colour *means* something about the data.
 - Python is `snake_case`; the JS follows JS convention (camelCase).
+- **Every change a user can see gets a line in `app/static/releases.json`**,
+  in user words — under a new `YYYY.MM.N` entry when it ships. A change whose use
+  is not obvious also gets a `?` tip where it lives; one that is new *and* not
+  obvious gets a "New" callout in `NEW_HINTS` (`app.js`), which expires by itself
+  two releases later. What a browser has seen stays in that browser — never a
+  row, because that is "new since you last looked".
 - **Answer questions before changing code — ask for confirmation before editing.**
+- **A new feature runs in three steps** *(added 2026-12-11, at the requester's
+  instruction — the reason is the requester's time, not process for its own
+  sake).*
+  1. **Requirements, one question at a time.** Each question is customised to
+     the feature, and says in a line where an answer would clash with logic
+     already built (a rule, a stage, a non-negotiable, another open PR) before
+     the requester picks. No batch of questions, no survey of options not asked
+     about.
+  2. **Then build alone until there is visual evidence** — a screenshot or a
+     demo of it working. Build, test, run the checks and capture it, without
+     progress reports. A backend-only change is shown where its effect appears
+     on the page. Stop only if something found
+     while building contradicts an agreed answer — one short question, not a
+     guess. The blast-radius rule below still applies, but a conflict flagged
+     and answered in step 1 is already discussed.
+  3. **Report once, short, visuals first.** The screenshot or demo opens the
+     report; then what was built, the check results, and at most a short list of
+     side issues at the end.
+     Name a PR by what it does, with its number in brackets — never the number
+     alone. Pushing and merging still wait for the requester's word.
 - **Once a design is agreed, how far to go alone depends on the blast radius.**
   *(added 2026-12-02, at the requester's instruction.)* If the change only
   *adds* — a new readout, a new offer, a new function, a new element — and no
@@ -433,7 +495,7 @@ requester comes back to each with its context forgotten. Claude does the review.
   attribute** unless a `[hidden]` guard sits beside it — a class setting `display`
   outranks the UA sheet's `[hidden]`. Nine features have been broken invisibly by
   it. Run `node scripts\css_check.js`.
-- Those two scripts plus `lock_check.js` and `map_sweep.js` are the **only**
+- Those two scripts plus `lock_check.js`, `blame_check.js` and `map_sweep.js` are the **only**
   automated reading of the frontend there is. After them, look at the page.
 - **No test may reach the real `sprints/`, `templates/sprint.md` or
   `data/roadmap.db`.** Point the module-level paths at `tmp_path`.

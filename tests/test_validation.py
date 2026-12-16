@@ -23,6 +23,7 @@ from app.validation import (
     days_late,
     last_open_milestone_date,
     overdue_items,
+    phases_late,
     phases_ready_to_close,
     project_effort_points,
     completion_fraction,
@@ -1058,6 +1059,25 @@ def test_v6_skips_an_unscheduled_phase():
     assert check_phase_overdue(phase, AFTER) is None
 
 
+def test_phases_late_counts_what_v6_finds_and_nothing_else():
+    # Phase 1 ran past its end while phase 2 is under way: the project's rung
+    # is still `active`, and this is the count shown beside it.
+    first = {**make_phase(1, "Design", start="2026-01-05", weeks=4), "status": "in_progress"}
+    second = {**make_phase(2, "Build", start="2026-02-02", weeks=12), "status": "planned"}
+    today = date(2026, 3, 1)
+    assert phases_late([first, second], today) == 1
+    # Never started counts the same once its end has passed; done never does;
+    # unscheduled never does -- V6's own boundaries, asked rather than copied.
+    assert phases_late([{**first, "status": "planned"}, second], today) == 1
+    assert phases_late([{**first, "status": "done"}, second], today) == 0
+    assert phases_late([{**first, "start_date": ""}, second], today) == 0
+    # One day past counts; the end day itself does not.
+    end = date(2026, 2, 2)
+    assert phases_late([first], end) == 0
+    assert phases_late([first], date(2026, 2, 3)) == 1
+    assert phases_late([], today) == 0
+
+
 def test_v7_fires_when_a_done_phase_names_nothing():
     phase = {**make_phase(1, "Design"), "status": "done"}
     warning = check_phase_done_without_deliverables(phase, [])
@@ -1838,3 +1858,424 @@ def test_open_phases_are_listed_once_every_checkpoint_is_reached():
     assert [row["id"] for row in left] == [2, 3]
     # Phase 3 names nothing, so closing it would raise V7.
     assert [row["unnamed"] for row in left] == [False, True]
+
+
+# --- commitments: reasons, baselines, actual dates (amendment 15) ------------
+
+from app.validation import (  # noqa: E402 -- grouped with the tests that use them
+    actual_on_close,
+    baseline_fill,
+    crosses_commitment,
+    date_variance,
+    phase_due,
+    reason_needed_for,
+    uncommit_needs_reason,
+)
+
+DATED_PHASE = {"start_date": "2026-01-05", "duration_weeks": 2}
+
+
+def test_an_idea_moves_its_dates_without_a_reason():
+    assert reason_needed_for("phase", "idea", DATED_PHASE,
+                             {"start_date": "2026-02-02"}) == []
+
+
+def test_a_committed_date_change_needs_a_reason():
+    for stage in ("planned", "active", "done"):
+        assert reason_needed_for("phase", stage, DATED_PHASE,
+                                 {"start_date": "2026-02-02"}) == ["start_date"]
+    assert reason_needed_for("phase", "planned", DATED_PHASE,
+                             {"duration_weeks": 3}) == ["duration_weeks"]
+    # Clearing a promised date is a change too.
+    assert reason_needed_for("milestone", "planned", {"target_date": "2026-03-02"},
+                             {"target_date": ""}) == ["target_date"]
+
+
+def test_a_first_date_or_an_unchanged_one_needs_no_reason():
+    undated = {"start_date": "", "duration_weeks": 2}
+    assert reason_needed_for("phase", "planned", undated,
+                             {"start_date": "2026-02-02"}) == []
+    # Weeks on an undated phase move no date anybody could see.
+    assert reason_needed_for("phase", "planned", undated, {"duration_weeks": 5}) == []
+    # 2 and 2.0 are the same value in two shapes.
+    assert reason_needed_for("phase", "planned", DATED_PHASE,
+                             {"duration_weeks": 2.0, "name": "x"}) == []
+
+
+def test_uncommitting_needs_a_reason_and_both_crossings_are_seen():
+    assert uncommit_needs_reason("planned", "idea")
+    assert not uncommit_needs_reason("idea", "planned")
+    assert crosses_commitment("idea", "planned")
+    assert crosses_commitment("active", "idea")
+    assert not crosses_commitment("planned", "active")
+
+
+def test_the_baseline_is_the_promise_before_the_first_change():
+    after = {**DATED_PHASE, "start_date": "2026-02-02"}
+    assert baseline_fill("phase", "planned", DATED_PHASE, after) == {
+        "baseline_start": "2026-01-05", "baseline_end": "2026-01-16"}
+
+
+def test_an_undated_row_is_promised_the_date_it_is_given():
+    before = {"target_date": ""}
+    assert baseline_fill("milestone", "planned", before, {"target_date": "2026-03-02"}) \
+        == {"baseline_target": "2026-03-02"}
+
+
+def test_a_baseline_is_never_overwritten_and_an_idea_promises_nothing():
+    promised = {**DATED_PHASE, "baseline_end": "2026-01-16"}
+    assert baseline_fill("phase", "planned", promised, {**promised, "duration_weeks": 4}) == {}
+    assert baseline_fill("phase", "idea", DATED_PHASE, DATED_PHASE) == {}
+
+
+def test_a_phase_is_due_on_its_last_working_day():
+    # Two weeks from Monday 5 Jan end on Monday 19 Jan, exclusive: due Friday 16.
+    assert phase_due(DATED_PHASE) == date(2026, 1, 16)
+    assert phase_due({"start_date": "", "duration_weeks": 2}) is None
+
+
+def test_closing_writes_today_and_reopening_clears_it():
+    today = date(2026, 3, 4)
+    assert actual_on_close(False, True, "", today) == "2026-03-04"
+    # A corrected date is kept through a re-save of the tick.
+    assert actual_on_close(False, True, "2026-03-01", today) == "2026-03-01"
+    assert actual_on_close(True, False, "2026-03-01", today) == ""
+    assert actual_on_close(True, True, "2026-03-01", today) is None
+
+
+def test_variance_reads_slip_and_lateness_against_the_promise():
+    assert date_variance("2026-01-16", "2026-01-23", "2026-01-20") == {"slip": 7, "late": 4}
+    assert date_variance("2026-01-16", "2026-01-16", "2026-01-14") == {"slip": 0, "late": -2}
+    assert date_variance("", "2026-01-16", "2026-01-14") == {"slip": None, "late": None}
+    assert date_variance("2026-01-16", "2026-01-16", "") == {"slip": 0, "late": None}
+
+
+# --- the year review (PROMPT.md amendment 16) ----------------------------------
+
+from app.validation import (  # noqa: E402 -- grouped with the tests that use them
+    REVIEW_INTERRUPT,
+    REVIEW_PLATFORM,
+    REVIEW_PRODUCT,
+    delivery_tally,
+    days_moved,
+    owned_by,
+    parse_hours,
+    parse_points,
+    pic_split,
+    project_delivery,
+    project_in_year,
+    promise_check,
+    quarter_goal_tally,
+    review_section,
+    review_work,
+    sprint_year,
+)
+
+
+def test_finished_counts_as_done():
+    assert task_state("Finished") == "done"
+    assert task_state(" finished ") == "done"
+
+
+def test_no_percentages_is_an_equal_split():
+    split = pic_split("@QingHao @Bernard", ["QingHao", "Bernard"])
+    assert split == {"shares": {"QingHao": 0.5, "Bernard": 0.5}, "problem": ""}
+
+
+def test_a_written_split_is_read_after_each_name():
+    split = pic_split("@QingHao 60% @Bernard 40%", ["QingHao", "Bernard"])
+    assert split["problem"] == ""
+    assert split["shares"] == {"QingHao": 0.6, "Bernard": 0.4}
+
+
+def test_a_split_that_does_not_add_up_to_100_is_a_problem_not_a_guess():
+    split = pic_split("@QingHao 70% @Bernard 70%", ["QingHao", "Bernard"])
+    assert split["shares"] == {}
+    assert "140%" in split["problem"]
+    assert "100%" in split["problem"]
+
+
+def test_one_name_with_less_than_everything_is_a_problem():
+    assert pic_split("@QingHao 50%", ["QingHao"])["problem"]
+    assert pic_split("@QingHao 100%", ["QingHao"])["shares"] == {"QingHao": 1.0}
+
+
+def test_a_share_on_only_some_names_is_a_problem():
+    split = pic_split("@QingHao 60% @Bernard", ["QingHao", "Bernard"])
+    assert "@Bernard" in split["problem"]
+
+
+def test_a_share_written_before_any_name_is_a_problem():
+    assert pic_split("60% @QingHao 40% @Bernard", ["QingHao", "Bernard"])["problem"]
+
+
+def test_rounding_to_a_third_still_adds_up():
+    split = pic_split("@A 33.33% @B 33.33% @C 33.34%", ["A", "B", "C"])
+    assert split["problem"] == ""
+
+
+def test_a_shorter_handle_is_not_found_inside_a_longer_one():
+    split = pic_split("@Bernard 30% @Bern 70%", ["Bern", "Bernard"])
+    assert split["shares"] == {"Bernard": 0.3, "Bern": 0.7}
+
+
+def test_section_kind_is_read_off_the_heading():
+    assert review_section("3. Product Work") == REVIEW_PRODUCT
+    assert review_section("4. Enablement / Platform Work") == REVIEW_PLATFORM
+    assert review_section("5. Unplanned / Interrupt Work") == REVIEW_INTERRUPT
+    assert review_section("") == REVIEW_PRODUCT
+
+
+@pytest.mark.parametrize("text, hours", [
+    ("2h", 2.0), ("1.5 hours", 1.5), ("90 min", 1.5), ("1h 30m", 1.5), ("3", 3.0),
+    ("", None), ("1d", None), ("a while", None),
+])
+def test_actual_time_reads_hours_and_minutes_but_never_invents_a_day(text, hours):
+    assert parse_hours(text) == hours
+
+
+def test_points_read_the_first_number():
+    assert parse_points("5") == 5.0
+    assert parse_points("3.5 SP") == 3.5
+    assert parse_points("") is None
+
+
+def test_a_sprint_belongs_to_the_year_it_ends_in():
+    assert sprint_year({"start": "2025-12-22", "end": "2026-01-05"}) == 2026
+    assert sprint_year(None) is None
+
+
+def review_row(**fields):
+    row = {"kind": REVIEW_PRODUCT, "task": "Task", "pic": "@A", "pic_handles": ["A"],
+           "reviewers": [], "points": "4", "status": "Done", "time": "",
+           "project_id": None, "block": 1, "row": 0}
+    row.update(fields)
+    return row
+
+
+def sprint(number, end, *rows):
+    return {"number": number, "name": f"{number:02d}.md",
+            "window": {"start": "2026-01-01", "end": end}, "rows": list(rows)}
+
+
+def test_sp_counts_only_on_done_rows_and_goes_to_the_pic_at_its_share():
+    figures = review_work([sprint(1, "2026-01-15",
+                                  review_row(pic="@A 75% @B 25%", pic_handles=["A", "B"]),
+                                  review_row(status="Development"))], 2026)
+    assert figures["people"]["A"]["product"] == {"sp": 3.0, "items": 1}
+    assert figures["people"]["B"]["product"] == {"sp": 1.0, "items": 1}
+    assert figures["team"]["product"] == {"sp": 4.0, "items": 1}
+
+
+def test_a_reviewer_gets_review_credit_never_sp():
+    figures = review_work([sprint(1, "2026-01-15", review_row(reviewers=["R"]))], 2026,
+                          review_credit=2)
+    assert figures["people"]["R"]["reviews"] == {"count": 1, "credit": 2.0}
+    assert figures["people"]["R"]["product"]["sp"] == 0
+
+
+def test_a_row_with_a_bad_split_counts_for_nobody_and_is_listed():
+    figures = review_work([sprint(1, "2026-01-15",
+                                  review_row(pic="@A 70% @B 70%", pic_handles=["A", "B"]))],
+                          2026)
+    assert figures["team"]["product"]["sp"] == 0
+    assert figures["people"] == {}
+    assert figures["problems"][0]["handles"] == ["A", "B"]
+
+
+def test_a_done_row_naming_nobody_known_is_listed_too():
+    figures = review_work([sprint(1, "2026-01-15",
+                                  review_row(pic="Bob", pic_handles=[]))], 2026)
+    assert "Bob" in figures["problems"][0]["problem"]
+
+
+def test_interrupts_count_without_a_status_and_keep_unreadable_time_as_an_item():
+    figures = review_work([sprint(1, "2026-01-15",
+                                  review_row(kind=REVIEW_INTERRUPT, status="", time="2h"),
+                                  review_row(kind=REVIEW_INTERRUPT, status="", time="1d"))],
+                          2026)
+    box = figures["people"]["A"]["interrupts"]
+    assert (box["items"], box["hours"], box["no_time"]) == (2, 2.0, 1)
+
+
+def test_platform_work_is_kept_apart_from_product():
+    figures = review_work([sprint(1, "2026-01-15", review_row(kind=REVIEW_PLATFORM))], 2026)
+    assert figures["people"]["A"]["platform"]["sp"] == 4.0
+    assert figures["people"]["A"]["product"]["sp"] == 0
+    assert figures["people"]["A"]["per_sprint"] == [
+        {"number": 1, "product": 0, "platform": 4.0}]
+
+
+def test_other_years_and_undated_sprints_are_left_out():
+    undated = {"number": 3, "name": "03.md", "window": None, "rows": [review_row()]}
+    figures = review_work([sprint(1, "2025-12-20", review_row()), undated], 2026)
+    assert figures["team"]["product"]["sp"] == 0
+    assert figures["undated"] == [{"number": 3, "name": "03.md"}]
+
+
+def test_linked_rows_are_grouped_by_project():
+    figures = review_work([sprint(1, "2026-01-15", review_row(project_id=7),
+                                  review_row(project_id=7), review_row())], 2026)
+    assert figures["people"]["A"]["projects"] == [{"project_id": 7, "items": 2, "sp": 8.0}]
+    assert figures["people"]["A"]["unlinked"] == {"items": 1, "sp": 4.0}
+
+
+def test_owner_matches_handle_or_display_name_however_written():
+    assert owned_by("@QingHao", "QingHao")
+    assert owned_by("qinghao / Bernard", "Bernard")
+    assert owned_by("Qing  Hao", "QingHao", "Qing Hao")
+    assert not owned_by("QingHaoX", "QingHao")
+
+
+def test_delivery_is_the_last_checkpoint_reached_against_the_promise():
+    found = project_delivery([
+        {"achieved": 1, "achieved_on": "2026-03-10", "target_date": "2026-03-01",
+         "baseline_target": "2026-03-05"},
+        {"achieved": 1, "achieved_on": "2026-03-14", "target_date": "2026-03-10",
+         "baseline_target": "2026-03-05"},
+    ])
+    assert found == {"delivered": True, "on": "2026-03-14", "late": 9, "against": "promise"}
+
+
+def test_without_a_promise_delivery_is_compared_with_the_plan_and_says_so():
+    found = project_delivery([{"achieved": 1, "achieved_on": "2026-03-10",
+                               "target_date": "2026-03-12", "baseline_target": ""}])
+    assert (found["late"], found["against"]) == (-2, "plan")
+
+
+def test_a_project_reached_before_days_were_recorded_has_no_day_rather_than_a_guess():
+    found = project_delivery([{"achieved": 1, "achieved_on": "", "target_date": "2026-03-12"}])
+    assert found["delivered"] is True and found["on"] == ""
+
+
+def test_a_project_with_no_checkpoints_is_never_delivered():
+    assert project_delivery([])["delivered"] is False
+
+
+def test_which_projects_belong_to_a_year():
+    base = {"stage": "active", "delivered_on": "", "start": "", "end": ""}
+    assert project_in_year({**base, "delivered_on": "2026-02-01"}, 2026, "2027-01-01")
+    assert not project_in_year({**base, "delivered_on": "2025-12-01",
+                                "start": "2025-06-01", "end": "2026-02-01"}, 2026, "2026-06-01")
+    assert project_in_year({**base, "start": "2025-11-01", "end": "2026-02-01"}, 2026, "2026-06-01")
+    assert project_in_year(base, 2026, "2026-06-01")
+    assert not project_in_year(base, 2025, "2026-06-01")
+    assert not project_in_year({**base, "stage": "idea"}, 2026, "2026-06-01")
+
+
+def test_promise_check_and_tally():
+    assert promise_check("", "", "2026-01-01") == {"late": None, "against": ""}
+    tally = delivery_tally([{"late": 3}, {"late": 0}, {"late": -2}, {"late": None}])
+    assert tally == {"count": 4, "on_time": 2, "late": 1, "unknown": 1, "avg_late_days": 3}
+
+
+def test_quarter_goals_of_the_year_only():
+    goals = [{"period": "2026-Q1", "goal": "Ship", "achieved": 1},
+             {"period": "2026-Q2", "goal": "Grow", "achieved": 0},
+             {"period": "2026-Q3", "goal": "", "achieved": 0},
+             {"period": "2025-Q4", "goal": "Old", "achieved": 1}]
+    assert quarter_goal_tally(goals, 2026) == {"set": 2, "achieved": 1, "missed": ["2026-Q2"]}
+
+
+def test_days_moved_by_a_logged_change():
+    assert days_moved("target_date", "2026-01-01", "2026-01-08") == 7
+    assert days_moved("duration_weeks", "4", "6") == 14
+    # The column is REAL, so the log holds "3.0" -- the shape it really arrives in.
+    assert days_moved("duration_weeks", "2.0", "3.0") == 7
+    assert days_moved("duration_weeks", "2.0", "2.5") == 4
+    assert days_moved("baseline", "", "reset") is None
+
+
+# --- follow-ups from the review of #8, 2026-12-11 ------------------------------
+
+from app.validation import (  # noqa: E402 -- grouped with the tests that use them
+    FOLLOWED_MARK,
+    is_followed_reason,
+    strip_followed_mark,
+)
+
+TODAY_DAY = date(2026, 12, 11)
+
+
+def test_an_actual_date_other_than_today_needs_a_reason_on_a_committed_project():
+    closed = {"status": "done", "delivered_on": "2026-12-11"}
+    # The tick's own value -- today -- is not a claim anybody has to explain.
+    assert reason_needed_for("phase", "active", {"delivered_on": ""},
+                             {"delivered_on": "2026-12-11"}, TODAY_DAY) == []
+    # Back-dating at the tick, correcting it after, and clearing it all are.
+    assert reason_needed_for("phase", "active", {"delivered_on": ""},
+                             {"delivered_on": "2026-12-01"}, TODAY_DAY) == ["delivered_on"]
+    assert reason_needed_for("phase", "active", closed,
+                             {"delivered_on": "2026-12-01"}, TODAY_DAY) == ["delivered_on"]
+    assert reason_needed_for("milestone", "planned", {"achieved_on": "2026-12-01"},
+                             {"achieved_on": ""}, TODAY_DAY) == ["achieved_on"]
+    # An idea promised nothing, and an unchanged value moved nothing.
+    assert reason_needed_for("phase", "idea", closed,
+                             {"delivered_on": "2026-12-01"}, TODAY_DAY) == []
+    assert reason_needed_for("phase", "active", closed,
+                             {"delivered_on": "2026-12-11"}, TODAY_DAY) == []
+
+
+def test_the_follow_mark_is_the_servers_alone():
+    assert is_followed_reason(f"{FOLLOWED_MARK}Moved with \u201cBuild\u201d")
+    assert not is_followed_reason("Moved with \u201cBuild\u201d")
+    # Typed by a person, it comes off.
+    assert strip_followed_mark(f"  {FOLLOWED_MARK}{FOLLOWED_MARK}Vendor late ") == "Vendor late"
+
+
+# --- the year review reads headers and headings as written (review of #8) ------
+
+from app.validation import (  # noqa: E402 -- grouped with the tests that use them
+    column_name,
+    heading_chain,
+    review_kind,
+    reversed_changes,
+)
+
+
+def test_headers_read_through_emphasis_and_plurals():
+    assert column_name("**PIC**") == "pic"
+    assert column_name("PIC(s)") == "pic"
+    assert column_name(" Reviewer(s) ") == "reviewer"
+    assert column_name("`Status`") == "status"
+    assert column_name("Actual   Time") == "actual time"
+
+
+def test_a_sub_heading_inherits_the_kind_of_the_section_it_sits_in():
+    assert review_kind(["4. Enablement / Platform Work", "Carry-over"]) == REVIEW_PLATFORM
+    assert review_kind(["5. Unplanned / Interrupt Work", "Week 2"]) == REVIEW_INTERRUPT
+    # A sub-heading that names a kind decides for its own tables.
+    assert review_kind(["3. Product Work", "Platform chores"]) == REVIEW_PLATFORM
+    assert review_kind([]) == REVIEW_PRODUCT
+
+
+def test_a_heading_closes_the_ones_at_its_own_level_and_deeper():
+    chain = heading_chain([], 2, "4. Platform")
+    chain = heading_chain(chain, 3, "Carry-over")
+    assert chain == [(2, "4. Platform"), (3, "Carry-over")]
+    assert heading_chain(chain, 2, "5. Unplanned") == [(2, "5. Unplanned")]
+    assert heading_chain(chain, 3, "Other") == [(2, "4. Platform"), (3, "Other")]
+
+
+def version(id_, field, old, new, entity="phase", entity_id=1):
+    return {"id": id_, "entity": entity, "entity_id": entity_id, "field": field,
+            "old_value": old, "new_value": new}
+
+
+def test_a_change_and_its_undo_cancel_out():
+    rows = [version(1, "start_date", "2026-01-05", "2026-01-12"),
+            version(2, "start_date", "2026-01-12", "2026-01-05")]
+    assert reversed_changes(rows) == {1, 2}
+
+
+def test_only_the_next_change_can_undo_one():
+    rows = [version(1, "start_date", "A", "B"),
+            version(2, "start_date", "B", "C"),
+            version(3, "start_date", "C", "B"),   # undoes 2, not 1
+            version(4, "start_date", "B", "D")]
+    assert reversed_changes(rows) == {2, 3}
+    # Another row, or another field, never pairs.
+    assert reversed_changes([version(1, "start_date", "A", "B"),
+                             version(2, "start_date", "B", "A", entity_id=2)]) == set()
+    assert reversed_changes([version(1, "start_date", "A", "B"),
+                             version(2, "target_date", "B", "A")]) == set()

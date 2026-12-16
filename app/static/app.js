@@ -126,6 +126,25 @@ const KIND_LEGEND = [
   ["", "nobody has said yet"],
 ];
 
+// **Kinds are open since amendment 14**: the six above are the baseline every
+// picker offers, and any other word the team types is a kind the way a new
+// track is. These three read a kind nobody wrote a label for -- the word itself
+// is the label, and its first four letters are the tag, which `kindTagWidth`
+// measures from the glyphs so an unfamiliar word cannot arrive too narrow.
+const kindLabel = (kind) => KIND_LABEL[kind || ""] ?? kind;
+const kindTag = (kind) => KIND_TAG[kind || ""]
+  ?? String(kind).replace(/\s+/g, "").slice(0, 4);
+// Every kind worth a chip, a readout cell or a key row: the baseline in its
+// order, then whatever else the projects carry, alphabetically, then
+// unclassified last -- the absence of a decision sorts after every decision.
+function kindsInUse(projects) {
+  const baseline = KIND_ORDER.filter(Boolean);
+  const added = [...new Set(projects.map((project) => project.kind || ""))]
+    .filter((kind) => kind && !baseline.includes(kind))
+    .sort((a, b) => a.localeCompare(b));
+  return [...baseline, ...added, ""];
+}
+
 // The rungs the map's Status chips switch, in the ladder's order.
 //
 // **Five of the seven, and the two that are missing are the decision here.**
@@ -219,6 +238,10 @@ let state = {
   // no cache here to invalidate -- `refreshView` asks the hosts again on every
   // visit to the tab. `enabled` comes from `/api/issues/config` at boot and is
   // what unhides the tab; with the feature off nothing below ever runs.
+  // The year review (PROMPT.md amendment 16): which year and whose, and the last
+  // answer. Held only to draw; every visit asks again, because the figures are
+  // derived from files edited outside the app.
+  review: { subject: "team", year: new Date().getFullYear(), data: null, ai: null, asked: 0 },
   issues: {
     enabled: false, repos: [], rows: [], counts: [], errors: [],
     state: "open", filter: "", loading: false, changes: [],
@@ -248,6 +271,14 @@ let state = {
   },
   currentProjectId: null,
   plan: null,
+  // The Goal's boxes as last drawn, so a box's change can rewrite the whole
+  // goal from all of them. See `renderGoalParts`.
+  goalBoxes: [],
+  // A refused Goal save's typed boxes, put back by the next draw. See
+  // `keepGoalDraft`.
+  goalDraft: null,
+  // `releases.json`, newest first. See `loadReleases`.
+  releases: [],
   portfolio: null,
   graph: null,
   settings: null,
@@ -303,10 +334,12 @@ let state = {
   // work by default would lose it. Survives re-renders and tab switches but not
   // a reload, same as the timeline mode: it is a way of looking, not a setting.
   mapTiers: new Set(TIER_ORDER),
-  // Which kinds the map draws, on the same terms as the tiers: everything to
-  // start with, kept across re-renders and tab switches, gone on a reload. A
-  // way of looking, not a setting.
-  mapKinds: new Set(KIND_ORDER),
+  // Which kinds the map **hides**, kept across re-renders and tab switches, gone
+  // on a reload. A way of looking, not a setting. Held as the hidden ones rather
+  // than the shown ones (as `mapTiers` is) since kinds went open in amendment
+  // 14: a kind somebody types after the page loaded must start out drawn, and a
+  // set of shown kinds would have hidden it by never having heard of it.
+  mapKindsHidden: new Set(),
   // Which rungs of the ladder the map draws, holding the ones **shown** exactly
   // as `mapTiers` does -- but starting on one rung rather than on all of them.
   // The argument for the exception is on `MAP_STAGE_DEFAULT`, and the reason
@@ -530,6 +563,88 @@ function goToSignIn() {
   location.href = "/auth/signin?next=" + encodeURIComponent(here);
 }
 
+// --- asking why a promise moved (amendment 15) ---------------------------------
+//
+// One dialog for every write the server refuses for want of a reason. Built on
+// first use rather than in index.html, because it belongs to `api()` and not to
+// any one view. Resolves with the reason, or null when cancelled.
+const REASON_WHAT = {
+  start_date: "the start date",
+  duration_weeks: "the weeks (and so the end date)",
+  target_date: "the target date",
+  stage: "taking a committed project back to an idea",
+  shift: "moving the later items",
+  baseline: "resetting the baseline",
+  delivered_on: "the day it was delivered",
+  achieved_on: "the day it was reached",
+};
+let reasonDialog = null;
+
+function askReason(fields) {
+  if (!reasonDialog) {
+    const dialog = element("dialog", "reason-dialog");
+    const form = element("form");
+    form.method = "dialog";
+    const title = element("h3", "reason-title", "Why is this changing?");
+    const what = element("p", "reason-what");
+    const box = element("textarea", "reason-text");
+    box.rows = 3;
+    box.maxLength = 500;
+    box.placeholder = "e.g. Vendor keys arrived late; agreed with Aisha on 3 Feb";
+    const note = element("p", "reason-note",
+      "Saved beside the change and shown on its hover — the plan keeps the promise it moved away from.");
+    const buttons = element("div", "reason-buttons");
+    const cancel = element("button", "btn-ghost", "Cancel");
+    cancel.type = "button";
+    const save = element("button", "btn-primary", "Save with reason");
+    save.type = "submit";
+    buttons.append(cancel, save);
+    form.append(title, what, box, note, buttons);
+    dialog.appendChild(form);
+    document.body.appendChild(dialog);
+    reasonDialog = { dialog, what, box, save, cancel, settle: null, pending: null };
+    box.oninput = () => { save.disabled = !box.value.trim(); };
+    box.onkeydown = (event) => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && box.value.trim()) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (!box.value.trim()) return;
+      dialog.close();
+      reasonDialog.settle(box.value.trim());
+    };
+    cancel.onclick = () => {
+      dialog.close();
+      reasonDialog.settle(null);
+    };
+    // Esc closes a modal dialog on its own; this makes it a cancel.
+    dialog.oncancel = () => reasonDialog.settle(null);
+  }
+  // A second write refused while the dialog is still open -- two quick edits,
+  // or one edit firing `change` twice -- waits for the same answer rather than
+  // replacing the first one's, which would leave that write hanging forever.
+  if (reasonDialog.pending) return reasonDialog.pending;
+  const named = fields.map((field) => REASON_WHAT[field] || field);
+  reasonDialog.what.textContent = named.length
+    ? `This project is committed. You are changing ${named.join(" and ")}.`
+    : "This project is committed.";
+  reasonDialog.box.value = "";
+  reasonDialog.save.disabled = true;
+  reasonDialog.pending = new Promise((resolve) => {
+    reasonDialog.settle = (value) => {
+      if (!reasonDialog.pending) return;
+      reasonDialog.pending = null;
+      resolve(value);
+    };
+    reasonDialog.dialog.showModal();
+    reasonDialog.box.focus();
+  });
+  return reasonDialog.pending;
+}
+
 async function api(path, options = {}) {
   const method = (options.method || "GET").toUpperCase();
   const response = await fetch(path, {
@@ -550,6 +665,24 @@ async function api(path, options = {}) {
     // editor's 409 carries the file's mtime beside its message. So the Error
     // keeps both -- `message` for the callers that only show it, `status` and
     // `detail` for the one that has to act on which failure this was.
+    // Amendment 15: a committed date moves only with a reason. The server says
+    // so with `needs_reason`; this asks once and sends the same write again
+    // with the reason on it, so every control that can move a date -- the
+    // table, a bar dragged on the Portfolio, the project form -- asks the same
+    // way without knowing it has to. Cancelling reads as a 409: nothing was
+    // written, and every caller already answers that by re-reading the truth.
+    if (response.status === 422 && detail && detail.needs_reason
+        && options.body && !options.reasonAsked) {
+      const reason = await askReason(detail.fields || []);
+      if (reason) {
+        const body = { ...JSON.parse(options.body), reason };
+        return api(path, { ...options, body: JSON.stringify(body), reasonAsked: true });
+      }
+      const refused = new Error("Not saved — a committed date moves only with a reason.");
+      refused.status = 409;
+      refused.detail = detail;
+      throw refused;
+    }
     const error = new Error(
       typeof detail === "string" ? detail : detail.error || response.statusText);
     error.status = response.status;
@@ -1796,6 +1929,167 @@ async function loadProjectList() {
   refreshTrackPickers();
 }
 
+// --- what's new ----------------------------------------------------------------
+//
+// Three pieces, and each answers a different question (decided 2026-12-08):
+//
+//   - **The version beside the logo** -- "is this the new build?". It is the
+//     newest entry in `releases.json`, so the notes and the number cannot
+//     disagree. Date-shaped, `YYYY.MM.N`.
+//   - **The release notes it opens** -- "what changed?". A popup that stays open
+//     until a click or the caret goes elsewhere, or Esc.
+//   - **A "New" callout beside a feature** -- "what is this?", the first time
+//     this browser meets it. One per page at a time, and it goes by itself once
+//     two newer releases have shipped, whether or not anybody pressed Got it.
+//
+// **What has been seen lives in this browser and nowhere else.** The server never
+// learns who read what -- that would be "new since you last looked", a row keyed
+// by a person, which non-negotiable 7 refuses. The cost is that a new browser
+// shows the dot and the callouts again, and that is the right cost.
+//
+// Which a change gets (CLAUDE.md, Working style): every visible change a line in
+// `releases.json`; a non-obvious one a `?`; a new and non-obvious one a hint here.
+
+const RELEASE_SEEN_KEY = "roadmap.release-seen";
+const HINTS_SEEN_KEY = "roadmap.hints-seen";
+// A hint shows while its release is among this many newest: its own and the one
+// after it. The second newer release pushes it out -- "two releases later".
+const HINT_RELEASES = 2;
+
+// `version` is the release that introduced it. `anchor` is the element the
+// callout goes in front of; the hint draws only while that element is on screen.
+const NEW_HINTS = [
+  {
+    id: "goal-template",
+    version: "2026.12.1",
+    anchor: "#project-goal-parts",
+    text: "The goal now has a box for each part. The headings come from the "
+      + "project template, and Edit template below the boxes changes them for "
+      + "every project.",
+  },
+];
+
+function readStored(key, fallback) {
+  // Guarded both ways, like the sidebar: storage that is switched off throws,
+  // and the cost of that is a dot that does not remember, never a page that fails.
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : JSON.parse(raw);
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function writeStored(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (_) { /* see readStored */ }
+}
+
+async function loadReleases() {
+  try {
+    const response = await fetch("/static/releases.json", { cache: "no-cache" });
+    state.releases = (await response.json()).releases || [];
+  } catch (_) {
+    state.releases = [];
+  }
+  const newest = state.releases[0];
+  if (!newest) return;
+  $("app-version-text").textContent = newest.version;
+  $("app-version").title = `Mastermind ${newest.version} · what's new`;
+  $("app-version-dot").hidden = readStored(RELEASE_SEEN_KEY, "") === newest.version;
+  $("app-version").hidden = false;
+  drawNewHint();
+}
+
+function renderReleaseNotes() {
+  const body = $("release-notes-body");
+  body.replaceChildren();
+  for (const release of state.releases) {
+    const head = element("h3", null, release.version);
+    if (release.date) head.appendChild(element("small", null, longDate(release.date)));
+    body.appendChild(head);
+    const list = element("ul");
+    for (const change of release.changes || []) {
+      const item = element("li");
+      item.appendChild(element("strong", null, change.title));
+      item.appendChild(document.createTextNode(`: ${change.text}`));
+      if (change.how) item.appendChild(element("span", "release-notes-how", "how-to on the page"));
+      list.appendChild(item);
+    }
+    body.appendChild(list);
+  }
+}
+
+function openReleaseNotes() {
+  const notes = $("release-notes");
+  renderReleaseNotes();
+  const at = $("app-version").getBoundingClientRect();
+  notes.style.top = `${Math.round(at.bottom + 6)}px`;
+  notes.style.left = `${Math.round(Math.max(12, at.left - 8))}px`;
+  notes.hidden = false;
+  $("app-version").setAttribute("aria-expanded", "true");
+  const newest = state.releases[0];
+  if (newest) writeStored(RELEASE_SEEN_KEY, newest.version);
+  $("app-version-dot").hidden = true;
+}
+
+function closeReleaseNotes(returnFocus = false) {
+  if ($("release-notes").hidden) return;
+  $("release-notes").hidden = true;
+  $("app-version").setAttribute("aria-expanded", "false");
+  if (returnFocus) $("app-version").focus();
+}
+
+function bindReleaseNotes() {
+  $("app-version").onclick = () => {
+    if ($("release-notes").hidden) openReleaseNotes();
+    else closeReleaseNotes();
+  };
+  // Not a hover tip: it stays while you read it, and goes when you go elsewhere.
+  const inside = (node) => node
+    && ($("release-notes").contains(node) || $("app-version").contains(node));
+  document.addEventListener("mousedown", (event) => {
+    if (!inside(event.target)) closeReleaseNotes();
+  });
+  document.addEventListener("focusin", (event) => {
+    if (!inside(event.target)) closeReleaseNotes();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("release-notes").hidden) closeReleaseNotes(true);
+  });
+}
+
+// At most one callout on the page: the first hint still current, not yet
+// dismissed in this browser, whose anchor is drawn and visible. Called after a
+// render, because a render is what puts the anchor there.
+function drawNewHint() {
+  for (const old of document.querySelectorAll(".new-hint")) old.remove();
+  const releases = state.releases || [];
+  const current = new Set(releases.slice(0, HINT_RELEASES).map((one) => one.version));
+  const seen = new Set(readStored(HINTS_SEEN_KEY, []));
+  for (const hint of NEW_HINTS) {
+    if (!current.has(hint.version) || seen.has(hint.id)) continue;
+    const anchor = document.querySelector(hint.anchor);
+    if (!anchor || !anchor.isConnected || anchor.offsetParent === null) continue;
+    const box = element("div", "new-hint");
+    box.appendChild(element("span", "new-hint-tag", "New"));
+    box.appendChild(element("span", "new-hint-text", hint.text));
+    const done = element("button", "btn-ghost", "Got it");
+    done.type = "button";
+    // Out of the Tab order, so Tab still walks from one box to the next.
+    done.tabIndex = -1;
+    done.onclick = () => {
+      writeStored(HINTS_SEEN_KEY, [...seen, hint.id]);
+      box.remove();
+      drawNewHint();
+    };
+    box.appendChild(done);
+    anchor.before(box);
+    return;
+  }
+}
+
 // Whether the sidebar is folded to its icon rail. **In `localStorage`, not in
 // `state`**, which is the one place this app keeps a way of looking across a
 // reload: the standing `mapTiers` and `timelineMode` have is "gone on reload",
@@ -1860,6 +2154,9 @@ let rememberedSprint = null;
 let routedSprint = null;
 
 function saveSession() {
+  // The review is a hidden page: a bare URL must not reopen it for whoever used
+  // this browser last, so it is never what the session remembers.
+  if (state.view === "review") return;
   try {
     localStorage.setItem(SESSION_KEY, JSON.stringify({
       view: state.view,
@@ -1890,6 +2187,9 @@ function routeHash() {
     const key = state.sprint.number;
     return key === null || key === undefined ? "#/sprint" : `#/sprint/${key}`;
   }
+  if (state.view === "review") {
+    return `#/review/${encodeURIComponent(state.review.subject)}/${state.review.year}`;
+  }
   return `#/${state.view}`;
 }
 
@@ -1908,9 +2208,20 @@ function parseHash() {
 
   const parts = raw.replace(/^#\/?/, "").split("/");
   const view = parts[0];
-  if (!VIEW_TITLE[view] || parts.length > 2) return null;
+  // The review alone carries two parts: whose, and which year.
+  if (!VIEW_TITLE[view] || parts.length > (view === "review" ? 3 : 2)) return null;
 
   const route = { view, projectId: null, sprint: null };
+  if (view === "review") {
+    let subject = "team";
+    try {
+      subject = decodeURIComponent(parts[1] || "") || "team";
+    } catch (_) { return null; }
+    const year = parts[2] || "";
+    if (year && !/^\d{4}$/.test(year)) return null;
+    route.review = { subject, year: year ? Number(year) : null };
+    return route;
+  }
   const key = parts[1];
   if (key === undefined || key === "") return route;
 
@@ -1977,8 +2288,9 @@ async function applyHash() {
   const wanted = state.projects.some((p) => p.id === route.projectId)
     ? route.projectId
     : null;
-  const changed = route.view !== state.view
+  let changed = route.view !== state.view
     || (wanted !== null && wanted !== state.currentProjectId);
+  if (route.review) changed = applyReviewRoute(route.review) || changed;
   state.view = route.view;
   if (wanted !== null) state.currentProjectId = wanted;
 
@@ -2031,6 +2343,7 @@ function restoreSession() {
   state.view = route.view;
   if (route.projectId !== null) state.currentProjectId = route.projectId;
   if (route.sprint !== null) routedSprint = route.sprint;
+  if (route.review) applyReviewRoute(route.review);
 }
 
 // The sidebar's project list, and the app's picker. It replaced a native
@@ -2179,6 +2492,8 @@ const VIEW_TITLE = {
   // empty view and the tab beside it stays hidden, which is the honest answer:
   // the page exists in this build and this deployment does not serve it.
   issues: "Issues",
+  // Hidden: no tab names it. Reached by `#/review` only (amendment 16).
+  review: "Year review",
 };
 
 function renderTopbar() {
@@ -2214,6 +2529,8 @@ function renderTopbar() {
   badge.appendChild(element("span", null, project.derived_stage));
   badge.title = "Worked out from the plan and today's date. Only idea, committed"
     + " and closed are yours to set.";
+  const late = lateMark(project);
+  if (late) badge.appendChild(late);
 
   // An undated project says so rather than printing blanks or half a range --
   // the swimlane title's own rule, and `span_*` is `""` on whichever half is
@@ -3126,6 +3443,7 @@ async function refreshView() {
   // somebody else's repositories. The tab is unreachable unless the deployment
   // switched the feature on, so this is false on most of them.
   const isIssues = state.view === "issues";
+  const isReview = state.view === "review";
   // The map is still worth showing with nothing planned -- it is where the
   // first future direction gets captured. So is the sprint tab: its files are
   // on disk and have nothing to do with whether a project exists.
@@ -3137,6 +3455,7 @@ async function refreshView() {
   $("map-view").hidden = !isMap;
   $("sprint-view").hidden = !isSprint;
   $("issues-view").hidden = !isIssues;
+  $("review-view").hidden = !isReview;
   $("tab-project").classList.toggle("active", isProject);
   $("tab-portfolio").classList.toggle("active", isPortfolio);
   $("tab-map").classList.toggle("active", isMap);
@@ -3145,6 +3464,8 @@ async function refreshView() {
 
   if (isProject) {
     if (!noProjects) await loadPlan();
+  } else if (isReview) {
+    await loadReview();
   } else if (isIssues) {
     // Read on every visit, because there is nothing stored to go stale: what is
     // on screen is what the hosts said when this tab was last opened.
@@ -3156,6 +3477,7 @@ async function refreshView() {
     // awaited with them: a menu that has not loaded yet simply offers nothing,
     // and the next keystroke opens it.
     loadPeople();
+    loadSprintStatuses();
     await loadSprints();
   } else {
     await loadGraph();
@@ -3284,6 +3606,7 @@ function renderProjectView() {
   // than re-read, so panning the window costs nothing: `loadPlan` is what asks
   // the server again, because a write is what changes the answer.
   drawBlame();
+  drawNewHint();
   restoreHeldField(held);
 }
 
@@ -3327,13 +3650,398 @@ function renderUnscheduled() {
   }
 }
 
+// --- the Goal, drawn from the project template ------------------------------
+//
+// PROMPT.md amendment 13. The template is markdown: each `## ` heading is a box,
+// and the text under it is that box's hint. The goal is still **one stored
+// string** -- the boxes are written back into it as `## Heading` sections, the
+// way a Forgejo issue form writes markdown -- so export, change history, the
+// 409 and presence all keep working on one field. Nothing here is required and
+// nothing derives from the result.
+//
+// Pure functions first, so `node` can check them without a page.
+
+// `## Heading` and nothing deeper: a `###` inside a box is the writer's own.
+const GOAL_HEADING = /^##(?!#)[ \t]+(.+?)[ \t]*$/;
+
+// The template's boxes, in order: `{ label, hint }`. Text before the first
+// heading is the template's own commentary and draws nothing.
+function templateSections(text) {
+  const sections = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const heading = GOAL_HEADING.exec(line);
+    if (heading) sections.push({ label: heading[1], hint: [] });
+    else if (sections.length) sections[sections.length - 1].hint.push(line);
+  }
+  return sections.map(({ label, hint }) => ({
+    label, hint: hint.join(" ").replace(/\s+/g, " ").trim(),
+  }));
+}
+
+// A stored goal split the same way: whatever sits above the first heading --
+// every goal written before the template -- is `earlier`. A heading with
+// nothing under it is still a section, so writing the goal back keeps it.
+function goalSections(text) {
+  const earlier = [];
+  const sections = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const heading = GOAL_HEADING.exec(line);
+    if (heading) sections.push({ label: heading[1], lines: [] });
+    else (sections.length ? sections[sections.length - 1].lines : earlier).push(line);
+  }
+  return {
+    earlier: earlier.join("\n").trim(),
+    sections: sections.map(({ label, lines }) => ({ label, body: lines.join("\n").trim() })),
+  };
+}
+
+const goalLabelKey = (label) => label.trim().toLowerCase();
+
+// The boxes to draw for one goal under one template. A template with no headings
+// is the old single box, holding the goal whole. Otherwise: the text above any
+// heading first, as "Earlier goal"; then one box per template heading, matched
+// by name; then any heading the goal has and the template does not, with its
+// text. **Nothing is moved, renamed or split on anybody's behalf** -- a box the
+// template no longer asks for stays until someone empties it. A box matched to a
+// template heading keeps the stored spelling (`heading`) for writing back, so
+// `## goal` is not quietly rewritten as `## Goal`; a foreign heading with nothing
+// under it is `kept` -- not drawn, since there is nothing to read, but written
+// back as it was.
+function goalBoxes(templateText, goalText) {
+  const template = templateSections(templateText);
+  if (!template.length) {
+    return [{ key: "text", label: "", hint: "", body: String(goalText || ""), plain: true }];
+  }
+  const { earlier, sections } = goalSections(goalText);
+  const unused = sections.slice();
+  const boxes = [];
+  const keys = new Set();
+  const keyFor = (label) => {
+    const base = goalLabelKey(label).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+      .slice(0, 32) || "part";
+    let key = base;
+    for (let n = 2; keys.has(key); n += 1) key = `${base}-${n}`;
+    keys.add(key);
+    return key;
+  };
+  if (earlier) {
+    boxes.push({ key: keyFor("earlier"), label: "Earlier goal", hint: "", body: earlier,
+      extra: true, earlier: true });
+  }
+  for (const { label, hint } of template) {
+    const at = unused.findIndex((one) => goalLabelKey(one.label) === goalLabelKey(label));
+    const stored = at >= 0 ? unused.splice(at, 1)[0] : null;
+    boxes.push({ key: keyFor(label), label, hint, body: stored ? stored.body : "",
+      heading: stored ? stored.label : label });
+  }
+  for (const { label, body } of unused) {
+    boxes.push(body
+      ? { key: keyFor(label), label, hint: "", body, extra: true }
+      : { key: keyFor(label), label, hint: "", body: "", kept: true });
+  }
+  return boxes;
+}
+
+// The boxes written back as one string. An empty box writes nothing, which is
+// what lets a template change without stamping empty headings into every goal --
+// except a `kept` heading, which was empty before anybody here touched it.
+function composeGoal(boxes) {
+  if (boxes.length === 1 && boxes[0].plain) return boxes[0].body;
+  const parts = [];
+  for (const box of boxes) {
+    if (box.kept) {
+      parts.push(`## ${box.label}`);
+      continue;
+    }
+    const body = String(box.body || "").trim();
+    if (!body) continue;
+    parts.push(box.earlier ? body : `## ${box.heading || box.label}\n${body}`);
+  }
+  return parts.join("\n\n");
+}
+
+// The goal for a tooltip: `Label: text` per section rather than raw `##`.
+function goalForTip(text) {
+  const { earlier, sections } = goalSections(text);
+  if (!sections.length) return String(text || "").trim();
+  return [
+    earlier,
+    ...sections.filter((one) => one.body)
+      .map((one) => `${one.label}: ${one.body.replace(/\s*\n\s*/g, " ")}`),
+  ].filter(Boolean).join("\n");
+}
+
+// One box's change, written back through the hidden field, so the save is the
+// same whole-record write with the same expectation as every other field.
+// Bound to blur as well as change, and a no-op when the goal would not change:
+// a box redrawn with carried-over typing (see `renderGoalParts`) has a value the
+// browser never saw typed, so leaving it fires no `change` of its own.
+function goalPartChanged(box, input) {
+  return () => {
+    box.body = input.value;
+    const goal = composeGoal(state.goalBoxes);
+    if (goal === $("project-goal").value) return;
+    $("project-goal").value = goal;
+    $("project-goal").dispatchEvent(new Event("change"));
+  };
+}
+
+// What the person was typing into the box about to be redrawn, put into the box
+// that replaces it. Its twin by key, if the new boxes still have one; otherwise
+// a box of its own, the way any heading the template no longer has is kept.
+// Without this, a template saved elsewhere -- or an extra box emptied elsewhere --
+// redraws every box and drops unsaved typing on the floor.
+function carryGoalTyping(boxes, carry, previous) {
+  if (!carry) return boxes;
+  const twin = boxes.find((box) => !box.kept && box.key === carry.key);
+  if (twin) {
+    if (twin.body !== carry.value) Object.assign(twin, { body: carry.value, carried: true });
+    return boxes;
+  }
+  if (!carry.value.trim()) return boxes;
+  if (boxes.length === 1 && boxes[0].plain) {
+    // The template lost its headings under the caret: the single box shows the
+    // goal whole, so the goal it shows is the one being typed.
+    const before = previous.map((box) => (box.key === carry.key
+      ? { ...box, body: carry.value } : box));
+    Object.assign(boxes[0], { body: composeGoal(before), carried: true });
+    return boxes;
+  }
+  const earlier = carry.earlier || carry.plain;
+  const box = { key: carry.key, label: earlier ? "Earlier goal" : carry.label, hint: "",
+    body: carry.value, extra: true, earlier, carried: true };
+  if (earlier) boxes.unshift(box);
+  else boxes.push(box);
+  return boxes;
+}
+
+// Rows for a box: one per wrapped line of what it holds, between two and eight.
+function goalBoxRows(text) {
+  const lines = String(text || "").split("\n")
+    .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 70)), 0);
+  return Math.min(8, Math.max(2, lines));
+}
+
+// Move an extra box's text into a template box: appended below whatever the
+// target already says, never over it, and the extra box empties and goes. **A
+// write somebody presses for, never one made on their behalf** -- the same
+// footing as promotion (non-negotiable 5). Nothing is split: the whole text
+// moves, and anything that belongs elsewhere is the writer's to cut and paste.
+function moveGoalText(fromKey, toKey) {
+  const boxes = state.goalBoxes;
+  const from = boxes.find((box) => box.key === fromKey);
+  const to = boxes.find((box) => box.key === toKey);
+  if (!from || !to) return;
+  const drawn = document.querySelector(`.goal-part-box[data-goal-key="${CSS.escape(fromKey)}"]`);
+  const text = String(drawn ? drawn.value : from.body).trim();
+  if (!text) return;
+  const kept = String(to.body || "").trim();
+  to.body = kept ? `${kept}\n\n${text}` : text;
+  from.body = "";
+  $("project-goal").value = composeGoal(boxes);
+  $("project-goal").dispatchEvent(new Event("change"));
+}
+
+// The row of buttons under an extra box. Keys, not box objects, so a redraw
+// that keeps the same boxes does not leave the buttons pointing at old ones.
+function goalMoveRow(fromKey, boxes) {
+  const row = element("div", "goal-part-move");
+  row.appendChild(element("span", null, "Move this text into"));
+  for (const target of boxes) {
+    if (target.extra || target.kept || target.plain) continue;
+    const button = element("button", "btn-ghost", target.label);
+    button.type = "button";
+    button.onclick = () => moveGoalText(fromKey, target.key);
+    row.appendChild(button);
+  }
+  return row;
+}
+
+// **A refused Goal save keeps what was typed** (review of PR 7, option B). The
+// 409 contract elsewhere is "nothing written, the reload shows theirs"; for the
+// Goal the reload also puts back each box this person had changed, marked as not
+// saved. It is never saved for them and never merged: leaving a Goal box writes
+// it over theirs knowingly, and Keep theirs drops it. The one hold on the whole
+// Goal makes this rare -- it needs a race, or a Take.
+function keepGoalDraft(failure, loaded) {
+  if (!failure || failure.status !== 409 || !loaded) return;
+  const stale = (failure.detail && failure.detail.fields) || [];
+  if (!stale.includes("goal")) return;
+  const template = (state.settings && state.settings.project_template) || "";
+  const before = new Map(goalBoxes(template, loaded.goal || "")
+    .map((box) => [box.key, String(box.body || "").trim()]));
+  const draft = state.goalBoxes
+    .filter((box) => !box.kept && String(box.body || "").trim() !== (before.get(box.key) || ""))
+    .map((box) => ({ key: box.key, label: box.label, earlier: Boolean(box.earlier),
+      plain: Boolean(box.plain), value: String(box.body || "") }));
+  state.goalDraft = draft.length ? { projectId: loaded.id, boxes: draft } : null;
+}
+
+// Put a kept draft into the boxes just drawn from the stored goal: a twin by
+// key, or a box of its own when the stored goal no longer has that heading.
+function applyGoalDraft(boxes, projectId) {
+  const draft = state.goalDraft;
+  if (!draft || draft.projectId !== projectId) return false;
+  state.goalDraft = null;
+  for (const one of draft.boxes) {
+    const twin = boxes.find((box) => !box.kept && box.key === one.key);
+    if (twin) {
+      Object.assign(twin, { theirs: twin.body, body: one.value, unsaved: true });
+    } else if (one.value.trim()) {
+      const earlier = one.earlier || one.plain;
+      const box = { key: one.key, label: earlier ? "Earlier goal" : one.label, hint: "",
+        body: one.value, extra: true, earlier, unsaved: true, theirs: "" };
+      if (earlier) boxes.unshift(box);
+      else boxes.push(box);
+    }
+  }
+  return true;
+}
+
+// The line under a box holding a refused draft, and its way back to theirs. The
+// box is looked up by key on click, not held: a redraw that keeps the same boxes
+// replaces the box objects under a note that stays on screen.
+function goalUnsavedNote(key, input) {
+  const note = element("div", "goal-part-unsaved");
+  note.appendChild(element("span", null,
+    "Not saved: the goal changed before yours landed. Leave the box to save "
+    + "yours over it."));
+  const theirs = element("button", "btn-ghost", "Keep theirs");
+  theirs.type = "button";
+  theirs.onclick = () => {
+    const box = state.goalBoxes.find((one) => one.key === key);
+    const stored = box ? box.theirs || "" : "";
+    if (box) Object.assign(box, { body: stored, unsaved: false });
+    input.value = stored;
+    delete input.dataset.unsaved;
+    note.remove();
+  };
+  note.appendChild(theirs);
+  return note;
+}
+
+// Draw the boxes into `#project-goal-parts` from the hidden `#project-goal`.
+// `templateText` is passed only by the template editor's live preview.
+function renderGoalParts(templateText) {
+  const project = state.plan && state.plan.project;
+  const host = $("project-goal-parts");
+  if (!project || !host) return;
+  // A redraw while the template is being edited keeps previewing the draft,
+  // rather than snapping back to the saved template under the person typing.
+  const editing = $("goal-template-panel") && !$("goal-template-panel").hidden;
+  const template = templateText
+    ?? (editing ? $("goal-template-text").value : null)
+    ?? ((state.settings && state.settings.project_template) || "");
+  const boxes = goalBoxes(template, $("project-goal").value);
+  // A refused save's draft forces a full draw, so each box it lands in gets its
+  // "Not saved" line.
+  const drafted = applyGoalDraft(boxes, project.id);
+  // **The box being typed in never loses what is typed in it.** Every save of
+  // any field on this card reloads the plan, and Tab from one box to the next
+  // is exactly when that reload lands. When the boxes are the same boxes, only
+  // the others take the stored text; the focused one keeps what is being typed.
+  // When they are not -- the template was saved, or an extra box emptied, by
+  // anyone -- the typing is carried into the redrawn box, and `restoreHeldField`
+  // puts the caret back in it.
+  const drawn = [...host.querySelectorAll(".goal-part-box")];
+  const shown = boxes.filter((box) => !box.kept);
+  const same = !drafted && drawn.length === shown.length
+    && shown.every((box, at) => drawn[at].dataset.goalKey === box.key
+      && drawn[at].dataset.goalExtra === String(Boolean(box.extra)));
+  if (same) {
+    shown.forEach((box, at) => {
+      // A refused draft outlives the redraws after it -- the reload its 409
+      // started is often followed by one that was held back while it was typed
+      // -- until it lands or Keep theirs drops it.
+      const node = drawn[at];
+      if (node.dataset.unsaved === "true") {
+        if (node.value.trim() === String(box.body || "").trim()) {
+          delete node.dataset.unsaved;
+          const note = node.parentElement && node.parentElement.querySelector(".goal-part-unsaved");
+          if (note) note.remove();
+        } else {
+          Object.assign(box, { theirs: box.body, body: node.value, unsaved: true });
+          node.onchange = node.onblur = goalPartChanged(box, node);
+          return;
+        }
+      }
+      if (node === document.activeElement) box.body = node.value;
+      else node.value = box.body;
+      drawn[at].onchange = drawn[at].onblur = goalPartChanged(box, drawn[at]);
+    });
+    state.goalBoxes = boxes;
+    return;
+  }
+  const focused = drawn.find((node) => node === document.activeElement);
+  const carry = focused && {
+    key: focused.dataset.goalKey,
+    label: focused.dataset.goalLabel || "",
+    earlier: focused.dataset.goalEarlier === "true",
+    plain: focused.dataset.goalPlain === "true",
+    value: focused.value,
+  };
+  carryGoalTyping(boxes, carry, state.goalBoxes);
+  // Before the old boxes go: a blur fired by removing the focused one then
+  // composes from these boxes, finds the goal unchanged, and writes nothing.
+  state.goalBoxes = boxes;
+  host.replaceChildren();
+  for (const box of boxes.filter((one) => !one.kept)) {
+    const part = element("div", box.extra ? "goal-part goal-part-extra" : "goal-part");
+    if (box.label) {
+      part.appendChild(element("span", "goal-part-label",
+        box.extra ? `${box.label} · not in the template` : box.label));
+    }
+    if (box.hint) part.appendChild(element("p", "goal-part-hint", box.hint));
+    const input = element("textarea", "goal-part-box");
+    // Tall enough to show what is already written: an old goal is usually a
+    // paragraph, and two rows cut it off mid-sentence.
+    input.rows = box.plain ? 4 : goalBoxRows(box.body);
+    input.value = box.body;
+    // The hint is already the line above the box, so the box itself stays
+    // empty rather than saying it twice.
+    if (box.plain) input.placeholder = "What is this project actually for? What does success look like?";
+    input.setAttribute("aria-label", box.label || "Goal");
+    // Not a presence key: the hold is the container's, the whole Goal. This only
+    // tells `restoreHeldField` which box to put the caret back in after a redraw.
+    input.dataset.focusKey = presenceKey("project", project.id, `goal:${box.key}`);
+    input.dataset.goalKey = box.key;
+    input.dataset.goalExtra = String(Boolean(box.extra));
+    input.dataset.goalLabel = box.label;
+    input.dataset.goalEarlier = String(Boolean(box.earlier));
+    input.dataset.goalPlain = String(Boolean(box.plain));
+    input.onchange = input.onblur = goalPartChanged(box, input);
+    part.appendChild(input);
+    if (box.unsaved) {
+      input.dataset.unsaved = "true";
+      part.appendChild(goalUnsavedNote(box.key, input));
+    }
+    if (box.extra) part.appendChild(goalMoveRow(box.key, boxes));
+    host.appendChild(part);
+    // Carried typing whose caret did not come back with it -- `restoreHeldField`
+    // runs after this, at the end of the render -- has no blur left to save it,
+    // so it saves now, as leaving the box would have.
+    if (box.carried) {
+      queueMicrotask(() => {
+        if (input.isConnected && document.activeElement !== input) input.onblur();
+      });
+    }
+  }
+}
+
 // The seven fields of the project itself. Unlike a phase or a deliverable they
 // are not built by `fieldCell`, so presence has to be stamped here -- without it
 // a caret in the Goal box announces the view and no field, and two people rewrote
 // the same paragraph with nothing on screen to say so.
+//
+// **The Goal is one hold, on the boxes' container**, not one per box. Every
+// project save writes the whole goal and expects all of it, so two people in two
+// boxes was a 409 for whoever saved second (review of PR 7). A caret in any box
+// finds this key as its nearest `[data-presence]`, so the Goal is held whole;
+// the hidden `#project-goal` carries none, or it would be the node a hold drew on.
 const PROJECT_FIELDS = {
   "project-name": "name",
-  "project-goal": "goal",
+  "project-goal-parts": "goal",
+  "project-notes": "notes",
   "project-start": "start_date",
   "project-stage": "stage",
   "project-tier": "tier",
@@ -3343,12 +4051,29 @@ const PROJECT_FIELDS = {
   "project-owner": "owner",
 };
 
+// The boxes a project save is read from, each with the one column it writes.
+// The same as `PROJECT_FIELDS` except the Goal: presence is held on the boxes'
+// container, but the save reads the hidden `#project-goal` the boxes compose
+// into, which is the node that fires `change`.
+const PROJECT_SAVES = Object.fromEntries(Object.entries(PROJECT_FIELDS)
+  .map(([id, key]) => [id === "project-goal-parts" ? "project-goal" : id, key]));
+
+// A project field's box value in the type its column takes. Tier and velocity
+// are numbers, and an empty velocity means "use the default", which is null.
+function projectFieldValue(key, value) {
+  if (key === "tier") return Number(value);
+  if (key === "velocity_override") return value === "" ? null : Number(value);
+  return value;
+}
+
 function renderProjectFields() {
   const project = state.plan.project;
   for (const [id, key] of Object.entries(PROJECT_FIELDS)) {
     $(id).dataset.presence = presenceKey("project", project.id, key);
   }
   $("project-goal").value = project.goal || "";
+  $("project-notes").value = project.notes || "";
+  renderGoalParts();
   $("project-name").value = project.name;
   $("project-start").value = project.start_date;
   // 'active' is a legacy spelling of committed and no longer has an option of
@@ -3445,6 +4170,7 @@ function milestoneRow(milestone) {
 
   const spanCell = element("td", "muted", "checkpoint");
   spanCell.colSpan = 4;
+  promiseLines(spanCell, milestone, "milestone");
   line.appendChild(spanCell);
 
   const actionCell = element("td");
@@ -3473,6 +4199,8 @@ function milestoneRow(milestone) {
 function renderPromote(count) {
   const button = $("promote-project");
   const isIdea = state.plan.project.stage === "idea";
+  // An idea has promised nothing, so there is nothing to reset.
+  $("rebaseline-project").hidden = isIdea;
 
   button.hidden = !isIdea;
   if (!isIdea) return;
@@ -4498,7 +5226,10 @@ function phaseRow(phase, warned) {
 
   row.appendChild(statusCell(phase));
 
-  row.appendChild(element("td", "muted phase-ends", phase.end_date ? longDate(phase.end_date) : "unscheduled"));
+  const ends = element("td", "muted phase-ends",
+    phase.end_date ? longDate(phase.end_date) : "unscheduled");
+  promiseLines(ends, phase, "phase");
+  row.appendChild(ends);
 
   const actionCell = element("td");
   // The same ✕ the checkpoint row beside it has always used, rather than the word
@@ -4517,6 +5248,73 @@ function phaseRow(phase, warned) {
   row.appendChild(actionCell);
 
   return { line: row, grip, extra: isOpen ? deliverableRow(phase) : null };
+}
+
+// --- the promise and the delivery (amendment 15) ------------------------------
+//
+// Under a phase's end, or beside a checkpoint: the promised day when the plan
+// has moved off it, and the day it was actually finished once it is. Read off
+// the row's `variance`, which the server derives; nothing here decides lateness.
+// The delivered day is a date field, because "today" is only the default --
+// somebody ticking a phase done on Monday for work that landed on Friday says so.
+const signedDays = (days) => days === 0 ? "on the day"
+  : `${Math.abs(days)}d ${days > 0 ? "late" : "early"}`;
+
+function promiseLines(cell, row, kind) {
+  const variance = row.variance || {};
+  const promised = kind === "phase" ? row.baseline_end : row.baseline_target;
+  if (promised && variance.slip) {
+    const moved = element("div", `promise-line${variance.slip > 0 ? " is-late" : ""}`,
+      `promised ${longDate(promised)} (${variance.slip > 0 ? "+" : ""}${variance.slip}d)`);
+    moved.title = "The date this was due when the project was committed. "
+      + "Hover the dates for who moved them and why.";
+    cell.appendChild(moved);
+  }
+  const closed = kind === "phase" ? row.status === "done" : Boolean(row.achieved);
+  if (!closed) return;
+  const field = kind === "phase" ? "delivered_on" : "achieved_on";
+  // Two lines rather than one, so the date control does not widen the column:
+  // "delivered · 4d late" over the date itself.
+  const line = element("div", "promise-line promise-actual");
+  const label = element("div", null, kind === "phase" ? "delivered" : "reached");
+  line.appendChild(label);
+  const input = element("input", "promise-date");
+  input.type = "date";
+  input.value = row[field] || "";
+  input.title = "The day it was actually finished. Set when it was ticked; correct it here.";
+  input.dataset.presence = presenceKey(kind, row.id, field);
+  input.onchange = async () => {
+    const path = kind === "phase" ? `/api/phases/${row.id}` : `/api/milestones/${row.id}`;
+    try {
+      await api(path, {
+        method: "PUT",
+        body: JSON.stringify({ [field]: input.value, expect: { [field]: row[field] } }),
+      });
+    } catch (failure) {
+      reportStaleWrite(failure);
+    }
+    await loadPlan();
+  };
+  if (variance.late !== null && variance.late !== undefined) {
+    label.appendChild(document.createTextNode(" · "));
+    label.appendChild(element("span",
+      `promise-verdict${variance.late > 0 ? " is-late" : ""}`, signedDays(variance.late)));
+  }
+  line.appendChild(input);
+  cell.appendChild(line);
+}
+
+async function rebaselineProject() {
+  const project = state.plan && state.plan.project;
+  if (!project) return;
+  const reason = await askReason(["baseline"]);
+  if (!reason) return;
+  await api(`/api/projects/${project.id}/baseline`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+  showToast("Baseline reset to the plan as it stands.");
+  await loadPlan();
 }
 
 // What the three statuses are called on screen, and the only place they are
@@ -5156,6 +5954,10 @@ async function applyShift() {
         days: offer.days,
         replace,
         items: chosen.map((item) => ({ kind: item.kind, id: item.id, expect: item.from })),
+        // The edited phase carries the real explanation (amendment 15). The
+        // server writes the followers' reason from it, marked as a follow --
+        // and asks, as any refused write does, when that edit gave no reason.
+        follows: offer.phaseId,
       }),
     });
   } catch (failure) {
@@ -5194,6 +5996,7 @@ async function undoShift() {
         days: -days,
         items: items.map((item) => ({ kind: item.kind, id: item.id, expect: item.to })),
         order: reordered.map((row) => ({ kind: row.kind, id: row.id, sort_order: row.from })),
+        reason: `Undid the move that followed “${offer.phaseName || "the edited phase"}”`,
       }),
     });
   } catch (failure) {
@@ -5548,11 +6351,28 @@ function trackRail(hue) {
 //
 // The rung is a pill in its own stage colours and the track is written in its
 // rail's hue: grey 10.5px text was the first shape, and nobody saw either word.
+// "1 phase late", beside the rung and never instead of it (decided 2026-12-11).
+// A project whose first phase ran past its end while the second is under way
+// reads `active`: the `overdue` rung waits for the whole runway. The count is
+// V6's, worked out on the server by `validation.phases_late`, so this and the
+// warning list cannot disagree. Nothing when nothing is late -- a "0 late" on
+// every healthy project is noise.
+function lateMark(project) {
+  const count = Number(project && project.phases_late) || 0;
+  if (!count) return null;
+  const mark = element("span", "late-mark", `${count} phase${count === 1 ? "" : "s"} late`);
+  mark.title = `${count === 1 ? "A phase is" : `${count} phases are`} past ${count === 1 ? "its" : "their"} end`
+    + " date and not done (V6). Worked out from the plan and today's date; nothing is moved.";
+  return mark;
+}
+
 function laneMeta(project, hue) {
   const meta = element("div", "lane-meta");
   const stage = element("span", `lane-stage stage-${project.derived_stage}`);
   stage.append(projectDot(project), project.derived_stage);
   meta.appendChild(stage);
+  const late = lateMark(project);
+  if (late) meta.appendChild(late);
   const track = trackPath(project.track);
   if (track.length) {
     const word = element("span", "lane-track", track[0]);
@@ -5707,10 +6527,10 @@ function laneOwner(project) {
 function laneFoot(project) {
   const foot = element("div", "lane-foot");
   foot.appendChild(laneOwner(project));
-  const tag = KIND_TAG[project.kind || ""];
+  const tag = kindTag(project.kind);
   if (tag) {
     const mark = element("span", "lane-kind", tag);
-    mark.title = KIND_LABEL[project.kind];
+    mark.title = kindLabel(project.kind);
     foot.appendChild(mark);
   }
   return foot;
@@ -5840,7 +6660,7 @@ function renderWorkMix() {
   box.appendChild(element("div", "tile-cap", "Work mix"));
   const row = element("div", "mix-row");
 
-  for (const kind of KIND_ORDER) {
+  for (const kind of kindsInUse(projects)) {
     const held = projects.filter((project) => (project.kind || "") === kind);
     const cell = element("div", `mix-cell${kind ? "" : " mix-quiet"}`);
     const mark = element("div", "mix-mark");
@@ -5848,10 +6668,10 @@ function renderWorkMix() {
     // the key's empty outline, the one place that shape is used outside the
     // legend -- on a node it draws nothing at all.
     mark.appendChild(element("span",
-      `mix-tag${kind ? "" : " is-none"}`, KIND_TAG[kind] || ""));
+      `mix-tag${kind ? "" : " is-none"}`, kindTag(kind)));
     mark.appendChild(element("span", "mix-num", String(held.length)));
     cell.appendChild(mark);
-    cell.appendChild(element("span", "mix-label", KIND_LABEL[kind]));
+    cell.appendChild(element("span", "mix-label", kindLabel(kind)));
 
     // Where that kind sits on the ladder, as the stage ramp's own colours. No
     // new vocabulary: the same rungs the dots and the nodes wear, read across a
@@ -6482,6 +7302,9 @@ async function undoPlacement() {
         body: JSON.stringify({
           start_date: "",
           expect: { start_date: (last.placements || {})[phaseId] },
+          // Amendment 15: clearing a committed date needs a reason, and this
+          // one is the Undo that was pressed.
+          reason: "Undid a placement on the Portfolio",
         }),
       });
     }
@@ -6490,6 +7313,7 @@ async function undoPlacement() {
       body: JSON.stringify({
         start_date: last.previousStart,
         expect: { start_date: last.startDate },
+        reason: "Undid a placement on the Portfolio",
       }),
     });
   } catch (failure) {
@@ -8170,6 +8994,100 @@ async function loadPeople() {
 }
 
 registerCellMention(personMenuEntries);
+
+// --- the Status column offers what has been typed before ------------------------
+//
+// PROMPT.md amendment 16. The year review counts a row once its Status reads
+// done, so the column picks like a track: every value already written in a
+// Status cell of any sprint file, most used first, with a dot saying whether the
+// word counts as done. Anything typed is still allowed -- the list is a memory of
+// the files, not a vocabulary.
+let sprintStatuses = [];
+
+async function loadSprintStatuses() {
+  try {
+    sprintStatuses = await api("/api/sprints/statuses");
+  } catch (_) { /* the menu offers what it offered last time */ }
+}
+
+// `validation.column_name`, mirrored: emphasis and a trailing `(s)` dropped, so
+// the cell checked here is the cell the year review reads.
+const columnName = (header) => String(header || "").replace(/[*_`]/g, " ")
+  .replace(/\(s\)/gi, "").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+
+function statusMenuEntries(header, typed) {
+  if (columnName(header) !== "status") return [];
+  const wanted = typed.toLowerCase();
+  return sprintStatuses
+    .filter((one) => !wanted || one.value.toLowerCase().startsWith(wanted))
+    .map((one) => ({
+      key: one.value.toLowerCase(),
+      label: one.value,
+      hint: false,
+      note: one.count,
+      dot: `is-${one.state}`,
+      markdown: one.value,
+    }));
+}
+
+registerCellColumnMenu(statusMenuEntries);
+
+// --- a PIC split is checked where it is typed -------------------------------------
+//
+// `validation.pic_split`, mirrored: no percentages is an equal split; otherwise
+// every name carries its share after it and they add up to 100. A cell that does
+// not is flagged at the spot, and the year review counts that row for nobody
+// until it is fixed. Only names the directory knows are read, as on the server.
+const PIC_HEADERS = ["pic", "pics", "owner", "owners", "assignee", "assignees"];
+const SHARE_PATTERN = /(\d+(?:\.\d+)?)\s*%/g;
+
+function handleSpots(cell, handles) {
+  let lowered = cell.toLowerCase();
+  const spots = [];
+  for (const handle of handles.slice().sort((a, b) => b.length - a.length)) {
+    const needle = handle.toLowerCase();
+    let start = 0;
+    for (;;) {
+      const at = lowered.indexOf(needle, start);
+      if (at < 0) break;
+      const after = at + needle.length;
+      if (after < lowered.length && /[\p{L}\p{N}_-]/u.test(lowered[after])) {
+        start = after;
+        continue;
+      }
+      spots.push([at, handle]);
+      lowered = lowered.slice(0, at) + " ".repeat(needle.length) + lowered.slice(after);
+      break;
+    }
+  }
+  return spots.sort((a, b) => a[0] - b[0]);
+}
+
+function picSplitProblem(cell, handles) {
+  const percents = [...String(cell || "").matchAll(SHARE_PATTERN)];
+  if (!percents.length) return "";
+  const spots = handleSpots(cell, handles);
+  if (!spots.length) return "";
+  const given = new Map();
+  for (const found of percents) {
+    const before = spots.filter(([at]) => at < found.index);
+    if (!before.length) return "Write each share after the name it belongs to.";
+    const owner = before[before.length - 1][1];
+    if (given.has(owner)) return `Two shares after @${owner}.`;
+    given.set(owner, Number(found[1]));
+  }
+  const missing = spots.find(([, handle]) => !given.has(handle));
+  if (missing) return `@${missing[1]} has no share. Give every name a share, or none.`;
+  const total = [...given.values()].reduce((sum, value) => sum + value, 0);
+  if (Math.abs(total - 100) > 0.01) {
+    return `Shares add up to ${Math.round(total * 100) / 100}%, not 100%.`;
+  }
+  return "";
+}
+
+registerCellCheck((header, value) => PIC_HEADERS.includes(columnName(header))
+  ? picSplitProblem(value, (state.people || []).map((person) => person.handle))
+  : "");
 
 // --- a task line's own link --------------------------------------------------
 
@@ -10188,7 +11106,7 @@ const trackShown = (project) =>
 function mapDrawn(projects) {
   return projects.filter((project) =>
     state.mapTiers.has(project.tier ?? 0)
-    && state.mapKinds.has(project.kind || "")
+    && !state.mapKindsHidden.has(project.kind || "")
     && stageShown(project)
     && trackShown(project));
 }
@@ -10366,13 +11284,14 @@ function renderMapFilters() {
   // vocabulary the nodes are wearing. The full wording is on the tooltip and in
   // the key, which is the split `TIER_MARK` already makes.
   const kinds = openGroup("kind-filter", "Kind");
-  for (const kind of KIND_ORDER) {
+  for (const kind of kindsInUse(projects)) {
     const held = projects.filter(
       (project) => (project.kind || "") === kind).length;
-    const shown = state.mapKinds.has(kind);
-    chip(kinds, `kind-${kind || "none"}`, KIND_TAG[kind] || "unclassified",
-      held, shown, KIND_LABEL[kind], () => {
-        if (shown) state.mapKinds.delete(kind); else state.mapKinds.add(kind);
+    const shown = !state.mapKindsHidden.has(kind);
+    chip(kinds, `kind-${kind ? kind.replace(/\s+/g, "-") : "none"}`,
+      kindTag(kind) || "unclassified", held, shown, kindLabel(kind), () => {
+        if (shown) state.mapKindsHidden.add(kind);
+        else state.mapKindsHidden.delete(kind);
       });
   }
 }
@@ -10476,10 +11395,19 @@ function renderMapLegend() {
   // "no tag" is the thing that needs explaining. Its swatch is the empty
   // outline the chip row uses.
   const kinds = group("Kind");
-  for (const [kind, meaning] of KIND_LEGEND) {
-    const tag = KIND_TAG[kind];
+  // The baseline's own wording, then any kind the team added, which has no
+  // sentence of its own -- the word is all anybody wrote, so that is all the
+  // key can say.
+  const legendKinds = [...KIND_LEGEND];
+  for (const kind of kindsInUse((state.graph && state.graph.projects) || [])) {
+    if (!legendKinds.some(([known]) => known === kind)) {
+      legendKinds.splice(legendKinds.length - 1, 0, [kind, "added by the team"]);
+    }
+  }
+  for (const [kind, meaning] of legendKinds) {
+    const tag = kindTag(kind);
     const item = element("span", "legend-item");
-    item.title = `${KIND_LABEL[kind]} — ${meaning}. Nothing is derived from `
+    item.title = `${kindLabel(kind)} — ${meaning}. Nothing is derived from `
       + "it: it groups and filters, nothing more.";
     const svg = svgElement("svg", {
       class: "legend-swatch", width: tag ? 30 : 26, height: 16,
@@ -10499,7 +11427,7 @@ function renderMapLegend() {
     svg.appendChild(mark);
     item.appendChild(svg);
     item.appendChild(element("span", "legend-name",
-      `${KIND_LABEL[kind]} — ${meaning}`));
+      `${kindLabel(kind)} — ${meaning}`));
     kinds.appendChild(item);
   }
 
@@ -11053,7 +11981,7 @@ function projectNode(project, point, radius, place, branch) {
   // Unclassified draws nothing at all. The absence of a decision is not a fifth
   // kind, and a tag saying so on every node of a dataset that has never used
   // the field would be the loudest thing on the map.
-  const tag = KIND_TAG[project.kind || ""];
+  const tag = kindTag(project.kind);
   if (tag) {
     const width = kindTagWidth(tag);
     // Always under the node; the side is the one the label did not take. A
@@ -11201,7 +12129,7 @@ function projectNode(project, point, radius, place, branch) {
     project.completion === null || project.completion === undefined ? null
       : `${percentText(project.completion)} complete — each phase an equal `
         + `share, filled by the deliverables under it.`,
-    project.goal || null,
+    goalForTip(project.goal) || null,
     owner ? `Owner: ${owner}` : null,
     raised.length
       ? `${raised.length} challenge${raised.length === 1 ? "" : "s"} raised:\n`
@@ -11408,13 +12336,13 @@ function roadmapChip(project, column) {
   // takes the node's indigo: they are different sorts of fact -- where the work
   // sits, and what sort of work it is -- and drawing them alike would say they
   // were the same kind of label.
-  const kindTag = KIND_TAG[project.kind || ""];
-  if (subtrack || kindTag) {
+  const tagText = kindTag(project.kind);
+  if (subtrack || tagText) {
     const tags = element("span", "roadmap-tags");
     if (subtrack) tags.appendChild(element("span", "roadmap-subtag", subtrack));
-    if (kindTag) {
-      const mark = element("span", "roadmap-kind", kindTag);
-      mark.title = KIND_LABEL[project.kind];
+    if (tagText) {
+      const mark = element("span", "roadmap-kind", tagText);
+      mark.title = kindLabel(project.kind);
       tags.appendChild(mark);
     }
     body.appendChild(tags);
@@ -11889,10 +12817,10 @@ const trackPickers = [];
 // Unlike `mapGroups` this does *not* fold at MAX_DRAWN_DEPTH: the ceiling is
 // the renderer's, and a field that refused to offer back a value already in the
 // dataset would be the picker inventing a rule the data does not have.
-function trackTree(projects) {
+function trackTree(projects, pathOf = (project) => trackPath(project.track)) {
   const root = { name: null, path: [], count: 0, children: new Map() };
   for (const project of projects) {
-    const path = trackPath(project.track);
+    const path = pathOf(project);
     if (!path.length) continue;
     let at = root;
     path.forEach((name, index) => {
@@ -11939,14 +12867,43 @@ const findLevel = (tree, path) => {
 const canonicalTrack = (raw) =>
   trackPath(raw).join(` ${SUBTRACK_SEPARATOR} `);
 
-function trackPicker(input) {
+// The same picker, flat, for Kind (amendment 14). A kind does not nest, so a
+// slash is dropped rather than read as a level; it is lower-cased because the
+// grouping key is the raw string and "Ops" beside "ops" would be two kinds --
+// `main.clean_kind` does the same on the way in. The six baseline kinds are
+// offered at a count of zero when nothing uses them, which is what keeps them
+// the baseline rather than whatever happens to be in the data today.
+const canonicalKind = (raw) =>
+  String(raw || "").replace(/\//g, " ").split(/\s+/).filter(Boolean)
+    .join(" ").toLowerCase();
+const KIND_PICKER = {
+  noun: "kind",
+  canonical: canonicalKind,
+  tree(projects) {
+    const counts = new Map(KIND_ORDER.filter(Boolean).map((kind) => [kind, 0]));
+    for (const project of projects) {
+      if (project.kind) counts.set(project.kind, (counts.get(project.kind) || 0) + 1);
+    }
+    return kindsInUse(projects).filter(Boolean).map((kind) => ({
+      name: kind, path: [kind], value: kind, count: counts.get(kind) || 0, kids: [],
+    }));
+  },
+};
+const TRACK_PICKER = {
+  noun: "track",
+  canonical: canonicalTrack,
+  tree: (projects) => trackTree(projects),
+};
+
+function trackPicker(input, spec = TRACK_PICKER) {
+  const canonicalTrack = spec.canonical;
   const root = input.parentElement;
   const panel = element("div", "track-panel");
   const crumb = element("div", "track-crumb");
   const rowsBox = element("div", "track-rows");
   const foot = element("div", "track-foot");
   rowsBox.setAttribute("role", "listbox");
-  rowsBox.setAttribute("aria-label", "Tracks");
+  rowsBox.setAttribute("aria-label", spec === TRACK_PICKER ? "Tracks" : "Kinds");
   panel.append(crumb, rowsBox, foot);
   root.appendChild(panel);
   root.dataset.open = "false";
@@ -11981,6 +12938,8 @@ function trackPicker(input) {
   // the field be "inside" a path of any depth; the first-slash version could
   // only ever be inside a top-level track.
   function parseQuery(value) {
+    // A kind does not nest, so a slash in one is only a character.
+    if (spec !== TRACK_PICKER) return { scope: null, term: value.trim() };
     const cut = value.lastIndexOf(SUBTRACK_SEPARATOR);
     if (cut === -1) return { scope: null, term: value.trim() };
     return {
@@ -12040,7 +12999,8 @@ function trackPicker(input) {
       if (!existing) {
         out.push({
           kind: "create", label: typed, value: typed,
-          tag: trackPath(typed).length > 1 ? "new subtrack" : "new track",
+          tag: spec !== TRACK_PICKER ? `new ${spec.noun}`
+            : trackPath(typed).length > 1 ? "new subtrack" : "new track",
         });
       } else if (existing !== typed) {
         const row = out.find((candidate) => candidate.value === existing);
@@ -12233,7 +13193,7 @@ function trackPicker(input) {
 
   return {
     refresh(projects) {
-      tree = trackTree(projects);
+      tree = spec.tree(projects);
       if (root.dataset.open === "true") paint();
     },
   };
@@ -13479,6 +14439,510 @@ function drawSprintIssueList() {
 
 // --- events -----------------------------------------------------------------
 
+// --- the year review -----------------------------------------------------------
+//
+// PROMPT.md amendment 16. One hidden page for the team and for each person,
+// reached by `#/review/<who>/<year>` and named in no menu. Everything drawn here
+// is `/api/review`'s, which derives it on every read; the page computes nothing
+// it could disagree with the server about. The AI box is its own request, so the
+// figures draw at once and the slower call fills in after.
+
+// Apply a route's subject and year. True when either changed what is on screen.
+function applyReviewRoute(route) {
+  const subject = route.subject || "team";
+  const year = route.year || state.review.year || new Date().getFullYear();
+  const changed = subject !== state.review.subject || year !== state.review.year;
+  state.review.subject = subject;
+  state.review.year = year;
+  return changed;
+}
+
+const reviewQuery = () =>
+  `year=${state.review.year}&subject=${encodeURIComponent(state.review.subject)}`;
+
+async function loadReview() {
+  // Every visit and every change asks again, and an answer that arrives after a
+  // newer question was asked is dropped rather than drawn over it.
+  const asked = ++state.review.asked;
+  $("review-body").replaceChildren(element("p", "hint", "Working it out…"));
+  let data;
+  try {
+    data = await api(`/api/review?${reviewQuery()}`);
+  } catch (error) {
+    if (asked !== state.review.asked) return;
+    $("review-body").replaceChildren(element("p", "review-error", error.message));
+    return;
+  }
+  if (asked !== state.review.asked) return;
+  state.review.data = data;
+  state.review.subject = data.subject;
+  state.review.ai = { status: "asking" };
+  renderReview();
+  syncHash();
+  loadReviewAi(false, asked);
+}
+
+async function loadReviewAi(refresh, asked = state.review.asked) {
+  state.review.ai = { status: "asking" };
+  renderReviewAi();
+  let found;
+  try {
+    found = await api(`/api/review/ai?${reviewQuery()}${refresh ? "&refresh=true" : ""}`);
+  } catch (error) {
+    found = { status: "error", detail: error.message };
+  }
+  if (asked !== state.review.asked) return;
+  state.review.ai = found;
+  renderReviewAi();
+}
+
+const reviewNumber = (value) => {
+  const rounded = Math.round(Number(value || 0) * 10) / 10;
+  return String(rounded);
+};
+
+function reviewTile(caption, value, unit, ...split) {
+  const tile = element("div", "review-tile");
+  tile.append(element("span", "review-cap", caption));
+  const number = element("span", "review-num", String(value));
+  if (unit) number.append(element("small", "", unit));
+  tile.append(number);
+  const line = element("span", "review-split");
+  for (const part of split.filter(Boolean)) {
+    if (line.childNodes.length) line.append(" · ");
+    line.append(typeof part === "string" ? part : part);
+  }
+  tile.append(line);
+  return tile;
+}
+
+const reviewOk = (text) => element("span", "review-ok", text);
+const reviewLate = (text) => element("span", "review-late", text);
+
+function reviewCard(title, hint) {
+  const card = element("section", "review-card");
+  card.append(element("h3", "", title));
+  if (hint) card.append(element("p", "review-hint", hint));
+  return card;
+}
+
+// `columns` is `[label, numeric?]`; a cell is a string, a number or a node.
+function reviewTable(columns, rows, empty) {
+  if (!rows.length) return element("p", "review-empty", empty || "Nothing this year.");
+  const table = element("table", "review-table");
+  const head = element("tr");
+  for (const [label, numeric] of columns) head.append(element("th", numeric ? "n" : "", label));
+  table.append(head);
+  for (const row of rows) {
+    const line = element("tr");
+    row.forEach((cell, index) => {
+      const td = element("td", columns[index] && columns[index][1] ? "n" : "");
+      if (cell instanceof Node) td.append(cell);
+      else td.textContent = cell === null || cell === undefined ? "" : String(cell);
+      line.append(td);
+    });
+    table.append(line);
+  }
+  return table;
+}
+
+// The promise column: on the day, early or late -- and said plainly when the
+// comparison is with the plan because no promise was recorded.
+function reviewPromise(late, against) {
+  if (late === null || late === undefined) {
+    return element("span", "review-muted", against ? "not delivered" : "no date to compare");
+  }
+  const text = signedDays(late) + (against === "plan" ? " (vs plan)" : "");
+  const node = late > 0 ? reviewLate(text) : reviewOk(text);
+  if (against === "plan") {
+    node.title = "No promise was recorded for this, so it is compared with the plan's current date -- which may itself have moved.";
+  }
+  return node;
+}
+
+function reviewSize(project, bigPoints) {
+  const node = element("span", "review-size");
+  if (project.big) node.append(element("b", "", "big"));
+  else node.append("small");
+  node.append(` · ${reviewNumber(project.planned_sp)} SP`);
+  node.title = `Big from ${bigPoints} SP planned`;
+  return node;
+}
+
+function reviewKind(kind) {
+  return kind ? element("span", "review-tag", kindLabel(kind)) : element("span", "review-muted", "—");
+}
+
+function reviewProjectLink(id, name) {
+  const link = element("a", "review-link", name || "(unnamed)");
+  link.href = `#/project/${id}`;
+  return link;
+}
+
+function reviewStanding(project) {
+  if (project.delivered) {
+    return project.delivered_on ? `delivered ${shortDate(project.delivered_on)}`
+      : "delivered, day not recorded";
+  }
+  return (project.stage || "").replace(/_/g, " ");
+}
+
+// SP done, sprint by sprint: product below, platform stacked on top. The two
+// colours are data (see the chart rules in style.css), so they are classes.
+function reviewBars(perSprint, numbers) {
+  const byNumber = new Map(perSprint.map((one) => [one.number, one]));
+  const bars = numbers.map((number) => byNumber.get(number) || { number, product: 0, platform: 0 });
+  if (!bars.length) return element("p", "review-empty", "No sprint file ends in this year.");
+  const width = 560;
+  const height = 160;
+  const left = 28;
+  const gap = Math.max(2, Math.min(8, 160 / bars.length));
+  const barWidth = Math.max(4, (width - left - gap * (bars.length - 1)) / bars.length);
+  const top = Math.max(1, ...bars.map((one) => one.product + one.platform));
+  const scale = (height - 34) / top;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("class", "review-chart");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "SP done per sprint");
+  const add = (tag, attributes, text) => {
+    const node = document.createElementNS(ns, tag);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    if (text !== undefined) node.textContent = text;
+    svg.append(node);
+    return node;
+  };
+  const base = height - 20;
+  for (const tick of [0, Math.round(top / 2), Math.round(top)]) {
+    const y = base - tick * scale;
+    add("line", { x1: left, x2: width, y1: y, y2: y, class: "review-grid" });
+    add("text", { x: left - 6, y: y + 3, class: "review-axis", "text-anchor": "end" }, String(tick));
+  }
+  bars.forEach((one, index) => {
+    const x = left + index * (barWidth + gap);
+    const product = one.product * scale;
+    const platform = one.platform * scale;
+    const label = `Sprint ${one.number}: product ${reviewNumber(one.product)} SP, platform ${reviewNumber(one.platform)} SP`;
+    if (product > 0) {
+      add("rect", { x, y: base - product, width: barWidth, height: product, class: "review-bar-product" })
+        .append(Object.assign(document.createElementNS(ns, "title"), { textContent: label }));
+    }
+    if (platform > 0) {
+      add("rect", { x, y: base - product - platform - (product > 0 ? 2 : 0), width: barWidth,
+        height: platform, class: "review-bar-platform" })
+        .append(Object.assign(document.createElementNS(ns, "title"), { textContent: label }));
+    }
+    if (bars.length <= 30 || index % 2 === 0) {
+      add("text", { x: x + barWidth / 2, y: height - 6, class: "review-axis", "text-anchor": "middle" },
+        String(one.number));
+    }
+  });
+  return svg;
+}
+
+function reviewLegend(extra) {
+  const legend = element("div", "review-legend");
+  const swatch = (cls, text) => {
+    const item = element("span");
+    item.append(element("span", `review-swatch ${cls}`), text);
+    return item;
+  };
+  legend.append(swatch("review-bar-product", "Product"), swatch("review-bar-platform", "Platform"));
+  if (extra) legend.append(element("span", "review-muted", extra));
+  return legend;
+}
+
+function reviewSlips(slips, limit = 12) {
+  const rows = slips.slice().reverse().slice(0, limit).map((one) => {
+    const what = element("div");
+    what.append(reviewProjectLink(one.project_id, one.project));
+    if (one.item) what.append(` · ${one.item}`);
+    const deliveryDay = one.fields.includes("delivered_on") || one.fields.includes("achieved_on");
+    if (one.fields.includes("baseline")) what.append(" · ", element("b", "", "baseline reset"));
+    else if (one.fields.includes("stage")) what.append(" · ", element("b", "", "taken back to an idea"));
+    else if (deliveryDay) what.append(" · ", element("b", "", "delivery day set by hand"));
+    // A delivery day moved is a correction, not a slip, so it is not coloured.
+    if (one.days && deliveryDay) {
+      what.append(" ", element("span", "review-muted", `${one.days > 0 ? "+" : ""}${one.days}d`));
+    } else if (one.days) {
+      what.append(" ", one.days > 0 ? reviewLate(`+${one.days}d`) : reviewOk(`${one.days}d`));
+    }
+    what.append(element("div", "review-why", `“${one.reason}”`));
+    return [shortDate(one.at.slice(0, 10)), what, one.author ? `@${one.author}` : ""];
+  });
+  const table = reviewTable([["When"], ["What moved"], ["By"]], rows,
+    "No committed date moved this year.");
+  if (slips.length > limit && table.tagName === "TABLE") {
+    const more = element("tr");
+    const cell = element("td", "review-muted", `+ ${slips.length - limit} more`);
+    cell.colSpan = 3;
+    more.append(cell);
+    table.append(more);
+  }
+  return table;
+}
+
+function reviewProblems(problems) {
+  if (!problems.length) return null;
+  const card = reviewCard(`Rows to fix (${problems.length})`,
+    "Done sprint rows that count for nobody until the PIC cell is fixed. A split must name every PIC's share after the name and add up to 100%, or name no shares at all for an equal split.");
+  card.classList.add("review-problems");
+  card.append(reviewTable([["Sprint"], ["Task"], ["PIC cell"], ["Why"]],
+    problems.map((one) => {
+      const link = element("a", "review-link", `Sprint ${one.sprint}`);
+      link.href = `#/sprint/${one.sprint}`;
+      return [link, one.task, element("code", "review-cell", one.cell || "(empty)"), one.problem];
+    })));
+  return card;
+}
+
+function reviewOps(work, limit = 8) {
+  const card = reviewCard("Ops contribution",
+    "Platform work done, and unplanned work as it was written down. Kept apart from product SP.");
+  const platform = work.platform.list.slice().sort((a, b) => b.sp - a.sp);
+  const interrupts = work.interrupts.list.slice()
+    .sort((a, b) => (b.hours ?? -1) - (a.hours ?? -1));
+  card.append(reviewTable([["Platform work"], ["Sprint", true], ["SP", true]],
+    platform.slice(0, limit).map((one) => [one.task, one.sprint, reviewNumber(one.sp)]),
+    "No platform work marked done."));
+  card.append(reviewTable([["Interrupts"], ["Sprint", true], ["Time", true]],
+    interrupts.slice(0, limit).map((one) => [one.task, one.sprint,
+      one.hours === null ? element("span", "review-muted", one.time || "—") : `${reviewNumber(one.hours)} h`]),
+    "No unplanned work written down."));
+  const hidden = Math.max(0, platform.length - limit) + Math.max(0, interrupts.length - limit);
+  if (hidden) card.append(element("p", "review-muted", `+ ${hidden} more`));
+  if (work.interrupts.no_time) {
+    card.append(element("p", "review-hint",
+      `${work.interrupts.no_time} interrupt${work.interrupts.no_time === 1 ? "" : "s"} with a time that is not in hours or minutes (a day, say) — counted as an item, not in the hours.`));
+  }
+  return card;
+}
+
+function renderReviewBar() {
+  const data = state.review.data;
+  const select = $("review-subject");
+  select.replaceChildren();
+  select.append(new Option("The whole team", "team"));
+  for (const person of (data ? data.people : [])) {
+    select.append(new Option(
+      person.display_name ? `${person.display_name} (@${person.handle})` : `@${person.handle}`,
+      person.handle));
+  }
+  select.value = state.review.subject;
+  $("review-year").textContent = String(state.review.year);
+  if (data) {
+    $("review-big").value = data.settings.big_points;
+    $("review-credit").value = data.settings.review_credit;
+  }
+  const person = data && data.person;
+  $("review-title").textContent = person
+    ? (person.display_name || `@${person.handle}`) : "Year in review";
+}
+
+function renderReview() {
+  renderReviewBar();
+  const data = state.review.data;
+  const body = $("review-body");
+  body.replaceChildren();
+  if (!data) return;
+  const work = data.work;
+  const team = data.subject === "team";
+  const sprintsLine = `${data.sprints.counted} sprint file${data.sprints.counted === 1 ? "" : "s"} end in ${data.year}`
+    + (data.sprints.undated.length ? `; ${data.sprints.undated.length} with no readable dates left out` : "");
+  body.append(element("p", "review-sub", team
+    ? `The whole team's ${data.year}. ${sprintsLine}. Big = ${data.settings.big_points} SP planned or more.`
+    : `What @${data.person.handle} owned and did in ${data.year}. ${sprintsLine}.`));
+
+  const tiles = element("div", "review-tiles");
+  if (team) {
+    const delivered = data.delivered;
+    tiles.append(
+      reviewTile("Projects delivered", delivered.count, "", `${delivered.big} big · ${delivered.small} small`,
+        delivered.no_day ? `${delivered.no_day} with no day recorded` : ""),
+      reviewTile("Phases delivered", data.phases.count, "",
+        reviewOk(`${data.phases.on_time} on time`), reviewLate(`${data.phases.late} late`),
+        data.phases.late ? `avg ${data.phases.avg_late_days}d` : ""),
+      reviewTile("Checkpoints reached", data.checkpoints.count, "",
+        reviewOk(`${data.checkpoints.on_time} on time`), reviewLate(`${data.checkpoints.late} late`)),
+      reviewTile("Quarter goals", data.quarter_goals.achieved, data.quarter_goals.set ? `of ${data.quarter_goals.set}` : "",
+        !data.quarter_goals.set ? "none set"
+          : data.quarter_goals.missed.length
+            ? `not achieved: ${data.quarter_goals.missed.map((p) => p.slice(5)).join(", ")}`
+            : "all achieved"),
+      reviewTile("Product SP done", reviewNumber(work.product.sp), "",
+        `${work.product.items} rows marked done, PIC only`),
+      reviewTile("Ops contribution", reviewNumber(work.platform.sp), "SP platform",
+        `+ ${reviewNumber(work.interrupts.hours)} h interrupts (${work.interrupts.items} items)`),
+    );
+  } else {
+    const owned = data.owned;
+    tiles.append(
+      reviewTile("Projects owned", owned.count, "", `${owned.big} big · ${owned.small} small · ${owned.delivered} delivered`),
+      reviewTile("Product SP done (as PIC)", reviewNumber(work.product.sp), "",
+        `${work.product.items} rows, split rows at their share`),
+      reviewTile("Review effort", work.reviews.count, work.reviews.count === 1 ? "review" : "reviews",
+        `${reviewNumber(work.reviews.credit)} review credit · not SP`),
+      reviewTile("Platform SP done", reviewNumber(work.platform.sp), "",
+        `${work.platform.items} item${work.platform.items === 1 ? "" : "s"}`),
+      reviewTile("Interrupts", reviewNumber(work.interrupts.hours), "h",
+        `${work.interrupts.items} item${work.interrupts.items === 1 ? "" : "s"}`),
+      reviewTile("Owned phases vs promise", data.phases.count, "",
+        reviewOk(`${data.phases.on_time} on time`), reviewLate(`${data.phases.late} late`)),
+    );
+  }
+  body.append(tiles);
+
+  const problems = reviewProblems(data.problems);
+  if (problems) body.append(problems);
+
+  if (team) {
+    const glance = reviewCard("People at a glance",
+      "Owned = named in a project's Owner field. SP is sprint rows marked done, as PIC, at their share. Pick a person above for their page.");
+    glance.append(reviewTable(
+      [["Person"], ["Owned", true], ["Big / small", true], ["Delivered", true], ["Product SP", true],
+        ["Platform SP", true], ["Reviews", true], ["Interrupts", true]],
+      data.glance.map((one) => {
+        let who;
+        if (one.in_directory) {
+          who = element("a", "review-link", one.display_name || `@${one.handle}`);
+          who.href = `#/review/${encodeURIComponent(one.handle)}/${data.year}`;
+        } else {
+          who = element("span", "", one.display_name);
+          who.append(element("span", "review-muted", " · owner not in the directory"));
+        }
+        return [who, one.owned, `${one.big} / ${one.small}`, one.delivered,
+          reviewNumber(one.product_sp), reviewNumber(one.platform_sp), one.reviews,
+          one.interrupts ? `${reviewNumber(one.interrupt_hours)} h · ${one.interrupts}` : "0"];
+      }), "No one in the directory yet."));
+    body.append(glance);
+  }
+
+  const grid = element("div", "review-grid2");
+  const projects = reviewCard(team ? `Projects in ${data.year}` : "Projects owned",
+    team ? "Every project on the calendar this year or delivered in it. Delivered = every checkpoint reached, on the last one's day, against the promise made when it was committed."
+      : "From each project's Owner field, for the projects on the calendar this year or delivered in it.");
+  const projectColumns = [["Project"], ["Kind"], ...(team ? [["Owner"]] : []), ["Size"], ["Where it stands"], ["vs promise"]];
+  projects.append(reviewTable(projectColumns,
+    data.projects.slice().sort((a, b) => Number(b.delivered) - Number(a.delivered)
+      || (a.delivered_on || "9").localeCompare(b.delivered_on || "9") || a.name.localeCompare(b.name))
+      .map((one) => [reviewProjectLink(one.id, one.name), reviewKind(one.kind),
+        ...(team ? [one.owner || element("span", "review-muted", "—")] : []),
+        reviewSize(one, data.settings.big_points), reviewStanding(one),
+        reviewPromise(one.delivered_late, one.delivered ? one.delivered_against : "open")]),
+    team ? "No project on the calendar this year." : "Owns no project this year."));
+  grid.append(projects);
+
+  if (team) {
+    const slips = reviewCard("Slips, and why",
+      "Every committed date moved this year, and every delivery day set by hand, with the reason given at the time. Items moved along with another are counted once, under the one that moved; a move that was undone is left out.");
+    slips.append(reviewSlips(data.slips));
+    grid.append(slips);
+  } else {
+    const worked = reviewCard("Worked on",
+      `Sprint rows marked done with @${data.person.handle} as PIC, by the project their D- or M- reference belongs to.`);
+    worked.append(reviewTable([["Project"], ["Rows done", true], ["SP", true]],
+      [...work.projects.map((one) => [reviewProjectLink(one.project_id, one.name), one.items, reviewNumber(one.sp)]),
+        ...(work.unlinked.items ? [[element("span", "review-muted", "Rows with no link"), work.unlinked.items, reviewNumber(work.unlinked.sp)]] : [])],
+      "No sprint row marked done this year."));
+    grid.append(worked);
+  }
+  body.append(grid);
+
+  const lower = element("div", "review-grid2");
+  const chart = reviewCard("SP done, sprint by sprint");
+  chart.append(reviewLegend(team ? "" : "Review credit and interrupts are not in these bars"),
+    reviewBars(work.per_sprint, data.sprints.numbers));
+  lower.append(chart, reviewOps(work));
+  body.append(lower);
+
+  if (team) {
+    const mix = reviewCard("What sort of work was delivered");
+    const row = element("div", "review-mix");
+    for (const one of data.kinds) {
+      const item = element("div");
+      item.append(element("b", "", String(one.count)), one.kind ? kindLabel(one.kind) : "unclassified");
+      row.append(item);
+    }
+    mix.append(data.kinds.length ? row : element("p", "review-empty", "Nothing delivered this year."));
+    body.append(mix);
+  } else if (data.slips.length) {
+    const slips = reviewCard("Dates moved on owned projects",
+      "Committed dates moved this year, with the reason given at the time.");
+    slips.append(reviewSlips(data.slips));
+    body.append(slips);
+  }
+
+  const ai = element("section", "review-ai");
+  ai.id = "review-ai";
+  body.append(ai);
+  renderReviewAi();
+}
+
+function renderReviewAi() {
+  const box = document.getElementById("review-ai");
+  if (!box) return;
+  const found = state.review.ai || { status: "asking" };
+  const team = state.review.subject === "team";
+  box.replaceChildren();
+  const head = element("h3");
+  head.append("AI review suggestions ",
+    element("span", "review-pill", found.model ? `${found.model} · from the figures on this page` : "from the figures on this page"));
+  if (found.status === "ok" || found.status === "error") {
+    const again = element("button", "btn-ghost review-again", "Ask again");
+    again.type = "button";
+    again.onclick = () => loadReviewAi(true);
+    head.append(again);
+  }
+  box.append(head);
+  if (found.status === "asking") {
+    box.append(element("p", "review-muted", "Asking…"));
+  } else if (found.status === "off" || found.status === "error") {
+    box.append(element("p", found.status === "error" ? "review-error" : "review-muted", found.detail || "Unavailable."));
+  } else {
+    const list = (title, items) => {
+      box.append(element("h4", "", title));
+      const ul = element("ul");
+      for (const item of items) ul.append(element("li", "", item));
+      if (!items.length) ul.append(element("li", "review-muted", "Nothing to add."));
+      box.append(ul);
+    };
+    list("Patterns", found.patterns || []);
+    list(team ? "Questions worth discussing" : "Questions for the 1:1", found.questions || []);
+  }
+  box.append(element("p", "review-foot",
+    "Suggestions, not a judgement: it describes patterns in the figures and suggests questions, and does not rate anyone. Worked out again when the figures change."));
+}
+
+function bindReview() {
+  $("review-subject").onchange = async () => {
+    state.review.subject = $("review-subject").value;
+    await loadReview();
+  };
+  const step = (by) => async () => {
+    state.review.year += by;
+    await loadReview();
+  };
+  $("review-year-prev").onclick = step(-1);
+  $("review-year-next").onclick = step(1);
+  const saveYardsticks = async () => {
+    const big = Number($("review-big").value);
+    const credit = Number($("review-credit").value);
+    if (!(big >= 1) || !(credit >= 0)) {
+      renderReviewBar();
+      return;
+    }
+    await api("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify({ review_big_points: Math.round(big), review_credit: credit }),
+    });
+    await loadReview();
+  };
+  $("review-big").onchange = saveYardsticks;
+  $("review-credit").onchange = saveYardsticks;
+  $("review-print").onclick = () => window.print();
+}
+
 function bindEvents() {
   // First, and delegated on `document`: everything wired below this line draws
   // elements carrying hints, and none of them has to know about it.
@@ -13507,6 +14971,8 @@ function bindEvents() {
     state.view = "issues";
     await refreshView();
   };
+
+  bindReview();
 
   $("issues-refresh").onclick = () => loadIssues();
   $("issues-state").onchange = () => {
@@ -13782,49 +15248,91 @@ function bindEvents() {
     await loadProjects();
   };
 
-  const saveProject = async () => {
-    const velocity = $("project-velocity").value;
-    // The one whole-record write in the app: seven fields go every time any one
-    // of them changes, so this is the write that can overwrite six things
-    // nobody touched. It states what it believed all seven were -- taken from
-    // the loaded row, not from the boxes, which is what makes it an expectation
-    // rather than a copy of the request.
+  // **One field per save, the one that changed** (decided 2026-12-11). This
+  // used to send all nine whenever any one changed, and the server logs every
+  // column whose stored text differs from what arrives -- so a rename also
+  // logged "Stage: active → planned" (the dropdown draws the legacy `active` as
+  // committed and sent it back that way) and a Goal "change" whose only
+  // difference was line endings the textarea normalised, both under the name of
+  // whoever renamed. It also guarded the eight untouched fields and refused a
+  // save when somebody else had moved one of them, which is a refusal about a
+  // field this save never wrote. Now the write and its expectation are the
+  // field you changed and nothing else.
+  const saveProject = async (event) => {
+    const input = event && event.currentTarget;
+    const key = input && PROJECT_SAVES[input.id];
+    if (!key || !state.currentProjectId) return;
     const loaded = state.plan ? state.plan.project : null;
-    const fields = {
-      name: $("project-name").value,
-      goal: $("project-goal").value,
-      start_date: $("project-start").value,
-      stage: $("project-stage").value,
-      tier: Number($("project-tier").value),
-      kind: $("project-kind").value,
-      track: $("project-track").value,
-      velocity_override: velocity === "" ? null : Number(velocity),
-      owner: $("project-owner").value,
-    };
-    if (loaded) {
-      fields.expect = Object.fromEntries(
-        Object.keys(fields).map((key) => [key, loaded[key]]));
-    }
+    const fields = { [key]: projectFieldValue(key, input.value) };
+    if (loaded) fields.expect = { [key]: loaded[key] };
     try {
       await api(`/api/projects/${state.currentProjectId}`, {
         method: "PUT",
         body: JSON.stringify(fields),
       });
     } catch (failure) {
+      keepGoalDraft(failure, loaded);
       reportStaleWrite(failure);
     }
     await loadProjects();
   };
-  for (const id of ["project-name", "project-goal", "project-start",
-                    "project-stage", "project-tier", "project-kind",
-                    "project-track", "project-velocity", "project-owner"]) {
+  for (const id of Object.keys(PROJECT_SAVES)) {
     $(id).onchange = saveProject;
   }
+
+  // The project template, edited where its result is seen: the Goal boxes above
+  // the panel redraw as it is typed, and nothing is written until Save. It is one
+  // setting for every project, which is what the Save button says.
+  const closeGoalTemplate = () => {
+    $("goal-template-panel").hidden = true;
+    $("goal-template-open").hidden = false;
+    renderGoalParts();
+  };
+  // The template as it was when the editor opened: Save states it, and a save
+  // that finds something else stored is refused rather than written over it.
+  let templateOpened = "";
+  $("goal-template-open").onclick = () => {
+    templateOpened = (state.settings && state.settings.project_template) || "";
+    $("goal-template-text").value = templateOpened;
+    $("goal-template-panel").hidden = false;
+    $("goal-template-open").hidden = true;
+    $("goal-template-text").focus();
+  };
+  $("goal-template-text").oninput = () => renderGoalParts($("goal-template-text").value);
+  $("goal-template-cancel").onclick = closeGoalTemplate;
+  $("goal-template-save").onclick = async () => {
+    let saved;
+    try {
+      saved = await api("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ project_template: $("goal-template-text").value,
+          expect: { project_template: templateOpened } }),
+      });
+    } catch (failure) {
+      if (failure.status !== 409) throw failure;
+      // Somebody saved the template while this draft was open. Nothing was
+      // written. The draft stays in the box, and what is stored now becomes the
+      // expectation -- so a second Save is a knowing replacement, never a silent
+      // one, and Cancel shows theirs.
+      const current = failure.detail && failure.detail.current;
+      if (current && typeof current.project_template === "string") {
+        templateOpened = current.project_template;
+        if (state.settings) state.settings.project_template = current.project_template;
+      }
+      showToast(`${failure.message} Save again to replace it with yours, `
+        + "or Cancel to see theirs.");
+      return;
+    }
+    state.settings = saved;
+    if (state.plan) state.plan.settings = saved;
+    closeGoalTemplate();
+  };
 
   // Built once and refilled by `refreshTrackPickers` whenever the project list
   // is re-read, so a track invented in one field shows up in the other.
   trackPickers.push(trackPicker($("project-track")),
-    trackPicker($("new-direction-track")));
+    trackPicker($("new-direction-track")),
+    trackPicker($("project-kind"), KIND_PICKER));
   ownerPickerControl = ownerPicker($("project-owner"));
 
   // The two drawings of the Map tab. A re-render rather than a reload: the
@@ -13910,6 +15418,7 @@ function bindEvents() {
   }
 
   $("promote-project").onclick = promoteProject;
+  $("rebaseline-project").onclick = rebaselineProject;
   $("add-milestone").onclick = addMilestone;
   $("new-milestone-name").onkeydown = (event) => {
     if (event.key === "Enter") addMilestone();
@@ -14134,6 +15643,9 @@ function handleLiveMessage(message) {
     // is already holding the value the file now has. Ignoring it is what stops a
     // save reloading over the typing that followed it.
     if (message.mtime && message.mtime === state.sprint.mtime) return;
+    // ...or one save earlier: a pass that made two writes replays both echoes
+    // after it has adopted the second, and the first must not read as a stranger's.
+    if (isOwnSprintWrite(message.mtime)) return;
     // A write that named one run of blocks can be repeated here rather than
     // re-read, provided this page holds the text it replaced and owes nothing
     // inside it. That is the whole point of the block API: an edit of theirs
@@ -14357,6 +15869,12 @@ function drawPresence() {
 // go to `editor.js`, which knows what a locked one refuses.
 function lockField(node) {
   node.classList.add("presence-locked");
+  // The Goal is held whole: every box and every Move button inside it.
+  if (node.matches(".goal-parts")) {
+    for (const box of node.querySelectorAll(".goal-part-box")) lockField(box);
+    for (const button of node.querySelectorAll("button")) button.disabled = true;
+    return;
+  }
   if (node.matches(".sprint-row, .sprint-cell-host")) setSprintLocked(node, true);
   else if (node.tagName === "SELECT") node.disabled = true;
   else node.readOnly = true;
@@ -14388,13 +15906,21 @@ function takeButton(input, user, note, cell) {
     // second way in. A field takes the caret directly; a block is left as it is,
     // so the take does not also decide where in the paragraph you meant to be.
     if (input.matches(".sprint-cell-host")) input.click();
-    else input.focus();
+    else if (input.matches(".goal-parts")) {
+      const first = input.querySelector(".goal-part-box");
+      if (first) first.focus();
+    } else input.focus();
   };
   return take;
 }
 
 function releaseField(node) {
   node.classList.remove("presence-locked");
+  if (node.matches(".goal-parts")) {
+    for (const box of node.querySelectorAll(".goal-part-box")) releaseField(box);
+    for (const button of node.querySelectorAll("button")) button.disabled = false;
+    return;
+  }
   if (node.matches(".sprint-row, .sprint-cell-host")) setSprintLocked(node, false);
   else if (node.tagName === "SELECT") node.disabled = false;
   else node.readOnly = false;
@@ -14536,7 +16062,14 @@ function blameParts(node) {
   return { entity: parts[0], id: parts[1], field: parts[2] };
 }
 
+// Which read is the newest. Every `loadPlan` starts one and they are not
+// queued, so opening project A and then B quickly can land A's answer after
+// B's -- and the last to land used to be the one kept, leaving B's fields
+// reading A's history until the next edit. Only the newest read may write.
+let blameReadSeq = 0;
+
 async function loadBlame() {
+  const seq = ++blameReadSeq;
   const wanted = {};
   for (const node of document.querySelectorAll("[data-presence]")) {
     const parts = blameParts(node);
@@ -14551,9 +16084,16 @@ async function loadBlame() {
       }
     } catch (_) {
       // `refreshLate`'s reason: nobody asked for this read. The tips stay as
-      // they were rather than blanking, and the next render asks again.
+      // they were rather than blanking, and the next render asks again -- so
+      // what this page already held for these very rows is carried over. Keyed
+      // by id, so it can only ever be the same row's answer.
+      for (const id of ids) {
+        const key = blameKey(entity, id);
+        if (state.blame[key]) found[key] = state.blame[key];
+      }
     }
   }
+  if (seq !== blameReadSeq) return;
   state.blame = found;
   drawBlame();
 }
@@ -14562,8 +16102,21 @@ function drawBlame() {
   for (const node of document.querySelectorAll("[data-presence]")) {
     const parts = blameParts(node);
     if (!parts) continue;
+    // **Changes only.** A field nobody has changed since its row was made has
+    // no tip: falling back to the creation entry put one on nearly every box in
+    // the plan, and the ask was a tip for when you go looking, not on the way
+    // past. Alt+click still ends on who made the row and what the field started
+    // as -- see `historyOrigin`.
     const row = (state.blame[blameKey(parts.entity, parts.id)] || {})[parts.field];
-    if (!row) continue;
+    if (!row) {
+      // **A tip this code wrote is taken back when there is nothing to say.**
+      // The project's own fields are fixed elements in `index.html`, reused by
+      // every project: opening one with no history used to leave the last
+      // project's tip on the box, while Alt+click -- which asks afresh -- said
+      // "Nothing recorded yet". Only our own: a hint is never touched here.
+      if (node.dataset.blame === "1") forgetBlame(node);
+      continue;
+    }
     // **Never written over a hint the field already carries.** Those teach what
     // the box is for, which outranks who last touched it -- and by the time a
     // hover has happened the text has moved to `data-tip`, so both are checked.
@@ -14582,6 +16135,63 @@ function drawBlame() {
   }
 }
 
+// The `field` the server logs a row's creation under. Empty, so it can never
+// collide with a column -- `db.CREATED_FIELD`, spelled the same way.
+const CREATED_FIELD = "";
+
+// What a box holds right now, in the stored form `historyValue` formats. A
+// select's value is the code; every date field reads and writes ISO.
+function shownValue(node) {
+  return node && typeof node.value === "string" ? node.value : "";
+}
+
+// A field nobody has changed since its row was made: the value it was made with,
+// as the last line of the Alt+click panel. The name is what the creation entry
+// itself records, so it is said in its words.
+function blameMadeWith(field, created, value) {
+  if (field === "name" && created.new_value) return `Created as “${created.new_value}”`;
+  if (value === "") return "Empty since it was made";
+  return `Set when it was made: ${historyValue(field, value)}`;
+}
+
+// **A stored value in the words the page uses for it.** The log keeps what the
+// column holds -- an ISO date, a stage code, a 0/1 tick -- and a history that
+// read `2026-12-07 → 2026-12-14` beside a page that says "7 Dec 2026" made the
+// reader translate. Display only: nothing reads this back.
+const HISTORY_STAGE = { idea: "idea", planned: "committed", active: "committed", done: "closed" };
+const HISTORY_NUMBERS = ["duration_weeks", "effort_points", "velocity_override"];
+
+function historyValue(field, value) {
+  if (value === undefined || value === null || value === "") return "(empty)";
+  const text = String(value);
+  if (/(^|_)date$/.test(field) && /^\d{4}-\d{2}-\d{2}$/.test(text)) return longDate(text);
+  if (field === "stage" && HISTORY_STAGE[text]) return HISTORY_STAGE[text];
+  if (field === "tier" && TIER_LABEL[text] !== undefined) {
+    return text === "0" ? TIER_LABEL[text] : `tier ${text}`;
+  }
+  if (field === "kind" && KIND_LABEL[text] !== undefined) return KIND_LABEL[text];
+  if (field === "status" && STATUS_LABEL[text]) return STATUS_LABEL[text];
+  if (field === "done") return text === "1" ? "done" : "not done";
+  if (field === "achieved") return text === "1" ? "achieved" : "not achieved";
+  // A templated goal reads as `Label: text` lines here as on the map, rather
+  // than as its stored `##` markdown.
+  if (field === "goal") return goalForTip(text) || "(empty)";
+  // `2.0` is how a REAL column hands back 2; the box shows 2.
+  if (HISTORY_NUMBERS.includes(field) && text.trim() !== "" && Number.isFinite(Number(text))) {
+    return String(Number(text));
+  }
+  return text;
+}
+
+// All three parts and the flag. `clearTip` does the head, and hides the tip if
+// it is the one showing; the body and meta lines are blame's own.
+function forgetBlame(node) {
+  delete node.dataset.blame;
+  clearTip(node);
+  node.removeAttribute("data-tip-body");
+  node.removeAttribute("data-tip-meta");
+}
+
 function blameHead(row) {
   const who = row.author || "Somebody";
   return row.field ? `${who} changed this` : `${who} made this`;
@@ -14591,9 +16201,8 @@ function blameHead(row) {
 // the row was called instead of drawing an arrow from nothing.
 function blameChange(row) {
   if (!row.field) return row.new_value ? `Created as “${row.new_value}”` : "Created";
-  const was = row.old_value === "" ? "(empty)" : row.old_value;
-  const now = row.new_value === "" ? "(empty)" : row.new_value;
-  return `${was} → ${now}`;
+  const change = `${historyValue(row.field, row.old_value)} → ${historyValue(row.field, row.new_value)}`;
+  return row.reason ? `${change} — why: ${row.reason}` : change;
 }
 
 function blameMeta(row) {
@@ -14695,9 +16304,13 @@ function sprintHistoryPick(version) {
   return pick;
 }
 
-// What putting this version back would change, against the file as it is now.
-// Read in one call with the copy itself, so the two halves cannot disagree about
-// which version of "now" they are describing.
+// **What this version's own saves changed** (decided 2026-12-11): the copy
+// against the one taken after it, or the file now for the newest. Every entry
+// used to be compared with the file now, so the newest edit showed under every
+// name and nobody's own change was under theirs -- a copy is the file *before*
+// the saves listed with it. What putting the copy back would undo is a
+// different question, asked by the restore button and answered in its
+// confirmation, from the same read so the two cannot describe different "nows".
 async function showSprintDiff(version) {
   const pane = $("history-window-diff");
   const tally = $("history-window-tally");
@@ -14716,28 +16329,29 @@ async function showSprintDiff(version) {
     pane.appendChild(element("div", "diff-none", "Could not read that version."));
     return;
   }
-  const counts = payload.tally || { added: 0, dropped: 0 };
-  tally.textContent = `${counts.dropped} line(s) would come back, `
-    + `${counts.added} would go — against the file as it is now`;
+  const counts = payload.change_tally || { added: 0, dropped: 0 };
+  tally.textContent = `${versionAuthors(version)} added ${counts.added} line(s) `
+    + `and removed ${counts.dropped} in ${version.saves > 1 ? `${version.saves} saves` : "this save"}`;
 
-  const rows = payload.diff || [];
-  const changed = rows.filter((row) => row.kind === "add" || row.kind === "drop");
-  if (!changed.length) {
+  const rows = payload.change || [];
+  if (!rows.some((row) => row.kind === "add" || row.kind === "drop")) {
     pane.appendChild(element("div", "diff-none",
-      "Identical to the file as it stands. Nothing would change."));
+      "These saves left the file as they found it."));
   } else {
     for (const row of rows) pane.appendChild(diffRow(row));
   }
 
+  const undo = payload.tally || { added: 0, dropped: 0 };
+  const differs = undo.added > 0 || undo.dropped > 0;
   const actions = element("div", "history-actions");
   actions.style.padding = "12px";
-  const restore = element("button", "history-restore", "Put this version back");
+  const restore = element("button", "history-restore", "Put the file back as it was before these saves");
   restore.type = "button";
-  restore.disabled = !changed.length;
-  restore.title = changed.length
-    ? "Overwrites the file with this version. What is there now is kept."
-    : "This version and the file are already the same.";
-  restore.onclick = () => restoreSprint(version);
+  restore.disabled = !differs;
+  restore.title = differs
+    ? "Undoes these saves and every one after them. What is there now is kept as another version."
+    : "The file is already as it was before these saves.";
+  restore.onclick = () => restoreSprint(version, undo);
   actions.appendChild(restore);
   pane.appendChild(actions);
 }
@@ -14764,10 +16378,14 @@ function diffRow(row) {
 // **Confirmed, because it overwrites a file somebody may be typing in.** The
 // restore is a save like any other -- it snapshots what it replaces first, so
 // this is undoable, which is what the message says rather than implying.
-async function restoreSprint(version) {
+async function restoreSprint(version, undo = { added: 0, dropped: 0 }) {
+  // Said in numbers, because putting a copy back undoes every save after it --
+  // other people's included -- and "the version from Tuesday" does not say so.
   const answer = confirm(
-    `Put ${state.sprint.name} back to the version from ${blameWhen(version.at)}`
-    + `, saved by ${versionAuthors(version)}?\n\n`
+    `Put ${state.sprint.name} back as it was before the saves by `
+    + `${versionAuthors(version)} ${blameWhen(version.at)}?\n\n`
+    + `Against the file as it is now, ${undo.dropped} line(s) would come back `
+    + `and ${undo.added} would go -- this undoes these saves and every one after them.\n\n`
     + "What is in the file now is kept as another version, so this can be undone.");
   if (!answer) return;
   try {
@@ -14807,15 +16425,20 @@ async function openHistory(node) {
   placeHistory(panel, node);
 
   let rows = [];
+  let keepDays = 0;
   try {
     const payload = await api(
       `/api/versions/${parts.entity}/${parts.id}?field=${encodeURIComponent(parts.field)}`);
     rows = payload.rows || [];
+    keepDays = Number(payload.keep_days) || 0;
   } catch (_) {
     // Same bargain the tips make: nobody asked for this beyond the press, so a
     // failed read says so in the panel rather than throwing a toast over the plan.
   }
-  if (!rows.length) {
+  // Where the field started, as the last line. Read off the creation entry the
+  // tips already hold rather than asked for again.
+  const created = (state.blame[blameKey(parts.entity, parts.id)] || {})[CREATED_FIELD];
+  if (!rows.length && !created) {
     panel.appendChild(element("span", "history-empty", "Nothing recorded yet."));
     placeHistory(panel, node);
     return;
@@ -14825,9 +16448,41 @@ async function openHistory(node) {
     line.appendChild(historyChange(row));
     line.appendChild(element("span", "history-who",
       `${row.author || "Somebody"} · ${blameWhen(row.at)}`));
+    if (row.reason) line.appendChild(element("span", "history-why", `why: ${row.reason}`));
+    panel.appendChild(line);
+  }
+  if (created) {
+    const line = element("div", "history-row");
+    line.appendChild(element("span", "history-change",
+      historyOrigin(parts.field, created, rows, shownValue(node), keepDays)));
+    line.appendChild(element("span", "history-who",
+      `${created.author || "Somebody"} · ${blameWhen(created.at)}`));
     panel.appendChild(line);
   }
   placeHistory(panel, node);
+}
+
+// What the field held when its row was made. With changes since, that is the
+// oldest change's "before" -- every write is logged, so nothing came between.
+//
+// **Only when nothing in between can be missing**, and two things can hide it.
+// A full page of rows may not reach back that far. And the prune drops changes
+// older than `keepDays` bar the newest per field, while the creation entry --
+// the newest of its own -- always survives: for a row made before the window,
+// the oldest change still listed may be from the middle of its life. Either
+// way it says only that the row was made, rather than naming a value it cannot
+// vouch for. `keepDays` 0 means nothing is ever pruned.
+const VERSION_LOG_LIMIT = 200;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function historyOrigin(field, created, rows, value, keepDays = 0, now = Date.now()) {
+  if (field === "name" && created.new_value) return `Created as “${created.new_value}”`;
+  if (rows.length >= VERSION_LOG_LIMIT) return "Made";
+  const madeAt = new Date(created.at).getTime();
+  if (keepDays > 0 && !(madeAt >= now - keepDays * DAY_MS)) return "Made";
+  if (!rows.length) return blameMadeWith(field, created, value);
+  const first = rows[rows.length - 1].old_value;
+  return first === "" ? "Made with this empty" : `Made with ${historyValue(field, first)}`;
 }
 
 // Built from spans rather than one string so the replaced value can be struck
@@ -14838,11 +16493,9 @@ function historyChange(row) {
     change.textContent = row.new_value ? `Created as “${row.new_value}”` : "Created";
     return change;
   }
-  change.appendChild(element("span", "history-was",
-    row.old_value === "" ? "(empty)" : row.old_value));
+  change.appendChild(element("span", "history-was", historyValue(row.field, row.old_value)));
   change.appendChild(element("span", null, " → "));
-  change.appendChild(element("span", "history-now",
-    row.new_value === "" ? "(empty)" : row.new_value));
+  change.appendChild(element("span", "history-now", historyValue(row.field, row.new_value)));
   return change;
 }
 
@@ -15078,6 +16731,7 @@ async function loadRuleSummary() {
 }
 
 bindEvents();
+bindReleaseNotes();
 watchPresence();
 // Alt+click on any field with history. Delegated for `watchPresence`'s reason:
 // every render rebuilds the boxes, and a listener per box would go with them.
@@ -15091,6 +16745,9 @@ watchSprintLocks();
 // keydown. See `editor.js` -- the browser's own undo stack cannot survive the
 // redraws that editor does, so the app keeps one.
 watchSprintUndo();
+// Copying a selection in the Sprint tab as markdown or as text (FR-28). On the
+// document for the reason above, and so the bar survives every render.
+watchSprintCopy();
 watchTheClock();
 // Every date input, the ones in index.html and every one a render builds, reads
 // "7 Sep 2026" and opens the app's own calendar. See `watchDateFields`.
@@ -15108,6 +16765,9 @@ loadRuleSummary();
 // unhides itself when the answer arrives, and every other tab is usable in the
 // meantime. With the feature off this is the only Issues request ever made.
 loadIssuesConfig();
+// Not awaited: the version and the notes are furniture, and a failed read only
+// leaves the logo without a number.
+loadReleases();
 loadProjects();
 // After the first read, not before: the socket's job is to say what changed
 // *since*, and its own first open deliberately reloads nothing.

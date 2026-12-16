@@ -1,0 +1,71 @@
+{
+  "releases": [
+    {
+      "version": "2026.12.3",
+      "date": "2026-12-13",
+      "changes": [
+        {
+          "title": "Status suggestions in a sprint table",
+          "text": "Typing in a Status cell offers the statuses already used across the sprint files, with how often each is used and a dot for done or open. Pick one to keep everyone's spelling the same."
+        },
+        {
+          "title": "A PIC split is checked as you type",
+          "text": "When a PIC cell shares a task between people (@A 60% @B 40%), it is outlined in amber if the shares do not add up to 100%, and hovering says by how much."
+        }
+      ]
+    },
+    {
+      "version": "2026.12.2",
+      "date": "2026-12-13",
+      "changes": [
+        {
+          "title": "One click in a sprint file",
+          "text": "Clicking a paragraph, heading, list line or table cell puts the caret where you clicked, first time."
+        },
+        {
+          "title": "Select and copy in a sprint file",
+          "text": "Drag over text to select it, across blocks if you like; a click still opens a block. A bar over the selection copies it as Markdown or as plain text, and Ctrl+C pasted into another sprint file keeps its headings, lists and tables. Copy only: a selection across blocks cannot be cut or typed over."
+        },
+        {
+          "title": "Undo after moving between blocks",
+          "text": "Ctrl+Z keeps working after you edit one block and click straight into the next."
+        },
+        {
+          "title": "History tips belong to their project",
+          "text": "Opening a project with no history no longer shows the last project's “changed this” tip. History reads as the page does (7 Dec 2026, committed, 2), and Alt+click ends with what a field started as."
+        },
+        {
+          "title": "A save changes only the field you edited",
+          "text": "Renaming a project no longer records a stage or goal change nobody made, and is not refused because somebody else changed a different field."
+        },
+        {
+          "title": "Sprint file history, one save at a time",
+          "text": "Each earlier version shows what that save changed, not everything since. One copy is kept per file every ten minutes, whoever is saving."
+        },
+        {
+          "title": "“1 phase late”",
+          "text": "Shown beside the stage on the project header and portfolio rows when a phase has run past its end while the project is still under way."
+        }
+      ]
+    },
+    {
+      "version": "2026.12.1",
+      "date": "2026-12-08",
+      "changes": [
+        {
+          "title": "Project notes",
+          "text": "One box on every project, under Details and beside the goal, for what someone opening it should know first."
+        },
+        {
+          "title": "The goal follows a template",
+          "text": "Goal, Objective and Success criteria, one box each. Edit template, under the boxes, changes them for every project. A goal written before keeps its text in its own box, with buttons to move it into Goal, Objective or Success criteria. If two people save the template at once, the second is told rather than overwriting the first. While someone is typing in a goal, its boxes are read-only for everyone else.",
+          "how": true
+        },
+        {
+          "title": "Version and release notes",
+          "text": "The version shows beside the logo; click it for these notes."
+        }
+      ]
+    }
+  ]
+}

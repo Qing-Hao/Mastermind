@@ -61,6 +61,7 @@ estimate and the overlap with the window is the bar's width, because summing
 points across a window is a points-per-day constant in disguise.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -708,6 +709,22 @@ def check_phase_overdue(phase, today):
             f"'{phase.get('status')}'."
         ),
     )
+
+
+def phases_late(phases, today):
+    """How many of a project's phases V6 finds late. A count, and nothing else.
+
+    The readout beside the stage (decided 2026-12-11): a project whose first
+    phase ran past its end while the second is under way reads `active`, because
+    the `overdue` rung waits for the whole runway -- correct for the rung, and
+    quiet about the thing a reader most wants to know. This says it without
+    moving the ladder: no rung reads it, no rule fires on it, nothing is stored.
+
+    **V6 is asked, never re-derived**, so the label and the warning cannot
+    disagree about a boundary: a phase never started counts once its end has
+    passed, one day late counts, done never does, unscheduled never does.
+    """
+    return sum(1 for phase in phases if check_phase_overdue(phase, today))
 
 
 def check_milestone_overdue(milestone, today):
@@ -1740,7 +1757,9 @@ TASK_OPEN = "open"
 # Status cell reading "Blocked on Done-ness" is one person's note, not two
 # states. Anything unrecognised -- including empty -- reads as open, which is the
 # honest default: nothing in the file said the work was finished.
-DONE_WORDS = ("done", "complete", "completed", "closed", "shipped")
+# `finished` joined on 2026-12-08 (PROMPT.md amendment 16): the team writes it,
+# and the year review counts a row only once its Status reads done.
+DONE_WORDS = ("done", "complete", "completed", "closed", "shipped", "finished")
 BLOCKED_WORDS = ("blocked", "on hold", "waiting", "paused")
 
 
@@ -1778,3 +1797,755 @@ def task_tally(rows):
     tally["ringing"] = sum(count for state, count in tally.items() if task_rings(state))
     tally["total"] = sum(tally[state] for state in (TASK_OPEN, TASK_BLOCKED, TASK_DONE))
     return tally
+
+
+# --- commitments: reasons, baselines, actual dates ---------------------------
+#
+# PROMPT.md amendment 15. Once a project is committed, its dates are a promise,
+# and moving one needs a sentence saying why. The baseline is the promise as it
+# stood when made; the actual date is when the thing was finished. Every function
+# here is pure -- the routes read the rows and today and hand them in.
+#
+# **Nothing here moves a date.** The reason check refuses a write that lacks a
+# sentence (non-negotiable 2's third refusal, amendment 15); the baseline fill
+# copies dates that already exist; the actual date is today only when somebody
+# ticks something done today. Non-negotiable 1 is untouched.
+
+# The date-bearing fields of each entity. Weeks are on the list because they move
+# a phase's end -- but only on a dated phase; on an undated one they move nothing.
+DATED_FIELDS = {
+    "project": ("start_date",),
+    "phase": ("start_date", "duration_weeks"),
+    "milestone": ("target_date",),
+}
+
+
+def is_committed(stage):
+    """Has somebody promised this work? Every stored stage but `idea` says so.
+
+    `done` counts: a closed project's dates are still the record of what was
+    promised, and moving one after the fact is exactly what needs a reason.
+    """
+    return (stage or "") != STAGE_IDEA
+
+
+# The day a thing was actually finished. Written by the tick as today; a value
+# sent explicitly is somebody saying when it *really* landed, and on a committed
+# project that moves the comparison with the promise -- so it needs a reason
+# like a planned date does (widened 2026-12-11, at the requester's instruction:
+# an unexplained back-date would turn a late delivery into an on-time one).
+ACTUAL_FIELDS = {
+    "phase": ("delivered_on",),
+    "milestone": ("achieved_on",),
+}
+
+
+def reason_needed_for(entity, stage, before, updates, today=None):
+    """The date fields of this write that need a reason, in order. Empty if none.
+
+    A field needs one when the project is committed, the write changes it, and
+    it moves a date somebody could already see: giving an undated row its first
+    date is a decision rather than a change, and so is the weeks of a phase that
+    has no start. Clearing a date that was set *is* a change.
+
+    An actual date (`ACTUAL_FIELDS`) is stricter, because the empty value is not
+    "not yet decided" but "the tick has not run": any explicit value other than
+    `today` -- what the tick itself would write -- needs a reason, and so does
+    changing or clearing one already recorded. Without `today`, only changes to
+    a recorded value are caught.
+    """
+    if not is_committed(stage):
+        return []
+    needed, actual = [], []
+    for field in ACTUAL_FIELDS.get(entity, ()):
+        if field not in updates or same_stored_value(before.get(field), updates[field]):
+            continue
+        recorded = str(before.get(field) or "").strip()
+        written = as_optional_date(updates[field])
+        if recorded or (today is not None and written != as_date(today)):
+            actual.append(field)
+    for field in DATED_FIELDS.get(entity, ()):
+        if field not in updates or same_stored_value(before.get(field), updates[field]):
+            continue
+        if field == "duration_weeks":
+            if not is_scheduled(before):
+                continue
+        elif not str(before.get(field) or "").strip():
+            continue
+        needed.append(field)
+    return needed + actual
+
+
+# Leads the reason the server writes on items moved *because* another one was
+# -- the "move the later items too?" banner. The edit they followed carries the
+# real reason; the followers say which edit they followed, under this mark, so a
+# reader that lists slips can count that edit once rather than once per
+# follower. The server writes the mark and strips it from anything typed, so a
+# person cannot pass a reason off as a follow.
+FOLLOWED_MARK = "\u21b3 "
+
+
+def is_followed_reason(reason):
+    return str(reason or "").startswith(FOLLOWED_MARK)
+
+
+def strip_followed_mark(text):
+    """A typed reason with any leading follow mark taken off."""
+    text = str(text or "").strip()
+    while text.startswith(FOLLOWED_MARK.strip()):
+        text = text[len(FOLLOWED_MARK.strip()):].strip()
+    return text
+
+
+def uncommit_needs_reason(stage_before, stage_after):
+    """Taking a committed project back to an idea is a change of promise too."""
+    return is_committed(stage_before) and not is_committed(stage_after)
+
+
+def crosses_commitment(stage_before, stage_after):
+    """Does this stage write move the project across the commit line, either way?
+
+    Either way, because the baseline is filled on both crossings: on the way in
+    it records the promise, and on the way out it pins whatever a project that
+    predates baselines had promised, so un-committing, re-dating and
+    re-committing cannot launder a slip.
+    """
+    return is_committed(stage_before) != is_committed(stage_after)
+
+
+def phase_due(phase):
+    """The last working day of a dated phase, as a date -- the day it is due.
+
+    `end_date` is exclusive (see `last_weekday_before`), and a promise is read
+    as "done by Friday", so the baseline and the actual both compare against the
+    day a reader would say. None while the phase is undated.
+    """
+    return last_weekday_before(phase_end_date(phase))
+
+
+def baseline_of(entity, row):
+    """The baseline columns as `row` stands now: what "commit to this" records."""
+    if entity == "phase":
+        due = phase_due(row)
+        return {
+            "baseline_start": str(row.get("start_date") or "") if due else "",
+            "baseline_end": due.isoformat() if due else "",
+        }
+    if entity == "milestone":
+        target = as_optional_date(row.get("target_date"))
+        return {"baseline_target": target.isoformat() if target else ""}
+    return {}
+
+
+def has_baseline(entity, row):
+    if entity == "phase":
+        return bool(str(row.get("baseline_end") or "").strip())
+    if entity == "milestone":
+        return bool(str(row.get("baseline_target") or "").strip())
+    return False
+
+
+def baseline_fill(entity, stage, before, after):
+    """Baseline columns a write should add, or {} when it should add none.
+
+    Only on a committed project, and only where the row has no baseline yet --
+    **a baseline is never overwritten here**; replacing one is the explicit
+    re-baseline, which carries its own reason. When the row was already dated,
+    the baseline is the date *before* this write, because this write is the
+    first change to the promise; when it was undated, it is the date this write
+    gives it, because that is the promise being made.
+    """
+    if not is_committed(stage) or has_baseline(entity, before):
+        return {}
+    for row in (before, after):
+        filled = baseline_of(entity, row)
+        if any(filled.values()):
+            return filled
+    return {}
+
+
+def actual_on_close(was_closed, now_closed, actual_before, today):
+    """The actual date a tick writes: today when it closes, '' when it reopens.
+
+    None means "leave the column alone" -- nothing about being closed changed.
+    A date somebody already entered is kept rather than replaced by today, so
+    correcting the actual date and then re-saving the tick does not undo it.
+    """
+    if now_closed and not was_closed:
+        return str(actual_before or "").strip() or as_date(today).isoformat()
+    if was_closed and not now_closed:
+        return ""
+    return None
+
+
+def date_variance(baseline, planned, actual):
+    """How far the plan and the delivery sit from the promise, in days.
+
+    `baseline`, `planned` and `actual` are dates or ISO strings, any of them
+    empty. `slip` is planned minus baseline -- how far the plan has moved since
+    the promise; `late` is actual minus baseline -- positive means delivered
+    after the promised day, negative early, None while not delivered or never
+    promised. A readout: no rule, stage, warning or date reads it.
+    """
+    promised = as_optional_date(baseline)
+    plan = as_optional_date(planned)
+    done = as_optional_date(actual)
+    return {
+        "slip": (plan - promised).days if promised and plan else None,
+        "late": (done - promised).days if promised and done else None,
+    }
+
+
+def phase_variance(phase):
+    """`date_variance` for one phase, against the day it is due."""
+    due = phase_due(phase)
+    return date_variance(phase.get("baseline_end"), due, phase.get("delivered_on"))
+
+
+def milestone_variance(milestone):
+    return date_variance(milestone.get("baseline_target"),
+                         milestone.get("target_date"), milestone.get("achieved_on"))
+
+
+# --- the year review ----------------------------------------------------------
+#
+# PROMPT.md amendment 16. What a person owned and did in a calendar year, and
+# what the team achieved, worked out on every read from the plan and the sprint
+# files. **Nothing here is stored and nothing here writes.** The functions take
+# rows that `main.py` has already read -- the sprint files parsed into rows, the
+# projects with their phases and checkpoints -- and `today` where the answer
+# depends on it.
+#
+# Two sources, and they answer different questions. The project's planned SP
+# (the phases' `effort_points`) is the *plan*, and it is what makes a project big
+# or small. A sprint row's SP is *what happened*, and it counts only when the
+# row's Status reads done -- `task_state`, the same reading the task bell uses.
+#
+# What this deliberately overturns, each named in amendment 16: points summed
+# across sprint files (non-negotiable 8, amendment 11), counting by owner
+# (amendment 10), a page about one person (amendment 6), and a list that reads
+# version rows (amendment 8). What it keeps: nothing below derives a stage, a
+# date or a warning, and nothing is remembered about who looked.
+
+REVIEW_PRODUCT = "product"
+REVIEW_PLATFORM = "platform"
+REVIEW_INTERRUPT = "interrupt"
+
+# Matched inside the section heading, so `4. Enablement / Platform Work` and
+# `Platform` both read as platform. Interrupts are tested first: a heading that
+# says both is about the unplanned work.
+INTERRUPT_HEADING_WORDS = ("unplanned", "interrupt")
+PLATFORM_HEADING_WORDS = ("enablement", "platform")
+
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+_SHARE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+_DURATION = re.compile(r"(\d+(?:\.\d+)?)\s*([a-z]*)", re.I)
+HOUR_UNITS = ("", "h", "hr", "hrs", "hour", "hours")
+MINUTE_UNITS = ("m", "min", "mins", "minute", "minutes")
+# A split may be off by rounding -- 33.3 + 33.3 + 33.4 -- and still mean 100.
+SHARE_TOLERANCE = 0.01
+
+
+def review_section(heading):
+    """Which kind of work a sprint table holds, read off the heading above it."""
+    text = normalised_status(heading)
+    if any(word in text for word in INTERRUPT_HEADING_WORDS):
+        return REVIEW_INTERRUPT
+    if any(word in text for word in PLATFORM_HEADING_WORDS):
+        return REVIEW_PLATFORM
+    return REVIEW_PRODUCT
+
+
+def review_kind(headings):
+    """Which kind of work a table holds, from the chain of headings above it.
+
+    `headings` runs outermost first -- `["4. Enablement / Platform Work",
+    "Carry-over"]` for a table under a `###` inside a `##`. The innermost heading
+    that names a kind decides; one that names none (a `### Carry-over`) inherits
+    from the heading it sits under, so a sub-heading never turns platform work
+    into product work. Product when nothing on the chain names a kind.
+    """
+    for heading in reversed(list(headings)):
+        kind = review_section(heading)
+        if kind != REVIEW_PRODUCT:
+            return kind
+    return REVIEW_PRODUCT
+
+
+def heading_chain(chain, level, text):
+    """`chain` after a heading of `level`: deeper or equal ones closed, this one open.
+
+    `chain` is a list of `(level, text)`, outermost first. Returns a new list.
+    """
+    return [one for one in chain if one[0] < level] + [(level, text)]
+
+
+def column_name(header):
+    """A table header as the review matches it: `**PIC**`, `PIC(s)` and `pic` are one.
+
+    Emphasis and code marks are dropped, a trailing `(s)` is dropped, spacing is
+    collapsed and case folded. The editor's `columnName` mirrors this, so the
+    cell it checks is the cell the review reads.
+    """
+    text = re.sub(r"[*_`]", " ", str(header or ""))
+    text = re.sub(r"\(s\)", "", text, flags=re.I)
+    return " ".join(text.split()).lower()
+
+
+def parse_points(text):
+    """The first number in an SP cell, or None. `5`, `3.5` and `5 SP` all read."""
+    found = _NUMBER.search(str(text or ""))
+    return float(found.group(0)) if found else None
+
+
+def parse_hours(text):
+    """An Actual Time cell in hours, or None when it cannot be read as time.
+
+    `2h`, `1.5 hours`, `90 min`, `1h 30m` and a bare `3` (hours) all read. A day
+    does not: how many hours a day is would be a constant this module would have
+    to invent, so `1d` is unreadable and the row is counted as an item with no
+    hours rather than guessed at.
+    """
+    text = str(text or "").strip().lower()
+    if not text:
+        return None
+    total = 0.0
+    found = False
+    for number, unit in _DURATION.findall(text):
+        if unit in HOUR_UNITS:
+            total += float(number)
+        elif unit in MINUTE_UNITS:
+            total += float(number) / 60
+        else:
+            return None
+        found = True
+    return round(total, 2) if found else None
+
+
+def handle_spots(cell, handles):
+    """Where each handle sits in `cell`, as `(position, handle)` in reading order.
+
+    The same longest-first, blank-out matching `main.mentioned_handles` uses, so
+    `@Bern` is never found inside `@Bernard`; the `@` is optional, because inside
+    a PIC column a bare name means the same thing.
+    """
+    lowered = (cell or "").lower()
+    spots = []
+    for handle in sorted(handles, key=len, reverse=True):
+        needle = handle.lower()
+        start = 0
+        while True:
+            at = lowered.find(needle, start)
+            if at < 0:
+                break
+            after = at + len(needle)
+            if after < len(lowered) and (lowered[after].isalnum() or lowered[after] in "_-"):
+                start = after
+                continue
+            spots.append((at, handle))
+            lowered = lowered[:at] + " " * len(needle) + lowered[after:]
+            break
+    return sorted(spots)
+
+
+def pic_split(cell, handles):
+    """How a PIC cell shares its row between the people it names.
+
+    `handles` is who the cell names (the caller matched them against the
+    directory). Returns `{"shares": {handle: fraction}, "problem": text}`.
+
+    - **No percentages** is an equal split: `@QingHao @Bernard` is half each.
+    - **Every name carries one**, written after it: `@QingHao 60% @Bernard 40%`.
+      They must add up to 100.
+    - Anything else is a `problem`, and a row with a problem counts for nobody
+      until it is fixed -- the editor flags it in the cell, and the review lists
+      it. Guessing a share would put a number on a person nobody wrote down.
+    """
+    named = list(dict.fromkeys(handles))
+    if not named:
+        return {"shares": {}, "problem": ""}
+    text = cell or ""
+    percents = [(found.start(), float(found.group(1))) for found in _SHARE.finditer(text)]
+    if not percents:
+        return {"shares": {handle: 1 / len(named) for handle in named}, "problem": ""}
+
+    spots = handle_spots(text, named)
+    given = {}
+    for at, value in percents:
+        owner = next((handle for spot, handle in reversed(spots) if spot < at), None)
+        if owner is None:
+            return {"shares": {}, "problem": "Write each share after the name it belongs to."}
+        if owner in given:
+            return {"shares": {}, "problem": f"Two shares after @{owner}."}
+        given[owner] = value
+    missing = [handle for handle in named if handle not in given]
+    if missing:
+        return {"shares": {}, "problem":
+                f"@{missing[0]} has no share. Give every name a share, or none."}
+    total = sum(given.values())
+    if abs(total - 100) > SHARE_TOLERANCE:
+        return {"shares": {}, "problem": f"Shares add up to {total:g}%, not 100%."}
+    return {"shares": {handle: value / 100 for handle, value in given.items()},
+            "problem": ""}
+
+
+def in_year(day, year):
+    """True when an ISO date string falls in calendar `year`."""
+    found = as_optional_date(day)
+    return found is not None and found.year == int(year)
+
+
+def sprint_year(window):
+    """The calendar year a sprint counts towards: the year it ends in. None if undated.
+
+    A sprint that starts on 22 December and ends on 5 January is next year's.
+    One rule, so no sprint is ever counted in two years or none.
+    """
+    end = as_optional_date((window or {}).get("end"))
+    return end.year if end else None
+
+
+def _blank_figures():
+    return {
+        "product": {"sp": 0.0, "items": 0},
+        "platform": {"sp": 0.0, "items": 0, "list": []},
+        "interrupts": {"hours": 0.0, "items": 0, "no_time": 0, "list": []},
+        "reviews": {"count": 0, "credit": 0.0},
+        "per_sprint": {},
+        "projects": {},
+        "unlinked": {"items": 0, "sp": 0.0},
+    }
+
+
+def _round_figures(figures):
+    for key in ("product", "platform"):
+        figures[key]["sp"] = round(figures[key]["sp"], 2)
+    figures["interrupts"]["hours"] = round(figures["interrupts"]["hours"], 2)
+    figures["reviews"]["credit"] = round(figures["reviews"]["credit"], 2)
+    figures["unlinked"]["sp"] = round(figures["unlinked"]["sp"], 2)
+    figures["per_sprint"] = [
+        {"number": number, "product": round(one["product"], 2),
+         "platform": round(one["platform"], 2)}
+        for number, one in sorted(figures["per_sprint"].items())]
+    figures["projects"] = sorted(
+        ({"project_id": project_id, "items": one["items"], "sp": round(one["sp"], 2)}
+         for project_id, one in figures["projects"].items()),
+        key=lambda one: (-one["sp"], -one["items"]))
+    return figures
+
+
+def review_row_problem(row, split):
+    """Why a row that would count cannot be credited to anyone, or ''."""
+    if split["problem"]:
+        return split["problem"]
+    if not row.get("pic_handles"):
+        if (row.get("pic") or "").strip():
+            return f"No one in the directory is named here: “{row['pic'].strip()}”."
+        return "No PIC named."
+    return ""
+
+
+def review_work(sprints, year, review_credit=1.0):
+    """Sprint-file figures for one calendar year, per person and for the team.
+
+    `sprints` is every sprint file as `{"number", "name", "window", "rows"}`, and
+    each row is what `main.review_rows` read from one table row: `kind` (from
+    `review_section`), `task`, `pic`, `pic_handles`, `reviewers`, `points`,
+    `status`, `time`, `project_id`, `block`, `row`.
+
+    What counts:
+
+    - **Product and platform rows count once their Status reads done**, at the
+      SP in the row, split between the PICs by `pic_split`. SP goes to the PIC
+      only.
+    - **Each reviewer of a done row is credited one review**, and
+      `review_credit` SP of review effort. Kept apart and never added to SP.
+    - **Interrupt rows count as soon as they are written down** -- the table is
+      filled in after the fact and has no Status. Hours are split like SP.
+    - **A row with a problem counts for nobody**, the team included, and is
+      listed under `problems` so somebody can fix the cell. That keeps the team
+      figure equal to the sum of the people.
+    """
+    year = int(year)
+    people = {}
+    team = _blank_figures()
+    problems = []
+    counted, undated = [], []
+
+    def figures_for(handle):
+        return people.setdefault(handle, _blank_figures())
+
+    for sprint in sprints:
+        ends_in = sprint_year(sprint.get("window"))
+        if ends_in is None:
+            undated.append({"number": sprint["number"], "name": sprint.get("name", "")})
+            continue
+        if ends_in != year:
+            continue
+        counted.append({"number": sprint["number"], "name": sprint.get("name", ""),
+                        "window": sprint["window"]})
+        for row in sprint.get("rows", []):
+            kind = row.get("kind", REVIEW_PRODUCT)
+            interrupt = kind == REVIEW_INTERRUPT
+            if not interrupt and task_state(row.get("status")) != TASK_DONE:
+                continue
+            split = pic_split(row.get("pic", ""), row.get("pic_handles", []))
+            problem = review_row_problem(row, split)
+            if problem:
+                problems.append({
+                    "sprint": sprint["number"], "name": sprint.get("name", ""),
+                    "block": row.get("block"), "row": row.get("row"),
+                    "task": row.get("task", ""), "cell": row.get("pic", ""),
+                    "problem": problem,
+                    "handles": list(row.get("pic_handles", []))
+                               + list(row.get("reviewers", [])),
+                })
+                continue
+
+            if interrupt:
+                hours = parse_hours(row.get("time"))
+                for target, share in [(team, 1.0)] + [
+                        (figures_for(handle), part) for handle, part in split["shares"].items()]:
+                    box = target["interrupts"]
+                    box["items"] += 1
+                    if hours is None:
+                        box["no_time"] += 1
+                    else:
+                        box["hours"] += hours * share
+                    box["list"].append({
+                        "task": row.get("task", ""), "sprint": sprint["number"],
+                        "time": row.get("time", ""),
+                        "hours": round(hours * share, 2) if hours is not None else None,
+                    })
+                continue
+
+            points = parse_points(row.get("points")) or 0.0
+            for target, share in [(team, 1.0)] + [
+                    (figures_for(handle), part) for handle, part in split["shares"].items()]:
+                sp = points * share
+                box = target[kind]
+                box["items"] += 1
+                box["sp"] += sp
+                if kind == REVIEW_PLATFORM:
+                    box["list"].append({"task": row.get("task", ""),
+                                        "sprint": sprint["number"], "sp": round(sp, 2)})
+                bar = target["per_sprint"].setdefault(
+                    sprint["number"], {"product": 0.0, "platform": 0.0})
+                bar[kind] += sp
+                project_id = row.get("project_id")
+                if project_id is None:
+                    target["unlinked"]["items"] += 1
+                    target["unlinked"]["sp"] += sp
+                else:
+                    one = target["projects"].setdefault(project_id, {"items": 0, "sp": 0.0})
+                    one["items"] += 1
+                    one["sp"] += sp
+            for reviewer in dict.fromkeys(row.get("reviewers", [])):
+                for target in (team, figures_for(reviewer)):
+                    target["reviews"]["count"] += 1
+                    target["reviews"]["credit"] += float(review_credit)
+
+    return {
+        "sprints": counted,
+        "undated": undated,
+        "people": {handle: _round_figures(one) for handle, one in people.items()},
+        "team": _round_figures(team),
+        "problems": problems,
+    }
+
+
+def owner_names(owner):
+    """The people a project's Owner field names, normalised for matching.
+
+    Free text (amendment 10), so `@QingHao`, `Qing Hao` and `QingHao / Bernard`
+    are all written. Split on the separators a PIC cell uses; each piece loses
+    its `@`, its case and its extra spaces.
+    """
+    pieces = re.split(r"[,;/&]|\band\b", str(owner or ""), flags=re.I)
+    return [name for name in (" ".join(piece.split()).lstrip("@").strip().casefold()
+                              for piece in pieces) if name]
+
+
+def owned_by(owner, handle, display_name=""):
+    """True when the Owner field names this person, by handle or display name."""
+    wanted = {" ".join(str(one).split()).casefold()
+              for one in (handle, display_name) if str(one or "").strip()}
+    return any(name in wanted for name in owner_names(owner))
+
+
+def promise_check(baseline, planned, actual):
+    """How a delivery compares with what was promised: `{"late", "against"}`.
+
+    Against the baseline when there is one (`against = "promise"`). A row made
+    before baselines existed (amendment 15) has none, so it falls back to the
+    plan's current date and says so (`against = "plan"`) -- that reading is
+    weaker, because the plan may have moved to meet the delivery. `late` is days,
+    positive late and negative early; None while not delivered or with nothing
+    to compare against.
+    """
+    done = as_optional_date(actual)
+    promised = as_optional_date(baseline)
+    against = "promise"
+    if promised is None:
+        promised = as_optional_date(planned)
+        against = "plan"
+    if done is None or promised is None:
+        return {"late": None, "against": against if promised else ""}
+    return {"late": (done - promised).days, "against": against}
+
+
+def project_delivery(milestones):
+    """When a project was delivered, by its checkpoints. Never by the manual close.
+
+    Delivered means every checkpoint is reached -- the reading `project_stage`
+    already uses for `done` -- and the day is the latest `achieved_on`. A project
+    whose checkpoints were reached before amendment 15 recorded the day is
+    delivered with `on = ''`, and the page lists it apart rather than placing it
+    in a month nobody recorded.
+    """
+    if not milestones_all_achieved(milestones):
+        return {"delivered": False, "on": "", "late": None, "against": ""}
+    days = [one.get("achieved_on") or "" for one in milestones]
+    on = max(days) if all(days) else ""
+    baselines = [one.get("baseline_target") for one in milestones if one.get("baseline_target")]
+    targets = [one.get("target_date") for one in milestones if one.get("target_date")]
+    check = promise_check(max(baselines) if baselines else "",
+                          max(targets) if targets else "", on)
+    return {"delivered": True, "on": on, **check}
+
+
+def review_project(project, phases, milestones, stage, big_points):
+    """One project as the review draws it: size, where it stands, the promise."""
+    planned = project_effort_points(phases)
+    start, end = project_span(project, phases)
+    return {
+        "id": project["id"],
+        "name": project.get("name", ""),
+        "kind": project.get("kind", ""),
+        "track": project.get("track", ""),
+        "owner": project.get("owner", ""),
+        "stage": stage,
+        "planned_sp": planned,
+        "big": planned >= int(big_points),
+        "start": start.isoformat() if start else "",
+        "end": end.isoformat() if end else "",
+        **{f"delivered_{key}" if key != "delivered" else key: value
+           for key, value in project_delivery(milestones).items()},
+    }
+
+
+def project_in_year(project, year, today):
+    """Whether a reviewed project belongs to calendar `year`.
+
+    Delivered that year; or not an idea and on the calendar at some point that
+    year (and not delivered in an earlier one); or not an idea, with no dates
+    yet, and the year asked about is this one -- an owned project still being
+    planned is part of somebody's year even before it has dates.
+    """
+    year = int(year)
+    if project["stage"] == STAGE_IDEA:
+        return False
+    if project["delivered_on"]:
+        return as_date(project["delivered_on"]).year == year
+    start = as_optional_date(project["start"])
+    end = as_optional_date(project["end"])
+    if start and end:
+        return start.year <= year <= end.year
+    return as_date(today).year == year
+
+
+def delivery_tally(items):
+    """Count deliveries against their promise: on time, late, and by how much.
+
+    `items` carry `late` (days or None). On time is on or before the day.
+    `unknown` counts deliveries with nothing to compare against.
+    """
+    lates = [one["late"] for one in items if one.get("late") is not None]
+    late = [days for days in lates if days > 0]
+    return {
+        "count": len(items),
+        "on_time": len(lates) - len(late),
+        "late": len(late),
+        "unknown": len(items) - len(lates),
+        "avg_late_days": round(sum(late) / len(late), 1) if late else 0,
+    }
+
+
+def phase_deliveries(phases, year):
+    """Phases delivered in `year`, each with its promise check."""
+    found = []
+    for phase in phases:
+        if not in_year(phase.get("delivered_on"), year):
+            continue
+        due = phase_due(phase)
+        found.append({"id": phase["id"], "project_id": phase.get("project_id"),
+                      "name": phase.get("name", ""), "on": phase["delivered_on"],
+                      **promise_check(phase.get("baseline_end"),
+                                      due.isoformat() if due else "",
+                                      phase["delivered_on"])})
+    return found
+
+
+def checkpoint_deliveries(milestones, year):
+    """Checkpoints reached in `year`, each with its promise check."""
+    return [{"id": one["id"], "project_id": one.get("project_id"),
+             "name": one.get("name", ""), "on": one["achieved_on"],
+             **promise_check(one.get("baseline_target"), one.get("target_date"),
+                             one["achieved_on"])}
+            for one in milestones if in_year(one.get("achieved_on"), year)]
+
+
+def quarter_goal_tally(goals, year):
+    """The year's quarter goals: how many were set and how many achieved."""
+    mine = sorted((goal for goal in goals
+                   if str(goal.get("period", "")).startswith(f"{int(year)}-Q")
+                   and str(goal.get("goal", "")).strip()),
+                  key=lambda goal: goal["period"])
+    return {
+        "set": len(mine),
+        "achieved": sum(1 for goal in mine if goal.get("achieved")),
+        "missed": [goal["period"] for goal in mine if not goal.get("achieved")],
+    }
+
+
+def reversed_changes(versions):
+    """Ids of logged changes that an immediately later change put back.
+
+    `versions` are item_version rows, oldest first. When the next change to the
+    same field of the same row swaps its old and new values back, both are an
+    act and its undo -- moved +7 then -7 -- and neither is a slip: the date is
+    where it was. Only the *next* change pairs, so a date moved, moved again and
+    then put back keeps all three.
+    """
+    last = {}
+    cancelled = set()
+    for one in versions:
+        key = (one["entity"], one["entity_id"], one["field"])
+        before = last.get(key)
+        if (before is not None and before["id"] not in cancelled
+                and str(before["old_value"]) == str(one["new_value"])
+                and str(before["new_value"]) == str(one["old_value"])):
+            cancelled.update((before["id"], one["id"]))
+            last.pop(key)
+            continue
+        last[key] = one
+    return cancelled
+
+
+def days_moved(field, old, new):
+    """How far one logged change moved a date, in days, or None.
+
+    A date field compares its two dates. `duration_weeks` moves a phase's end by
+    the difference in weeks. Anything else -- a baseline reset, an un-commit --
+    moves nothing by itself.
+    """
+    if field == "duration_weeks":
+        # Stored as REAL, so the log holds "3.0" -- and a phase may run 2.5 weeks.
+        try:
+            return round((float(new or 0) - float(old or 0)) * 7)
+        except ValueError:
+            return None
+    before, after = as_optional_date(old), as_optional_date(new)
+    if before and after:
+        return (after - before).days
+    return None
