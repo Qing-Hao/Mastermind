@@ -356,6 +356,17 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    column. Its AI box is the one outbound call the app makes besides Issues —
    off unless `OPENAI_API_KEY` is set, and it sends the page's figures.
 
+   **Widened 2026-12-16 — a moved deadline names its cause.** Amendment 15's
+   reason gains a `cause` picked from a short, team-extendable list
+   (`item_version.cause`), which overturns 15's "no category". Read off it, on
+   read: a project's slip history, a highlight on a project that keeps slipping
+   for the same cause, a "dates moved since last sprint" checklist written into
+   a new sprint file, and planning accuracy per quarter on the review page.
+   PROMPT.md amendment 17. The lines: **causes are never counted per person** —
+   who moved a date stays on each line, the sum by person is refused;
+   **nothing derives from a cause, a highlight or a tick**; a highlight is not a
+   rule or a stage and cannot be dismissed.
+
    **A readout is not a notification, and the difference is memory.** The overdue
    bell (`GET /api/late`) counts what is past its date, derived on read from the
    rows and today. Everyone sees the same list and nothing about it is stored, so
