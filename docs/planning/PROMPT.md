@@ -823,7 +823,8 @@ the text above, **the amendment wins** — the code follows the amendments.
 
     The lines:
 
-    - **A reason is required, never judged.** No list of acceptable reasons, no
+    - **A reason is required, never judged.** *(The "no category" half is
+      overturned by amendment 17.)* No list of acceptable reasons, no
       category, no approval. Free text only, at the requester's choice.
     - **No role.** Anybody signed in can move a date with a reason, un-commit
       with a reason, and reset the baseline with a reason. Who did is on record.
@@ -908,6 +909,72 @@ the text above, **the amendment wins** — the code follows the amendments.
     - **The AI sends the page's figures off the machine** -- handles, project
       names, reasons. That is the one outbound call this adds, and the key is
       what switches it on.
+
+17. **A moved deadline names its cause, and the team learns from the
+    pattern.** *(Added 2026-12-16. Overturns amendment 15's "no category";
+    narrows amendment 8's readers by two more; widens amendment 16 by a quarter
+    view. Non-negotiables 1, 2 and 4 are untouched.)*
+
+    The request: *"changing deadlines doesn't have much consequences of it, so
+    people doesn't adhere to it."* Asked what should happen, the requester
+    answered that **nothing is blocked**, but the team is **alerted to
+    reconsider, so they learn how to plan**; that accountability is **sign-off
+    in sprint review**; and, on how it should feel: *"more from the team
+    perspective ... if really thats the project keep on running into same
+    thing, it shall be highlighted so we can actually solve it ... we need to
+    transparent on these."* Deadlines here are **checkpoint targets and phase
+    ends** -- the rows amendment 15 already guards.
+
+    **The cause.** Every write amendment 15 asks a reason for now also carries a
+    `cause`, picked from a short list, beside the sentence: `item_version.cause`.
+    The baseline list is *Scope grew*, *Estimate was off*, *Waiting on another
+    team*, *People away*, *Priority changed*, *Other*; the team may add a word,
+    picked like a track (amendment 14). A missing cause is the same 422
+    `needs_reason` -- still a missing field, not an opinion about the date.
+
+    **Four readouts, all derived on read:**
+
+    - **Slip history, on the project.** The first promise, the date now, and
+      every move between them: when, who, cause, sentence, days. Read from the
+      version rows amendment 15 already writes.
+    - **A project that keeps slipping for the same cause is highlighted** -- on
+      the project, and in the team's review -- when one cause recurs on the same
+      project at or above a threshold, default 2, edited on the review page
+      (`settings.repeat_cause_threshold`). It names the project and the cause,
+      in plain sight, because the point is to fix the cause. **It is not a rule
+      and not a stage**: it does not join the V-list, colour the status or
+      change what the project reads as.
+    - **"Dates moved since last sprint"** -- when a sprint file is created, a
+      checklist of the moves made since the previous sprint's start, one line
+      each (item, days, cause, sentence, who), for the team to talk through and
+      tick. **The ticks are markdown and nothing reads them**; the file's save
+      history already says who ticked. Written once, at creation, by the route
+      -- `markdown.py` and `editor.js` stay ignorant of it.
+    - **Planning accuracy per quarter**, on the team view of the review page
+      (amendment 16): of the checkpoints and phase ends due that quarter, how
+      many landed on or before their promise, the median days late, and the
+      causes behind the rest. **Team and project only.**
+
+    **What still holds, and each is where it would become the tracker:**
+
+    - **Causes are never counted per person.** No tally, ranking, share or
+      chart of causes by who moved a date -- not on a person's review, not in
+      the AI box's figures, not anywhere. The person who moved a date is still
+      named on each line, because hiding it is not the transparency asked for;
+      what is refused is the *sum*, which turns a planning lesson into a score
+      and teaches people to choose the cause that protects them.
+    - **A cause is required, never judged.** No approval, no "valid cause", no
+      cause that is refused or costs anything. Amendment 15's "no role" holds.
+    - **Nothing derives from a cause, a highlight or a tick.** No rule, stage,
+      date or warning reads them; non-negotiable 1 is untouched -- a highlighted
+      project moves nothing.
+    - **Nothing remembers who looks.** No dismissal or snooze of a highlight; it
+      goes when the pattern does (a reset baseline starts the count again).
+    - **No backfill.** Moves recorded before this carry no cause and are shown as
+      "no cause recorded", never guessed from the sentence.
+    - **Amendment 8's export bound holds**: `item_version.cause` does not travel
+      in `/api/export`. The cause list and the threshold are settings and do;
+      the code PR claims the export version.
 
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
