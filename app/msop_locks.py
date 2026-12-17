@@ -93,28 +93,29 @@ LOCKS = Locks()
 # (method pattern, path pattern, how the project is found, section key)
 # The project is found by the entity named first: "project" is the id in the path.
 _ROUTES = [
-    (r"PUT", r"/api/msop/projects/(\d+)", "project", "details"),
-    (r"PUT", r"/api/msop/projects/(\d+)/(?:assignments|stakeholders)", "project", "people"),
-    (r"POST|PUT", r"/api/msop/projects/(\d+)/(?:deadline|actual-end)", "project", "dates"),
-    (r"POST", r"/api/msop/projects/(\d+)/phases", "project", "timeline"),
-    (r"PUT|DELETE", r"/api/msop/phases/(\d+)", "phase", "timeline"),
-    (r"POST", r"/api/msop/projects/(\d+)/milestones", "project", "timeline"),
-    (r"PUT|DELETE", r"/api/msop/milestones/(\d+)", "milestone", "timeline"),
+    (r"PUT", r"/api/msop/projects/([^/]+)", "project", "details"),
+    (r"PUT", r"/api/msop/projects/([^/]+)/(?:assignments|stakeholders)", "project", "people"),
+    (r"POST|PUT", r"/api/msop/projects/([^/]+)/(?:deadline|actual-end)", "project", "dates"),
+    (r"POST", r"/api/msop/projects/([^/]+)/phases", "project", "timeline"),
+    (r"PUT|DELETE", r"/api/msop/phases/([^/]+)", "phase", "timeline"),
+    (r"POST", r"/api/msop/projects/([^/]+)/milestones", "project", "timeline"),
+    (r"PUT|DELETE", r"/api/msop/milestones/([^/]+)", "milestone", "timeline"),
     # QH's own routes, still reachable (decision 026): same section.
-    (r"POST", r"/api/projects/(\d+)/milestones", "project", "timeline"),
-    (r"PUT|DELETE", r"/api/milestones/(\d+)", "milestone", "timeline"),
-    (r"DELETE", r"/api/phases/(\d+)", "phase", "timeline"),
-    (r"POST", r"/api/phases/(\d+)/deliverables", "phase", "timeline"),
-    (r"PUT|DELETE", r"/api/deliverables/(\d+)", "deliverable", "timeline"),
-    (r"POST", r"/api/msop/projects/(\d+)/expectations", "project", "targets"),
-    (r"PUT|DELETE", r"/api/msop/expectations/(\d+)", "expectation", "targets"),
-    (r"POST", r"/api/msop/projects/(\d+)/state-rows", "project", "state"),
-    (r"PUT|DELETE", r"/api/msop/state-rows/(\d+)", "state_row", "state"),
+    (r"POST", r"/api/projects/([^/]+)/milestones", "project", "timeline"),
+    (r"PUT|DELETE", r"/api/milestones/([^/]+)", "milestone", "timeline"),
+    (r"DELETE", r"/api/phases/([^/]+)", "phase", "timeline"),
+    (r"POST", r"/api/phases/([^/]+)/deliverables", "phase", "timeline"),
+    (r"PUT|DELETE", r"/api/deliverables/([^/]+)", "deliverable", "timeline"),
+    (r"POST", r"/api/msop/projects/([^/]+)/expectations", "project", "targets"),
+    (r"PUT|DELETE", r"/api/msop/expectations/([^/]+)", "expectation", "targets"),
+    (r"POST", r"/api/msop/projects/([^/]+)/state-rows", "project", "state"),
+    (r"PUT|DELETE", r"/api/msop/state-rows/([^/]+)", "state_row", "state"),
     (r"PUT", r"/api/msop/governance", None, "settings:governance"),
     (r"PUT", r"/api/msop/labels", None, "settings:labels"),
-    (r"POST|PUT", r"/api/msop/accounts(?:/\d+)?", None, "settings:accounts"),
-    (r"POST|PUT|DELETE", r"/api/msop/(?:target|state-row)-templates(?:/\d+)?", None, "settings:templates"),
-    (r"POST|PUT", r"/api/msop/people(?:/\d+)?", None, "settings:people"),
+    (r"PUT|DELETE", r"/api/msop/accounts/[^/]+/logo", None, "settings:accounts"),
+    (r"POST|PUT", r"/api/msop/accounts(?:/[^/]+)?", None, "settings:accounts"),
+    (r"POST|PUT|DELETE", r"/api/msop/(?:target|state-row)-templates(?:/[^/]+)?", None, "settings:templates"),
+    (r"POST|PUT", r"/api/msop/people(?:/[^/]+)?", None, "settings:people"),
 ]
 
 # Sections a page may ask to lock over /ws.
@@ -280,7 +281,12 @@ def section_for(method, path):
         if method in methods.split("|"):
             found = re.fullmatch(pattern, path)
             if found:
-                if entity and _too_big(found.group(1)):
+                if not entity:
+                    return (None, None, section)
+                raw = found.group(1)
+                if not (raw.isascii() and raw.isdigit()):
+                    return (entity, None, section)      # lax id: refused with 404 (T-112)
+                if _too_big(raw):
                     return None     # matches no row; the route answers 404
-                return (entity, int(found.group(1)) if entity else None, section)
+                return (entity, int(raw), section)
     return None

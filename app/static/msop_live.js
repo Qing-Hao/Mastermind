@@ -109,8 +109,10 @@
     const kinds = new Set();
     if (live.before) {
       for (const one of batch) {
-        if (kinds.has(one.kind)) continue;
-        kinds.add(one.kind);
+        // One call per kind and list: a labels message must not hide an accounts one (T-109 N1).
+        const key = `${one.kind}/${one.list || ""}`;
+        if (kinds.has(key)) continue;
+        kinds.add(key);
         try { await live.before(one); } catch (_) { /* the screen still refreshes */ }
       }
     }

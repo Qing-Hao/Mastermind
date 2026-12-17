@@ -331,11 +331,19 @@
         : el("span", { class: "msop-muted", text: "No moves." }));
     }
 
+    // The account's circle (logo or initials) before its name; initials when the list did not load.
+    function accountLine() {
+      const found = window.MSOP.accounts.get(detail.account.trim().toLowerCase());
+      return el("span", { class: "msop-pp-account" },
+        window.MSOP.accountCircle(found || { name: detail.account }, 28),
+        el("span", { class: "msop-muted", text: detail.account }));
+    }
+
     function peopleRow() {
       const lead = detail.lead;
       const others = detail.assignees.filter((a) => a.role !== "lead");
       return el("div", { class: "msop-pp-people" },
-        detail.account ? el("span", { class: "msop-muted", text: detail.account }) : null,
+        detail.account ? accountLine() : null,
         lead ? el("span", { class: "msop-pp-person" },
           el("span", { class: "msop-avatar msop-avatar-lead", text: initial(name(lead)) }),
           el("strong", { text: name(lead) }), el("span", { class: "msop-muted", text: "Lead" })) : null,

@@ -907,12 +907,13 @@ def test_in_a_browser_accounts_are_added_renamed_retired_and_a_label_rename_show
       q('#msop-new-account').value = 'contoso'; btn('Add account').click(); await sleep(700);
       const dupe = q('#msop-new-account-error').textContent;
       q('#msop-new-account').value = 'Fabrikam'; btn('Add account').click(); await sleep(900);
-      const rows = [...document.querySelectorAll('.msop-tabpanel tbody tr')].map((r) => r.cells[0].textContent + '|' + r.cells[1].textContent + '|' + r.cells[2].textContent);
+      const nameOf = (r) => r.cells[0].querySelector('.msop-acct-name > span:last-child').textContent;   // the circle's initials are not the name (decision 029)
+      const rows = [...document.querySelectorAll('.msop-tabpanel tbody tr')].map((r) => nameOf(r) + '|' + r.cells[1].textContent + '|' + r.cells[2].textContent);
       btn('Retire').click(); await sleep(300);
       const dialog = q('.msop-dialog h3').textContent;
       [...document.querySelectorAll('.msop-dialog button')].find((b) => b.textContent === 'Retire account').click();
       await sleep(900);
-      const after = [...document.querySelectorAll('.msop-tabpanel tbody tr')].map((r) => r.cells[0].textContent + '|' + r.cells[2].textContent);
+      const after = [...document.querySelectorAll('.msop-tabpanel tbody tr')].map((r) => nameOf(r) + '|' + r.cells[2].textContent);
       // labels
       location.hash = '#/settings/labels'; await sleep(1200);
       const delayedBox = q('input[aria-label="Shown as, for Delayed"]');

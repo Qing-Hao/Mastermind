@@ -46,6 +46,14 @@ CREATE TABLE IF NOT EXISTS account (
     name TEXT NOT NULL UNIQUE COLLATE NOCASE
 );
 
+-- One logo per account (decision 029). Kept when the account is renamed or retired.
+CREATE TABLE IF NOT EXISTS account_logo (
+    account_id INTEGER PRIMARY KEY REFERENCES account(id) ON DELETE CASCADE,
+    mime       TEXT NOT NULL CHECK (mime IN ('image/png','image/jpeg','image/webp')),
+    data       BLOB NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS project_assignment (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,

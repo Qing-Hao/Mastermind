@@ -175,6 +175,7 @@ MSOP_BODIES = {
     "/api/msop/state-rows/1": {"achieved": True},
     "/api/msop/accounts": {"name": "x"},
     "/api/msop/accounts/1": {"name": "x"},
+    "/api/msop/accounts/1/logo": {"mime": "image/png", "data": ""},
     "/api/msop/target-templates": {"text": "x"},
     "/api/msop/target-templates/1": {"text": "x"},
     "/api/msop/state-row-templates": {"current_state": "x"},

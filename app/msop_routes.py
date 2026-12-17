@@ -162,6 +162,11 @@ def lock_refusal(request):
     if found is None or person is None:
         return None
     entity, entity_id, section = found
+    if entity and entity_id is None:
+        # T-112: on a locked route any segment that is not plain digits ("1.0", "+1", "1_0",
+        # words too) is a 404, never a way past the lock. One rule for locked routes only;
+        # unlocked writes are unchanged.
+        return JSONResponse({"detail": "Not found."}, status_code=404)
     project_id = entity_id
     if entity not in (None, "project"):
         if entity_id >= 2**62:
@@ -709,6 +714,41 @@ def add_account(body: AccountIn, request: Request):
 def edit_account(account_id: int, body: AccountEditIn, request: Request):
     _require_settings(request)
     return _settings_call(lambda: msop_store.update_account(account_id, body.name, body.retired, body.base))
+
+
+class LogoIn(BaseModel):
+    mime: str = ""
+    data: str = ""            # the file, base64 (decision 029: no multipart, no new package)
+    base: dict[str, str | None] | None = None    # {"logo_version": ...} the page loaded
+
+
+@router.put("/api/msop/accounts/{account_id}/logo")
+def put_account_logo(account_id: int, body: LogoIn, request: Request):
+    _require_settings(request)
+    base = (body.base["logo_version"] if body.base and "logo_version" in body.base
+            else msop_store.LOGO_UNCHECKED)
+    return _settings_call(lambda: msop_store.set_account_logo(account_id, body.mime, body.data, base))
+
+
+@router.delete("/api/msop/accounts/{account_id}/logo", status_code=204)
+def delete_account_logo(account_id: int, request: Request, base: str | None = None):
+    _require_settings(request)
+    # `?base=` is the logo_version the page loaded; left out, no check (as for PUT).
+    checked = msop_store.LOGO_UNCHECKED if base is None else base
+    _settings_call(lambda: msop_store.clear_account_logo(account_id, checked))
+    return Response(status_code=204)
+
+
+@router.get("/api/msop/accounts/{account_id}/logo")
+def get_account_logo(account_id: int, request: Request):
+    current_person(request)
+    found = msop_store.get_account_logo(account_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Not found.")
+    mime, data = found
+    # No Cache-Control here: the app-wide no-store for /api/msop/ applies.
+    return Response(content=data, media_type=mime,
+                    headers={"X-Content-Type-Options": "nosniff"})
 
 
 class TemplateIn(BaseModel):

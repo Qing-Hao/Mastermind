@@ -4,12 +4,13 @@ Every function here returns people **without** `password_hash`. The only code
 that sees the hash is `check_login` and `set_password`, and neither returns it.
 """
 
+import base64
 import contextvars
 import json
 import logging
 import os
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from app import db, msop_auth, msop_permissions, msop_rules
 
@@ -959,10 +960,99 @@ def list_accounts():
     with db.connect() as connection:
         rows = [{**dict(r), "retired": bool(r["retired"])} for r in connection.execute(
             "SELECT account.id, account.name, account.retired,"
-            " (SELECT COUNT(*) FROM project WHERE project.account_id = account.id) AS projects"
+            " (SELECT COUNT(*) FROM project WHERE project.account_id = account.id) AS projects,"
+            " (SELECT updated_at FROM account_logo WHERE account_id = account.id) AS logo_version"
             " FROM account")]
     rows.sort(key=lambda a: (a["retired"], a["name"].lower()))
     return rows
+
+
+# --- account logos (decision 029) ---------------------------------------------
+
+LOGO_MAX_BYTES = 200 * 1024
+LOGO_TYPE_MESSAGE = "Use a PNG, JPEG or WebP image."
+LOGO_SIZE_MESSAGE = "Use an image of 200 KB or less."
+_LOGO_SIGNATURES = {
+    "image/png": lambda b: b.startswith(b"\x89PNG\r\n\x1a\n"),
+    "image/jpeg": lambda b: b.startswith(b"\xff\xd8\xff"),
+    "image/webp": lambda b: b[0:4] == b"RIFF" and b[8:12] == b"WEBP",
+}
+# The longest base64 text a 200 KB file can have; anything longer is refused undecoded.
+_LOGO_MAX_B64 = 4 * -(-LOGO_MAX_BYTES // 3) + 4
+
+
+def _logo_version(connection, account_id):
+    row = connection.execute("SELECT updated_at FROM account_logo WHERE account_id = ?",
+                             (account_id,)).fetchone()
+    return row["updated_at"] if row else None
+
+
+def _account_with_logo(connection, account_id):
+    row = _account_row(connection, account_id)
+    return {**dict(row), "retired": bool(row["retired"]),
+            "logo_version": _logo_version(connection, account_id)}
+
+
+def _check_logo(mime, data_b64):
+    """The decoded bytes of a logo, or ProjectError. Length is checked before decoding."""
+    data_b64 = data_b64 or ""
+    if len(data_b64) > _LOGO_MAX_B64:
+        raise ProjectError("logo", LOGO_SIZE_MESSAGE)
+    try:
+        data = base64.b64decode(data_b64, validate=True)
+    except (ValueError, TypeError):
+        raise ProjectError("logo", LOGO_TYPE_MESSAGE)
+    if len(data) > LOGO_MAX_BYTES:
+        raise ProjectError("logo", LOGO_SIZE_MESSAGE)
+    check = _LOGO_SIGNATURES.get(mime)
+    if check is None or not check(data):
+        raise ProjectError("logo", LOGO_TYPE_MESSAGE)
+    return data
+
+
+LOGO_UNCHECKED = object()     # no base given: the stale check is skipped
+
+
+def _logo_stamp():
+    # Microseconds, so two uploads in one second still get different ?v= URLs.
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def set_account_logo(account_id, mime, data_b64, base_version=LOGO_UNCHECKED):
+    """Store (or replace) an account's logo. `base_version` is the `logo_version` the page
+    had loaded; None means "no logo then". Left out, the stale check is skipped."""
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if _account_row(connection, account_id) is None:
+            raise ProjectError("account", "No such account.", 404)
+        if (base_version is not LOGO_UNCHECKED
+                and base_version != _logo_version(connection, account_id)):
+            raise ProjectError("base", STALE_MESSAGE, 409)
+        data = _check_logo(mime, data_b64)
+        connection.execute(
+            "INSERT INTO account_logo (account_id, mime, data, updated_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(account_id) DO UPDATE SET mime = excluded.mime,"
+            " data = excluded.data, updated_at = excluded.updated_at",
+            (account_id, mime, data, _logo_stamp()))
+        return _account_with_logo(connection, account_id)
+
+
+def clear_account_logo(account_id, base_version=LOGO_UNCHECKED):
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if _account_row(connection, account_id) is None:
+            raise ProjectError("account", "No such account.", 404)
+        if (base_version is not LOGO_UNCHECKED
+                and base_version != _logo_version(connection, account_id)):
+            raise ProjectError("base", STALE_MESSAGE, 409)
+        connection.execute("DELETE FROM account_logo WHERE account_id = ?", (account_id,))
+
+
+def get_account_logo(account_id):
+    with db.connect() as connection:
+        row = connection.execute("SELECT mime, data FROM account_logo WHERE account_id = ?",
+                                 (account_id,)).fetchone()
+    return (row["mime"], bytes(row["data"])) if row else None
 
 
 def _check_account_name(connection, name, own_id=None):

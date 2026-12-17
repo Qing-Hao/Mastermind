@@ -28,7 +28,7 @@
 
   // An error is a line under the field: the word "Error:" in semibold, then the text, in
   // ink. It is tied to the field with aria-describedby, and the field gets aria-invalid.
-  function fieldError(field, id) {
+  function fieldError(field, id, { invalid = true } = {}) {
     const line = el("div", { class: "msop-field-error", id, role: "alert", hidden: true });
     return {
       node: line,
@@ -37,7 +37,7 @@
         line.appendChild(el("strong", { text: "Error:" }));
         line.appendChild(document.createTextNode(` ${message}`));
         line.hidden = false;
-        field.setAttribute("aria-invalid", "true");
+        if (invalid) field.setAttribute("aria-invalid", "true");   // not for a button (T-109 N9)
         field.setAttribute("aria-describedby", id);
         field.focus();
       },
@@ -59,6 +59,22 @@
   const wording = (problem) => (problem.status === 403 ? NOT_ALLOWED : problem.message);
 
   // --- Accounts -------------------------------------------------------------------------
+
+  // Logo rules (decision 029); the server enforces the same ones.
+  const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+  const LOGO_MAX_BYTES = 200 * 1024;
+  const LOGO_TYPE_MESSAGE = "Use a PNG, JPEG or WebP image.";
+  const LOGO_SIZE_MESSAGE = "Use an image of 200 KB or less.";
+
+  // The file as base64 text: the part of the data URL after the comma.
+  function readBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+  }
 
   async function accountsTab(panel, ctx) {
     const input = el("input", { type: "text", id: "msop-new-account", maxlength: 60,
@@ -133,10 +149,14 @@
             el("button", { type: "button", class: "msop-quiet", text: "Cancel",
               onclick: () => { renaming = null; reload(); } })));
       }
+      const logo = logoControls(a);
       return el("tr", { class: muted },
-        el("td", { text: a.name }), el("td", { text: String(a.projects) }),
+        el("td", {}, el("span", { class: "msop-acct-name" },
+          window.MSOP.accountCircle(a, 24), el("span", { text: a.name })), logo.error),
+        el("td", { text: String(a.projects) }),
         el("td", { text: a.retired ? "Retired" : "In use" }),
         el("td", {},
+          logo.buttons,
           el("button", { type: "button", class: "msop-quiet", text: "Rename",
             "aria-label": `Rename ${a.name}`, onclick: () => { renaming = a.id; reload(); } }),
           a.retired
@@ -154,6 +174,57 @@
               } })
             : el("button", { type: "button", class: "msop-quiet", text: "Retire",
               "aria-label": `Retire ${a.name}`, onclick: () => confirmRetire(a) })));
+    }
+
+    // Upload / Replace and Remove for one account's logo (decision 029). The browser checks
+    // type and size first; the server checks again and has the last word.
+    function logoControls(a) {
+      const pick = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp", hidden: true,
+        "aria-hidden": "true", tabindex: "-1" });
+      const upload = el("button", { type: "button", class: "msop-quiet",
+        text: a.logo_version ? "Replace logo" : "Upload logo",
+        "aria-label": `${a.logo_version ? "Replace" : "Upload"} logo for ${a.name}`,
+        onclick: () => pick.click() });
+      const err = fieldError(upload, `msop-logo-error-${a.id}`, { invalid: false });
+      const buttons = [pick, upload];
+      if (a.logo_version) {
+        buttons.push(el("button", { type: "button", class: "msop-quiet", text: "Remove logo",
+          "aria-label": `Remove logo for ${a.name}`,
+          onclick: async () => {
+            err.clear();
+            // The version this page loaded goes along, so a logo someone else just put in is not
+            // removed unseen (T-109 N4); the same stale handling as the other writes.
+            const base = encodeURIComponent(a.logo_version ?? "");
+            try { await send("DELETE", `/api/msop/accounts/${a.id}/logo?base=${base}`); } catch (e) {
+              if (isStale(e)) { window.MSOP.say(e.message); await reload(); return; }
+              err.show(wording(e)); return;
+            }
+            window.MSOP.say(`Logo removed for ${a.name}.`);
+            await ctx.changed();
+            await reload();
+          } }));
+      }
+      pick.addEventListener("change", async () => {
+        const file = pick.files && pick.files[0];
+        pick.value = "";
+        if (!file) return;
+        err.clear();
+        if (!LOGO_TYPES.includes(file.type)) { err.show(LOGO_TYPE_MESSAGE); return; }
+        if (file.size > LOGO_MAX_BYTES) { err.show(LOGO_SIZE_MESSAGE); return; }
+        let data;
+        try { data = await readBase64(file); } catch (_) { err.show(LOGO_TYPE_MESSAGE); return; }
+        try {
+          await send("PUT", `/api/msop/accounts/${a.id}/logo`,
+            { mime: file.type, data, base: { logo_version: a.logo_version ?? null } });
+        } catch (e) {
+          if (isStale(e)) { window.MSOP.say(e.message); await reload(); return; }
+          err.show(wording(e)); return;
+        }
+        window.MSOP.say(`Logo saved for ${a.name}.`);
+        await ctx.changed();
+        await reload();
+      });
+      return { buttons, error: err.node };
     }
 
     function confirmRetire(a) {

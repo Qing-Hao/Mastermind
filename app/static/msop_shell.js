@@ -338,9 +338,9 @@
       }
     }
     const groups = [];
-    if (general.length) groups.push({ key: "General", title: "General", projects: general });
+    if (general.length) groups.push({ key: "General", title: "General", general: true, projects: general });
     for (const name of [...byAccount.keys()].sort((a, b) => a.localeCompare(b))) {
-      groups.push({ key: `acct:${name}`, title: name, projects: byAccount.get(name) });
+      groups.push({ key: `acct:${name}`, title: name, account: name, projects: byAccount.get(name) });
     }
     if (archive.length) groups.push({ key: "__archive", title: "Archive", projects: archive });
     if (cancelled.length) {
@@ -349,6 +349,22 @@
     const byName = (a, b) => a.name.localeCompare(b.name);
     for (const g of groups) g.projects.sort(byName);
     return groups;
+  }
+
+  // The circle before a group's title: an account's logo or initials, a plain one for
+  // General, none for Archive and Cancelled (decision 029). An account missing from the
+  // loaded list still gets its initials.
+  function groupCircle(group) {
+    if (group.general) {
+      const plain = window.MSOP.accountCircle(null, 18);
+      plain.setAttribute("aria-hidden", "true");
+      return plain;
+    }
+    if (!group.account) return null;
+    const found = window.MSOP.accounts.get(group.account.trim().toLowerCase());
+    const circle = window.MSOP.accountCircle(found || { name: group.account }, 18);
+    circle.setAttribute("aria-hidden", "true");   // the title beside it names the account
+    return circle;
   }
 
   async function paintSidebar(listNode) {
@@ -369,7 +385,8 @@
           if (folded.has(group.key)) folded.delete(group.key); else folded.add(group.key);
           paintSidebar(listNode);
         } },
-        el("span", { "aria-hidden": "true", text: isFolded ? "▸ " : "▾ " }), group.title,
+        el("span", { "aria-hidden": "true", text: isFolded ? "▸ " : "▾ " }),
+        groupCircle(group), group.title,
         el("span", { class: "msop-muted", text: ` ${group.projects.length}` }));
       listNode.appendChild(header);
       if (isFolded) continue;
@@ -457,6 +474,9 @@
             state.people.splice(0, state.people.length, ...fresh);
           } catch (_) { /* the pickers keep the list they had */ }
           await loadLabels();
+          // This page's own write is not echoed back to it, so the circles are reloaded
+          // here: a new, replaced or removed logo, or a renamed account (T-109 I1).
+          try { await window.MSOP.loadAccounts(); } catch (_) { /* the circles keep what they had */ }
           paintSidebar(listNode);
         } });
     } else {
@@ -493,8 +513,9 @@
         text: `Could not start: ${problem.message}` }));
       return;
     }
-    state.mode = state.me.is_manager ? "all" : "mine";
+    state.mode = "all";   // everyone starts on All; Mine stays a button (decision 029)
     await loadLabels();
+    await window.MSOP.loadAccounts();
 
     const bell = buildBell();
     const content = el("main", { class: "msop-content", id: "msop-content" });
@@ -558,6 +579,9 @@
     state.refreshSidebar = () => paintSidebar(listNode);
     // Whatever screen is open, the sidebar, the bell and the label words follow a change.
     window.MSOP.live.before = async (message) => {
+      // A logo or a rename in Settings, or a gap in the socket: reload the circles first.
+      if ((message.kind === "settings" && message.list === "accounts")
+          || message.kind === "reconnect") await window.MSOP.loadAccounts();
       paintSidebar(listNode);
       bell.refresh();
       if (message.kind === "settings" || message.kind === "reconnect") await loadLabels();

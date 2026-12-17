@@ -65,6 +65,13 @@ must pass WebSocket upgrades on `/ws` (and forward the host, as decision 022 des
 app must run with one worker, because the socket registry lives in process memory. Without it
 the page works but shows "Live updates paused. Reconnecting." and changes appear on reload.
 
+## Account logos (decision 029)
+
+Logos live in the `account_logo` table (PNG, JPEG or WebP, 200 KB at most, one per account,
+sent as base64 in a JSON body, so no upload package). They are **not** in QH's `/api/export`
+and import, and they **are** in the startup database backups, because they are in the database
+file. A logo is served by `GET /api/msop/accounts/{id}/logo` to anyone signed in.
+
 ## Sign-in
 
 Every page and `/api/*` route needs our session (8 hours). Wrong passwords are slowed, not
@@ -124,6 +131,10 @@ and never when `--no-proxy-headers` is given.
   `{HTTP_HOST}` in the URL Rewrite rule (allow it under "View Server Variables").
 
 The proxy to use at go-live is still open (decision 022).
+
+**Request size (open, T-108 N3):** the app reads a whole JSON body before it checks it (a logo
+upload is checked for length after parsing), and nothing in it caps the size. At go-live the proxy
+should cap request bodies on `/api/`, for example 1 MB (nginx: `client_max_body_size 1m;`).
 
 ## Edits to QH's files beyond the plan's hooks
 
