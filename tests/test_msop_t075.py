@@ -298,7 +298,7 @@ def test_i1_the_moved_earlier_marker_is_hidden_past_a_completed_end():
 def test_n4_phases_are_pale_grey_strips_in_the_lane_track():
     css = (STATIC / "msop.css").read_text(encoding="utf-8")
     strip = css.split(".msop-g-phase {")[1].split("}")[0]
-    assert "#e6e7ea" in strip
+    assert "#e1e3e8" in strip
     assert "msop-g-phaserow" not in css and "msop-g-phaserow" not in js("msop_gantt.js")
     gantt = js("msop_gantt.js")
     assert "if (isOpen) paintPhases(track, l, w, today);" in gantt

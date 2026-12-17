@@ -116,6 +116,116 @@
     return found;
   }
 
+
+  // --- the table grid (restyle, spec section 6) ---------------------------------------
+  // Columns come from the span: a day, week, month, quarter or year, never a unit smaller
+  // than the column. Returns two header tiers, the lines and the weekend cells, all as
+  // {from, to} day strings (to inclusive) so they sit on the same scale as the bars.
+  function gridUnit(span) {
+    if (span <= 14) return "day";
+    if (span <= 89) return "week";
+    if (span <= 460) return "month";
+    if (span <= 2200) return "quarter";
+    return "year";
+  }
+  const TOP_OF = { day: "month", week: "month", month: "quarter", quarter: "year", year: "decade" };
+
+  // The cell of `kind` that contains day number n, as {a, b} day numbers (b inclusive).
+  function cellOf(kind, n) {
+    const d = ymd(iso(n));
+    if (kind === "day") return { a: n, b: n };
+    if (kind === "week") { const a = n - ((weekday(iso(n)) + 6) % 7); return { a, b: a + 6 }; }
+    const spans = { month: [d.y, d.m, 1], quarter: [d.y, Math.floor(d.m / 3) * 3, 3],
+                    year: [d.y, 0, 12], decade: [Math.floor(d.y / 10) * 10, 0, 120] };
+    const [y, m, len] = spans[kind];
+    return { a: num(make(y, m, 1)), b: num(make(y, m + len, 1)) - 1 };
+  }
+
+  function cellLabel(kind, a, top) {
+    const d = ymd(iso(a));
+    const mon = MONTHS[d.m];
+    if (top) {
+      if (kind === "month") return { full: `${mon} ${d.y}`, short: mon.slice(0, 3) };
+      if (kind === "quarter") return { full: `Q${Math.floor(d.m / 3) + 1} ${d.y}`, short: `Q${Math.floor(d.m / 3) + 1}` };
+      if (kind === "year") return { full: String(d.y), short: String(d.y) };
+      return { full: `${Math.floor(d.y / 10) * 10}s`, short: `${Math.floor(d.y / 10) * 10}s` };
+    }
+    if (kind === "day") return { full: `${WEEKDAYS[weekday(iso(a))]} ${d.d}` };
+    if (kind === "week") return { full: `${d.d} ${mon.slice(0, 3)}` };
+    if (kind === "month") return { full: mon.slice(0, 3) };
+    if (kind === "quarter") return { full: `Q${Math.floor(d.m / 3) + 1}` };
+    return { full: String(d.y) };
+  }
+
+  function gridModel(w, today) {
+    const first = num(w.from), last = num(w.to), span = last - first + 1;
+    const unit = gridUnit(span), topKind = TOP_OF[unit];
+    const tiers = (kind, top) => {
+      const out = [];
+      for (let n = first; n <= last;) {
+        const c = cellOf(kind, n);
+        const lo = Math.max(c.a, first), hi = Math.min(c.b, last);
+        const frac = (hi - lo + 1) / span;
+        const clipped = (hi - lo + 1) < (c.b - c.a + 1);
+        const text = cellLabel(kind, lo, top);
+        // A label is drawn whole where it fits, short where it is tight, and left out
+        // where the cell is a sliver (the line still marks it); never cut mid-word.
+        let label = text.full;
+        if (top) label = frac >= 0.14 ? text.full : frac >= 0.05 ? text.short : "";
+        else if (clipped && (hi - lo + 1) < 0.4 * (c.b - c.a + 1)) label = "";
+        out.push({ lo, hi, label, now: !top && num(today) >= lo && num(today) <= hi });
+        n = hi + 1;
+      }
+      return out;
+    };
+    const bottom = tiers(unit, false), top = tiers(topKind, true);
+    const lines = new Map();  // day number -> strong?
+    for (const cell of bottom) if (cell.lo > first) lines.set(cell.lo, false);
+    for (const cell of top) if (cell.lo > first) lines.set(cell.lo, true);
+    const weekends = [];
+    if (unit === "day") {
+      for (let n = first; n <= last; n += 1) if ([0, 6].includes(weekday(iso(n)))) weekends.push(n);
+    }
+    return { unit, top, bottom, lines, weekends, first, span };
+  }
+
+  // The two-tier header row (left cell empty) and the one layer of lines behind the lanes.
+  function gridHeader(model) {
+    const pct = (n) => `${((n - model.first) / model.span) * 100}%`;
+    const wide = (lo, hi) => `${((hi - lo + 1) / model.span) * 100}%`;
+    const cells = (list, cls) => list.map((c) => {
+      const node = el("span", { class: `msop-g-tick ${cls}${c.now ? " msop-g-now" : ""}`, text: c.label });
+      node.style.left = pct(c.lo);
+      node.style.width = wide(c.lo, c.hi);
+      if (c.lo === model.first || model.lines.get(c.lo)) node.classList.add("msop-g-strong");
+      return node;
+    });
+    const axis = el("div", { class: "msop-g-axis" },
+      el("div", { class: "msop-g-tier msop-g-tier-top" }, cells(model.top, "msop-g-t1")),
+      el("div", { class: "msop-g-tier msop-g-tier-bottom" }, cells(model.bottom, "msop-g-t2")));
+    return el("div", { class: "msop-g-lane msop-g-axisrow" }, el("div", { class: "msop-g-head" }), axis);
+  }
+
+  function gridLayer(model) {
+    const layer = el("div", { class: "msop-g-grid", "aria-hidden": "true" });
+    const pct = (n) => `${((n - model.first) / model.span) * 100}%`;
+    for (const n of model.weekends) {
+      const shade = el("div", { class: "msop-g-weekend" });
+      shade.style.left = pct(n);
+      shade.style.width = `${100 / model.span}%`;
+      layer.appendChild(shade);
+    }
+    const first = el("div", { class: "msop-g-vline msop-g-strong" });
+    first.style.left = "0";
+    layer.appendChild(first);
+    for (const [n, strong] of model.lines) {
+      const line = el("div", { class: `msop-g-vline${strong ? " msop-g-strong" : ""}` });
+      line.style.left = pct(n);
+      layer.appendChild(line);
+    }
+    return layer;
+  }
+
   // --- one lane -------------------------------------------------------------------
 
   const SHAPE = { met: "✓", not_met: "✕", not_assessed: "○" };
@@ -289,7 +399,7 @@
     }
     if (num(today) >= num(w.from) && num(today) <= num(w.to)) {
       const line = el("div", { class: "msop-g-today", "aria-hidden": "true" });
-      line.style.left = `${at(today)}%`;
+      line.style.left = `${at(today) + 50 / span}%`;  // midday, mid-column
       track.appendChild(line);
     }
   }
@@ -532,15 +642,9 @@
         return;
       }
       const w = { from: last.from, to: last.to };
-      const axis = el("div", { class: "msop-g-axis" });
-      const span = diff(w.from, w.to) + 1;
-      for (const t of ticks(w)) {
-        const tick = el("span", { class: "msop-g-tick", text: t.text });
-        tick.style.left = `${((num(t.at) - num(w.from)) / span) * 100}%`;
-        axis.appendChild(tick);
-      }
-      lanesBox.appendChild(el("div", { class: "msop-g-lane msop-g-axisrow" },
-        el("div", { class: "msop-g-head" }), axis));
+      const model = gridModel(w, last.today);
+      lanesBox.appendChild(gridHeader(model));
+      lanesBox.appendChild(gridLayer(model));
       for (const l of last.lanes) {
         lanesBox.appendChild(lane(l, w, last.today, draw, () => ctx.open(l.id)));
       }
@@ -549,5 +653,6 @@
     await load();
   }
 
-  window.MSOP.gantt = { mount, windowOf, stepWindow, windowLabel, todayWindow, ticks };
+  window.MSOP.gantt = { mount, windowOf, stepWindow, windowLabel, todayWindow, ticks, gridModel,
+                       gridHeader, gridLayer };
 })();

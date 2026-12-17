@@ -661,6 +661,7 @@
 
       // Ruler: a label at the start of each month.
       const ruler = el("div", { class: "msop-tl-track msop-tl-ruler" });
+      const monthLines = [];
       const startMarks = new Date(first * 86400000);
       let cursor = Date.UTC(startMarks.getUTCFullYear(), startMarks.getUTCMonth(), 1);
       const lastDay = first + span;
@@ -670,6 +671,8 @@
         const left = Math.max(0, at(iso));
         ruler.appendChild(el("span", { class: "msop-tl-tick", style: `left:${left.toFixed(2)}%`,
           text: day(iso, today).replace(/^1 /, "") }));
+        monthLines.push(el("div", { class: "msop-tl-month", "aria-hidden": "true",
+          style: `left:${left.toFixed(2)}%` }));
         cursor = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
       }
 
@@ -756,7 +759,7 @@
             () => { view.editPlan = !view.editPlan; view.planError = ""; paint(); }, editGate({}))),
         // The weekly lines come first, so the bars paint over them; only Today is on top.
         el("div", { class: `msop-tl msop-tl-s-${detail.status}` },
-          el("div", { class: "msop-tl-overlay", "aria-hidden": "true" }, weeks),
+          el("div", { class: "msop-tl-overlay", "aria-hidden": "true" }, weeks, monthLines),
           el("div", { class: "msop-tl-row" }, el("span", {}), ruler),
           rows.map(([label, track]) => el("div", { class: "msop-tl-row" },
             el("div", { class: "msop-tl-label" }, label), track)),

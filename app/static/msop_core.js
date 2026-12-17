@@ -90,8 +90,8 @@
     if (status === "not_started") {
       parts = [["circle", { ...ring, stroke: "#6f7480" }]];
     } else if (status === "active") {
-      parts = [["circle", { ...ring, stroke: "#1a7f37" }],
-               ["path", { d: "M8 1.5a6.5 6.5 0 0 1 0 13z", fill: "#1a7f37" }]];
+      parts = [["circle", { ...ring, class: "msop-icon-ring" }],
+               ["path", { d: "M8 1.5a6.5 6.5 0 0 1 0 13z", class: "msop-icon-half" }]];
     } else if (status === "delayed") {
       parts = [["circle", { ...ring, stroke: "#d4282f" }],
                ["path", { d: "M8 4.5v4.5M8 10.8v.8", stroke: "#d4282f", "stroke-width": 1.6,

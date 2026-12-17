@@ -90,11 +90,13 @@ def contrast(a, b):
     return (hi + 0.05) / (lo + 0.05)
 
 
-TINTS = {"settings": "#eef3fb", "state": "#f5f0fa", "targets": "#fbf3e6",
-         "timeline": "#ecf6f5", "details": "#f4f4f5", "comments": "#faf0f3"}
+# Decision 028: the six section tints are gone. What text must still read on: the page
+# ground, the one accent-soft box (update standard) and the hover wash.
+TINTS = {"page": "#f6f7f9", "accent-soft": "#e8f5f3", "hover": "#f1f2f4"}
+OLD_TINTS = ("#eef3fb", "#f5f0fa", "#fbf3e6", "#ecf6f5", "#f4f4f5", "#faf0f3")
 TEXT_ON_WHITE = {"#16171a": 4.5, "#2b2d33": 4.5, "#d4282f": 4.5, "#5b606b": 4.5,
-                 "#6f7480": 4.5, "#1a7f37": 4.5, "#4338ca": 4.5, "#1b4fc1": 4.5}
-GRAPHICS = {"#3c9d5d": 3.0, "#8b909b": 3.0, "#8a909b": 3.0}
+                 "#0f766e": 4.5, "#115e59": 4.5, "#6c717c": 4.5}
+GRAPHICS = {"#115e59": 3.0, "#8b909b": 3.0, "#8a909b": 3.0}
 
 
 def test_text_colours_meet_aa_on_white():
@@ -109,23 +111,25 @@ def test_graphic_colours_meet_three_to_one_on_white():
 
 def test_every_text_colour_meets_aa_on_every_section_tint():
     for tint in TINTS.values():
-        for colour in ("#16171a", "#2b2d33", "#5b606b", "#1b4fc1", "#1a7f37"):
+        for colour in ("#16171a", "#2b2d33", "#5b606b", "#115e59", "#0f766e"):
             assert contrast(colour, tint) >= 4.5, (colour, tint)
 
 
-def test_the_stylesheet_uses_the_palette_and_active_is_green():
+def test_the_stylesheet_uses_the_palette_and_active_is_the_teal_accent():
     css = js("msop.css")
     for tint in TINTS.values():
         assert tint in css, tint
-    assert re.search(r"\.msop-st-active\s*\{[^}]*#1a7f37", css)
-    assert "#4338ca" in css            # milestones
-    assert "#3c9d5d" in css            # second Active shade
+    for old in OLD_TINTS:
+        assert old not in css, old     # the six section fills are gone (decision 028)
+    assert re.search(r"\.msop-st-active\s*\{[^}]*#0f766e", css)
+    assert "#115e59" in css            # second Active shade and accent-strong
 
 
-def test_the_active_icon_is_green():
+def test_the_active_icon_uses_the_accent_token():
     core = js("msop_core.js")
     start = core.index('status === "active"')
-    assert "#1a7f37" in core[start:start + 300]
+    assert "msop-icon-half" in core[start:start + 300]   # colour is drawn by CSS (T-104)
+    assert re.search(r"\.msop-icon-half\s*\{[^}]*var\(--accent\)", js("msop.css"))
 
 
 def test_the_status_word_gets_its_status_class():
@@ -142,10 +146,10 @@ def test_each_project_section_has_its_own_tint_class():
 
 # --- step 1: milestones, legend, sidebar ---------------------------------------------
 
-def test_milestones_are_indigo_on_the_project_page_and_the_gantt():
+def test_milestones_are_ink_on_the_project_page_and_the_gantt():
     css = js("msop.css")
-    assert re.search(r"\.msop-tl-diamond\s*\{[^}]*#4338ca", css)
-    assert re.search(r"\.msop-g-ms\s*\{[^}]*#4338ca", css)
+    assert re.search(r"\.msop-tl-diamond\s*\{[^}]*#16171a", css)
+    assert re.search(r"\.msop-g-ms\s*\{[^}]*#16171a", css)
     assert re.search(r"\.msop-g-ms\.late\s*\{[^}]*#d4282f", css)
 
 

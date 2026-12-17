@@ -323,7 +323,7 @@ def test_the_active_tile_has_a_green_top_bar_like_the_delayed_one():
     overview = js("msop_overview.js")
     assert re.search(r'p\.status === "active"[^\n]*msop-band-active', overview)
     css = (STATIC / "msop.css").read_text(encoding="utf-8")
-    assert re.search(r"\.msop-band-active\s*\{[^}]*background:\s*#1a7f37", css)
+    assert re.search(r"\.msop-band-active\s*\{[^}]*background:\s*#0f766e", css)
     assert ".msop-tile-active" in css       # the same room for the bar as a Delayed tile
 
 
@@ -340,7 +340,7 @@ def test_the_weekly_gridlines_on_the_project_timeline_sit_behind_the_bars():
     overlay after the rows. They are now drawn first, and only the Today line is on top."""
     text = js("msop_project.js")
     block = text[text.index('el("div", { class: `msop-tl msop-tl-s-'):]
-    weeks_at = block.index("weeks)")
+    weeks_at = block.index("weeks, monthLines)")
     rows_at = block.index("rows.map(")
     today_at = block.index("todayLine)")
     assert weeks_at < rows_at < today_at
@@ -351,7 +351,9 @@ def test_the_weekly_gridlines_on_the_project_timeline_sit_behind_the_bars():
 def test_a_gantt_segment_has_one_thin_boundary_and_none_is_drawn_over_a_bar():
     css = (STATIC / "msop.css").read_text(encoding="utf-8")
     assert "border-right: 1px solid #fff" in css      # one 1 px line per deadline change
-    assert not re.search(r"\.msop-g-[a-z-]*(week|grid)", css)
+    # Decision 028: the table grid is one layer, and it is behind the bars, never over them.
+    grid = css.split(".msop-g-grid {")[1].split("}")[0]
+    assert "z-index: 0" in grid and "pointer-events: none" in grid
 
 
 def test_the_state_row_template_help_says_anyone_who_can_edit_a_project_can_add_one():
