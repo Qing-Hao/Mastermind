@@ -660,3 +660,10 @@ a{color:inherit;text-decoration:none}
 .p-row .nm .nmt .ell{flex:0 1 auto}
 .dlpill{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(min-width:1101px){.plan{--name:minmax(170px,300px)}}
+.dlrow .chk{flex:none}
+.p-row .nm .nmt{max-width:100%}
+.sett h3{display:flex;align-items:center;gap:8px}
+.fchip .who{gap:5px}
+.rdlg .err:empty{margin:0;min-height:0}
+.rmx{flex:none}
+.qgoals .dlrow .chk{flex:1;min-width:0}
