@@ -107,6 +107,8 @@ def seed(base):
                duration_weeks=3, effort_points=8, status="in_progress")
     d31 = deliverable(p3["id"], "Colour inventory", done=True)
     d32 = deliverable(p3["id"], "Spacing inventory")
+    # Planned in no sprint file: the Sprint page's Due soon panel names it.
+    d33 = deliverable(p3["id"], "Type scale")
     p4 = phase(tokens["id"], name="Rollout", start_date=iso(week0 + timedelta(weeks=2)),
                duration_weeks=2, effort_points=5)
     milestone(tokens["id"], name="Tokens in the design kit",
@@ -184,15 +186,37 @@ def seed(base):
         text = text[:first] + rows + text.replace(empty, "", 3)[first:]
     call(base, "PUT", f"/api/sprints/{number}", {"text": text, "mtime": current["mtime"]})
 
+    # The next sprint, not started yet (amendment 19's planning mode): two
+    # linked rows, two extra ones, a goal and a capacity table. Nobody here is
+    # @jordan, so Home's "on your plate" for jordan is unchanged.
+    upcoming = call(base, "POST", "/api/sprints", {"start": made["window"]["end"]})
+    following = call(base, "GET", f"/api/sprints/{upcoming['number']}")
+    text = following["text"].replace("**Sprint Goal:**", "**Sprint Goal:** Search beta in ten teams' hands", 1)
+    rows = (f"| Verify counts [#D-{d11['id']}] | @sam |  | 3 | HIGH | Not Started | | |\n"
+            f"| Golden set review [#D-{d21['id']}] | @avery |  | 2 | MEDIUM | Development | | |\n"
+            f"| Upgrade CI runners | @riley |  | 4 | LOW | Testing | | |\n"
+            f"| Fix flaky login test | @sam |  | 1 | LOW | Done | | |\n")
+    first = text.find(empty)
+    text = text[:first] + rows + text.replace(empty, "", 3)[first:]
+    for old, new in (("| @QingHao  |                |                 |",
+                      "| @sam      | 6              | 3               |"),
+                     ("| @Shahirul |                |                 |",
+                      "| @avery    | 10             |                 |"),
+                     ("| @Song Le  |                |                 |",
+                      "| @riley    | 9              |                 |"),
+                     ("| @Bernard  |                |                 |       |\n", "")):
+        text = text.replace(old, new, 1)
+    call(base, "PUT", f"/api/sprints/{upcoming['number']}", {"text": text, "mtime": following["mtime"]})
+
     return {"projects": {"search": search["id"], "tokens": tokens["id"], "usage": usage["id"],
                          "library": lib["id"], "portal": portal["id"],
                          "recent": ended["Billing cleanup"], "old": ended["Legacy importer"]},
             "phases": {"index": p1["id"], "harness": p2["id"], "audit": p3["id"],
                        "rollout": p4["id"], "schema": p5["id"], "export": p6["id"]},
             "deliverables": {"backfill": d11["id"], "reindex": d12["id"], "golden": d21["id"],
-                             "colour": d31["id"], "spacing": d32["id"]},
+                             "colour": d31["id"], "spacing": d32["id"], "typescale": d33["id"]},
             "milestones": {"beta": m1["id"], "relevance": m2["id"], "finance": m5["id"]},
-            "sprint": number, "quarter": quarter}
+            "sprint": number, "next_sprint": upcoming["number"], "quarter": quarter}
 
 
 def main():

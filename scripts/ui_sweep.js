@@ -632,9 +632,112 @@ c('SET', 'settings: one field each, template guarded, export downloads', async p
 c('HEALTH', 'every page in light and dark: no error, no failed request', async (page, extra) => {
   for (const dark of [false, true]) {
     const p = dark ? await extra({dark: true}) : page;
-    for (const [h, sel] of [['#/home', '#attn'], ['#/plan', '.rm'], ['#/plan?view=board', '.board'], ['#/plan?view=map', '#map .node'], [`#/project/${P().search}`, '.plan'], [`#/project/${P().library}`, '.plan']]) await p.go(h, sel);
+    for (const [h, sel] of [['#/home', '#attn'], ['#/plan', '.rm'], ['#/plan?view=board', '.board'], ['#/plan?view=map', '#map .node'], [`#/project/${P().search}`, '.plan'], [`#/project/${P().library}`, '.plan'], ['#/sprint', '.spt'], [`#/sprint/${IDS.next_sprint}`, '#duesoon']]) await p.go(h, sel);
     if (dark) eq(await p.evaluate(() => document.documentElement.dataset.mode), 'dark', 'dark mode');
   }
+});
+
+/* ----- Sprint (amendment 19) -----
+ * Sprint files are not put back by /api/import, so every case that writes one
+ * puts its text back itself, and the one that creates a file runs last. */
+const spPage = n => GET(`/api/sprints/${n}/page`);
+async function keepFile(n, fn) {
+  const before = (await GET(`/api/sprints/${n}`)).text;
+  try { await fn(); } finally { const now = await GET(`/api/sprints/${n}`); if (now.text !== before) await api('PUT', `/api/sprints/${n}`, {text: before, mtime: now.mtime}); }
+}
+c('SPR1', 'add row asks which deliverable first: soonest phase end first, extra work last', async page => {
+  await keepFile(IDS.next_sprint, async () => {
+    await page.go(`#/sprint/${IDS.next_sprint}`, '.spt');
+    await page.click('[data-act="sradd"]'); await page.waitForSelector('#pk .linkpick');
+    const opts = await page.$$eval('#pk .ddl button', bs => bs.map(b => b.textContent.replace(/\s+/g, ' ').trim()));
+    const ids = opts.map(t => (/^D-(\d+)/.exec(t) || [])[1]).filter(Boolean).map(Number);
+    eq(ids, [D().backfill, D().spacing, D().typescale, D().golden], 'picker order');
+    ok(/Type scale.*not planned/.test(opts[2]) && !/not planned/.test(opts[1]), 'due note: ' + opts[2]);
+    ok(/No deliverable, it's extra work/.test(opts[opts.length - 1]), 'extra is not last');
+    await page.click('#pk .ddl button >> nth=2');
+    await until(async () => (await spPage(IDS.next_sprint)).rows.some(r => r.ref === D().typescale && r.task === 'Type scale' && r.status === 'Not Started'), 'linked row not written');
+    await page.waitForFunction(() => document.activeElement && document.activeElement.matches('[data-sc$=":task"]'));
+    await page.click('[data-act="sradd"]'); await page.waitForSelector('#pk .linkpick');
+    await page.click('#pk .ddl button >> text=No deliverable');
+    await page.waitForFunction(() => document.activeElement && document.activeElement.value === 'New task');
+    await page.keyboard.type('Write release notes'); await page.keyboard.press('Enter');
+    await until(async () => { const r = (await spPage(IDS.next_sprint)).rows.find(x => x.task === 'Write release notes'); return r && !r.linked && r.ref === null; }, 'extra row not named');
+    ok(/extra/.test(await textOf(page, `tr:has([data-was="Write release notes"])`)), 'extra row has no grey tag');
+    ok(!(await page.$('tr:has([data-was="Write release notes"]) .late, tr:has([data-was="Write release notes"]) .px.late')), 'extra row drawn red');
+  });
+});
+c('SPR2', 'due soon while planning: the unplanned deliverable, and + Add row writes a linked row', async page => {
+  await keepFile(IDS.next_sprint, async () => {
+    await page.go(`#/sprint/${IDS.next_sprint}`, '#duesoon');
+    const t = await textOf(page, '#duesoon');
+    ok(/Token audit/.test(t) && /1 deliverable in no sprint/.test(t) && /Type scale/.test(t), 'due soon: ' + t.slice(0, 300));
+    ok(/Tokens in the design kit/.test(t), 'checkpoint a week after is not listed');
+    await page.click(`[data-act="sraddref"][data-d="${D().typescale}"]`);
+    await until(async () => (await spPage(IDS.next_sprint)).rows.some(r => r.ref === D().typescale), 'no linked row');
+    await until(async () => !(await page.$(`[data-act="sraddref"][data-d="${D().typescale}"]`)), 'still offered after planning it');
+    ok(/all planned/.test(await textOf(page, `[data-k="ds-${Q().audit}"]`)), 'Token audit not all planned');
+  });
+});
+c('SPR3', 'during the sprint: glance band, linked/extra bar, rows under their deliverable, at risk', async page => {
+  await page.go('#/home', '#attn');
+  eq(await page.getAttribute('[data-k="nav-sprint"]', 'href'), '#/sprint', 'sidebar Sprint is not the calm page');
+  await page.click('[data-k="nav-sprint"]'); await page.waitForSelector('.sigband.s4');
+  ok(new RegExp(`Sprint ${IDS.sprint}`).test(await textOf(page, 'h1')), 'the running sprint is not the default');
+  ok(/^2\s*\/10/.test((await textOf(page, '[data-k="sp-done"] .big')).trim()), 'SP done: ' + await textOf(page, '[data-k="sp-done"]'));
+  eq((await textOf(page, '[data-k="sp-risk"] .big')).trim(), '1', 'at risk count');
+  ok(/10 SP toward projects · 0 SP extra/.test(await textOf(page, '.lleg')), 'bar legend');
+  ok(/phase ends/.test(await textOf(page, `[data-k="grp-${D().backfill}"]`)), 'Backfill not at risk');
+  ok(/on track/.test(await textOf(page, `[data-k="grp-${D().golden}"]`)), 'Golden not on track');
+  ok(/Index rebuild/.test(await textOf(page, '#touches')), 'phases touched');
+  eq(await page.getAttribute('[data-k="speditor"]', 'href'), `/#/sprint/${IDS.sprint}`, 'Open in editor');
+  await page.click('[data-smode="planning"]'); await page.waitForSelector('[data-act="sradd"]');
+  ok(/mode=planning/.test(await page.evaluate(() => location.hash)), 'mode not in the link');
+});
+c('SPR4', 'capacity: available days beside the names of open rows, no SP per person', async page => {
+  await page.go(`#/sprint/${IDS.next_sprint}`, '.spt.cap');
+  const rows = await page.$$eval('.spt.cap tbody tr', trs => trs.map(tr => [...tr.cells].map(c => c.textContent.replace(/\s+/g, ' ').trim())));
+  eq(rows, [['@sam', '6 (leave 3)', 'Verify counts'], ['@avery', '10', 'Golden set review'], ['@riley', '9', 'Upgrade CI runners']], 'capacity rows');
+  ok(!/SP/.test(await textOf(page, '.spt.cap')), 'an SP figure per person');
+});
+c('SPR5', 'cells: type while a live write lands, nothing redraws over the box; status from the picker', async page => {
+  await keepFile(IDS.next_sprint, async () => {
+    await page.go(`#/sprint/${IDS.next_sprint}`, '.spt');
+    const P = await spPage(IDS.next_sprint), ci = P.rows.find(r => r.task === 'Upgrade CI runners'), vc = P.rows.find(r => r.task === 'Verify counts');
+    const box = `[data-was="Upgrade CI runners"]`;
+    await page.click(box); await page.keyboard.press('End'); await page.keyboard.type(' on arm');
+    const head = P.tables.find(t => t.block === vc.block).head;
+    await api('PATCH', `/api/sprints/${IDS.next_sprint}/cells`, {at: vc.block, head, cells: [{r: vc.row, c: vc.status_at, expect: vc.status, text: 'Blocked'}]});
+    await page.waitForTimeout(700);
+    eq(await page.inputValue(box), 'Upgrade CI runners on arm', 'the box was redrawn under the caret');
+    ok(await page.evaluate(s => document.activeElement === document.querySelector(s), box), 'focus lost');
+    await page.keyboard.press('Tab');
+    await until(async () => (await spPage(IDS.next_sprint)).rows.some(r => r.task === 'Upgrade CI runners on arm' && r.block === ci.block && r.row === ci.row), 'task cell not saved');
+    await page.click('h1.title');   /* Tab put the caret in the PIC box; the redraw waits until it leaves the table */
+    await until(async () => /Blocked/.test(await textOf(page, `tr:has([data-was="Verify counts"])`)), 'live write not drawn after focus left');
+    const sp = `[data-sc="${vc.block}:${vc.row}:${vc.points_at}:sp"]`;
+    await page.fill(sp, '5'); await page.keyboard.press('Tab');
+    await until(async () => (await spPage(IDS.next_sprint)).rows.find(r => r.task === 'Verify counts').sp_raw === '5', 'SP not saved');
+    await page.click(`tr:has([data-was="Verify counts"]) [data-act="srstatus"]`); await page.fill('#pk .ddq', 'Testing'); await page.keyboard.press('Enter');
+    await until(async () => (await spPage(IDS.next_sprint)).rows.find(r => r.task === 'Verify counts').status === 'Testing', 'status not saved');
+  });
+});
+c('SPR6', 'new sprint copies the ticked unfinished rows; the ended file is byte-identical', async page => {
+  const before = (await GET(`/api/sprints/${IDS.next_sprint}`)).text;
+  await page.go(`#/sprint/${IDS.sprint}`, '.sigband');
+  await page.click('[data-act="srnew"]'); await page.waitForSelector('#nsp');
+  const listed = await page.$$eval('#nsp .ck', ls => ls.map(l => l.textContent.replace(/\s+/g, ' ').trim()));
+  eq(listed.length, 3, 'unfinished rows listed: ' + listed.join(' | '));
+  ok(listed.every(t => !/Fix flaky login test/.test(t)), 'a done row was offered');
+  ok(await page.$$eval('#nsp [data-carry]', bs => bs.every(b => b.checked)), 'not all ticked');
+  await page.uncheck('#nsp .ck:has-text("Upgrade CI runners") input');
+  ok(/with 2 rows/.test(await textOf(page, '#nsgo')), 'button count');
+  await page.click('#nsgo');
+  await page.waitForFunction(n => location.hash.startsWith('#/sprint/' + n), IDS.next_sprint + 1);
+  const made = await spPage(IDS.next_sprint + 1);
+  eq(made.rows.map(r => [r.task, r.pic, r.sp_raw, r.priority, r.status, r.ref]),
+     [['Verify counts', '@sam', '3', 'HIGH', 'Not Started', D().backfill], ['Golden set review', '@avery', '2', 'MEDIUM', 'Not Started', D().golden]], 'copied rows');
+  eq((await GET(`/api/sprints/${IDS.next_sprint}`)).text, before, 'the ended sprint was written to');
+  eq(made.mode, 'planning', 'the new sprint does not open in planning');
 });
 
 /* ---------- evidence screenshots ---------- */

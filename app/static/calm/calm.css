@@ -666,3 +666,66 @@ a{color:inherit;text-decoration:none}
 .rdlg .err:empty{margin:0;min-height:0}
 .rmx{flex:none}
 .qgoals .dlrow .chk{flex:1;min-width:0}
+
+/* Sprint (amendment 19): one file against the plan. Blue is linked to a
+   deliverable, grey is extra work -- never red; red is a phase about to end. */
+.spage .late{color:var(--late)}.spage .okk{color:var(--ok)}.spage .warn{color:var(--warn)}
+.sphead{display:flex;align-items:flex-start;gap:16px}
+.sphead .dates{color:var(--muted);margin-top:6px}
+.sptools{margin-left:auto;display:flex;gap:4px;align-items:center}
+.sptools a[aria-disabled=true]{opacity:.35;pointer-events:none}
+.spmode{margin-top:18px}
+.spgoal{font-size:18px;margin:20px 0 6px;max-width:70ch}
+.spgoal small{display:block;font-size:12.5px;color:var(--faint)}
+.spwrap{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px;margin-top:18px;align-items:start}
+.sptab{margin-bottom:22px}
+.sptab h2{font-size:17px;font-weight:650;margin:0 0 8px}
+.spt{width:100%;border-collapse:collapse;font-size:14px}
+.spt th{color:var(--faint);font-weight:500;text-align:left;padding:5px 8px;border-bottom:1px solid var(--hair);font-size:12.5px}
+.spt th.n{width:64px}
+.spt td{padding:5px 8px;border-bottom:1px solid var(--hair);vertical-align:middle}
+.spt .tc{display:flex;align-items:center;gap:6px}
+.spt.rows td:nth-child(2){width:150px}.spt.rows td:nth-child(3){width:64px}.spt.rows td:nth-child(4){width:150px}
+.spt.cap td:nth-child(2){width:170px;white-space:nowrap}
+.scell{width:100%;border:0;background:none;border-radius:6px;padding:3px 5px;margin:-3px -5px;font-size:14px;color:var(--ink)}
+.scell:hover{background:var(--hover)}
+.scell:focus{background:var(--bg);box-shadow:0 0 0 2px var(--accent);outline:0}
+.scell.num{font-variant-numeric:tabular-nums}
+.xrow .scell{color:var(--muted)}
+.dchip{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:var(--date-soft);color:var(--date);white-space:nowrap;font-variant-numeric:tabular-nums;flex:none}
+.xtag{display:inline-block;font-size:11.5px;padding:1px 7px;border-radius:999px;background:var(--well);color:var(--muted);white-space:nowrap;flex:none}
+.spt tr.grp td{display:table-cell;background:var(--well);font-size:13px;color:var(--muted);padding:6px 8px}
+.spt tr.grp b{color:var(--ink);font-weight:600}
+.spt tr.grp.x td{font-weight:600;color:var(--faint)}
+.addrow{margin:8px 0 0;font-size:14px}
+.lbar{display:flex;height:10px;border-radius:6px;overflow:hidden;background:var(--hair);margin:18px 0 4px}
+.lbar i{display:block;height:100%}.lbar .a{background:var(--accent)}.lbar .x{background:var(--faint);opacity:.45}
+.lleg{font-size:12.5px;color:var(--muted);margin-bottom:22px}
+.sigband.s4{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:22px}
+.sigband.s4.s3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.sppanel{border:1px solid var(--hair);border-radius:var(--r);padding:14px 16px;position:sticky;top:16px}
+.sppanel h3{font-size:15.5px;font-weight:650}
+.sppanel .s{font-size:12.5px;color:var(--faint);margin:2px 0 8px}
+.sppanel .dsi{padding:9px 0;border-top:1px solid var(--hair);font-size:14px}
+.sppanel .dsi a:hover b{text-decoration:underline}
+.sppanel .m{font-size:12.5px;margin-top:1px}
+.sppanel .dsd{display:flex;align-items:center;gap:7px;font-size:13.5px;padding:5px 0 0 8px}
+.sppanel .dsd .linkb{margin-left:auto;font-size:12.5px;white-space:nowrap}
+.spt.cap td{font-size:13.5px}
+.dd.linkpick{max-width:560px;width:540px}
+.pko{display:flex;align-items:center;gap:8px;width:100%}
+.pko .pkn{min-width:0;flex:1}
+.pko .pkn small{display:block;color:var(--faint);font-size:12px}
+.pko .pkd{font-size:12px;color:var(--faint);white-space:nowrap}
+.pko .pkd.late{color:var(--late)}
+.pko.x .pkn{color:var(--muted)}
+.carry{margin-top:14px}
+.carry .ck{display:flex;align-items:center;gap:9px;padding:8px 2px;border-top:1px solid var(--hair);font-size:14px}
+.carry .ck .t{min-width:0;flex:1}
+.carry .ck .m{font-size:12px;white-space:nowrap}.carry .ck .m.late{color:var(--late)}
+.nsdate{display:flex;align-items:center;gap:10px;margin-top:14px}
+.nsdate .lbl{margin:0}
+@media (max-width:1100px){.spwrap{grid-template-columns:minmax(0,1fr)}.sppanel{position:static}.sigband.s4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.sigband.s4 .sig .big{font-size:32px;white-space:nowrap}
+.nsdate .ffb{width:auto;flex:none}
+.sigband.s4 .sig .big small{display:inline;margin:0}

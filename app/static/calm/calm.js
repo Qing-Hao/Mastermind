@@ -1,8 +1,8 @@
 /* Mastermind, calm front end: Home, Plan and Project, on the real API.
  *
  * A second front end beside the old one (app.js), built from the agreed
- * decisions mockup in .design/redesign/. Sprint is not redesigned: the sidebar
- * links to the old page. Every page action is one call to one route with one
+ * decisions mockup in .design/redesign/. Sprint is the amendment 19 page; the
+ * whole file is still edited as markdown in the classic Sprint tab. Every page action is one call to one route with one
  * field changed (operations-and-tests.md), so a future MCP can do the same
  * without this page.
  *
@@ -68,13 +68,15 @@ const st = {
   f: {track: new Set(), status: new Set(['dated', 'active', 'overdue', 'ready']), tier: new Set(), kind: new Set(), person: ''},
   as: '',                  // Home's "show for @handle", from the link only, never stored
   open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, shot: false, arch: false, showIdeas: true, showDone: false,
+  spn: 0, smode: '',       // Sprint: which file, and a mode picked by hand (else today against its dates)
   mode: 'light'
 };
 /* What the server last said. Thrown away on reload; nothing about who looks is kept. */
 const S = {
   me: '', armed: false, people: [], projects: [], late: {groups: [], ready: []}, portfolio: null, graph: null,
   plan: null, planId: 0, blame: {}, versions: {}, mine: null, sprint: null, sprints: [], deliverables: [],
-  personRows: {}, settings: null, causesFromServer: null, loaded: false, error: ''
+  personRows: {}, settings: null, causesFromServer: null, loaded: false, error: '',
+  spage: null, statuses: null, issues: null, issuesAt: 0
 };
 try { const m = localStorage.getItem('mm-calm-mode'); st.mode = m === 'dark' || m === 'light' ? m : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (e) {}
 
@@ -156,6 +158,7 @@ async function load() {
   if (v === 'home') want.push(api('/api/portfolio'), loadMine(st.as || S.me), loadSprint());
   if (v === 'plan') want.push(api('/api/portfolio'), api('/api/graph'), st.f.person ? loadPerson(st.f.person).catch(() => null) : null, api('/api/milestones').then(r => { S.allMs = r.map(m => ({...m, achieved: m.achieved ?? (m.done ? 1 : 0)})); }).catch(() => null));
   if (v === 'project' && st.pid) want.push(api('/api/portfolio'), loadProject(st.pid));
+  if (v === 'sprint') want.push(loadSprintPage());
   try {
     const [projects, late, portfolio, graph] = await Promise.all(want);
     if (seq !== loadSeq) return false;
@@ -556,7 +559,7 @@ function side() {
   $('#side').innerHTML = `
     <button type="button" class="item find" data-act="search" data-k="side-search">${ic('find', 17)}Search<kbd>Ctrl K</kbd></button>
     ${nav.map(([k, l, i, c]) => `<a class="item" href="#/${k}" data-k="nav-${k}" ${st.view === k ? 'aria-current="page"' : ''}>${ic(i)}${l}${c ? `<span class="n hot" data-tip="Late, challenged, repeating or ready to close">${c}</span>` : ''}</a>`).join('')}
-    <a class="item" href="/#/sprint" data-k="nav-sprint" data-tip="Opens the Sprint page of the current app">${ic('sprint')}Sprint</a>
+    <a class="item" href="#/sprint" data-k="nav-sprint" ${st.view === 'sprint' ? 'aria-current="page"' : ''}>${ic('sprint')}Sprint</a>
     ${S.loaded ? plist() : ''}
     <div class="bottom">
       <button type="button" class="item" data-act="mode" data-k="side-mode">${ic(st.mode === 'dark' ? 'sun' : 'moon', 16)}${st.mode === 'dark' ? 'Light' : 'Dark'}</button>
@@ -616,7 +619,7 @@ function home() {
     <div class="sigband">
       <a class="sig ${attn ? 'red' : 'calm'}" href="#attn" data-act="jumpattn" data-k="sig-attn"><span class="big">${attn}</span><span><b>need attention</b><small>${bits || 'Nothing late, nothing blocked'}</small></span></a>
       <a class="sig blue" href="/#/sprint" data-k="sig-mine"><span class="big">${me ? mine.length : '–'}</span><span><b>on your plate${st.as ? ` · @${esc(st.as)}` : ''}</b><small>${me ? `${mineSp} SP · ${notStarted} not started` : 'Sign in to see yours'}</small></span></a>
-      <a class="sig" href="/#/sprint${S.sprint ? '/' + S.sprint.number : ''}" data-k="sig-sprint" data-tip="Read from the current sprint file only">${S.sprint ? `<span class="big">${sprDay}<small>/${sprLen}</small></span><span><b>Sprint ${S.sprint.number}, day ${sprDay}</b><small>${spDone} of ${sp} SP done</small><span class="mtr"><i style="width:${sp ? spDone / sp * 100 : 0}%"></i></span></span>` : '<span class="big">–</span><span><b>No sprint running</b><small>Start one on the Sprint page</small></span>'}</a>
+      <a class="sig" href="#/sprint${S.sprint ? '/' + S.sprint.number : ''}" data-k="sig-sprint" data-tip="Read from the current sprint file only">${S.sprint ? `<span class="big">${sprDay}<small>/${sprLen}</small></span><span><b>Sprint ${S.sprint.number}, day ${sprDay}</b><small>${spDone} of ${sp} SP done</small><span class="mtr"><i style="width:${sp ? spDone / sp * 100 : 0}%"></i></span></span>` : '<span class="big">–</span><span><b>No sprint running</b><small>Start one on the Sprint page</small></span>'}</a>
     </div>
     <div class="cols3b">
       ${col('attn', 'Needs attention', attn, attnRows, 'Nothing late, nothing challenged.')}
@@ -1435,10 +1438,217 @@ function pickMe(btn) {
   loadPeople().then(() => pick(btn, {opts: S.people.map(x => ({v: x.handle, label: x.handle, html: who(x.handle), sub: x.display_name || ''})), cur: st.as, free: true, ph: 'Whose plate?', onPick: v => { location.hash = '#/home' + (v ? '?as=' + encodeURIComponent(v) : ''); }}));
 }
 
+/* ---------- Sprint: one file, planned toward the projects (amendment 19) ----------
+ * Reads `/api/sprints/{n}/page`, which derives everything on the server; this
+ * page draws it and writes cells through the editor's own routes. One file at
+ * a time: nothing here adds anything across files, and nothing per person.
+ * Free-form editing of the whole file stays in the classic Sprint tab. */
+const SP_STATUS_CLS = s => { const t = String(s || '').trim().toLowerCase(); return /^(done|complete|completed|closed|shipped|finished)$/.test(t) ? 'ok' : /^(blocked|on hold|waiting|paused)$/.test(t) ? 'late' : !t || /^(not started|to ?do)$/.test(t) ? 'plain' : 'date'; };
+const REF_TOKEN = /\[#[DM]-\d+\]|\bD-\d+\b/g;
+const dchip = id => `<span class="dchip">D-${id}</span>`;
+const spHead = n => String(n || '').replace(/[*_`]/g, ' ').replace(/\(s\)/ig, '').replace(/\s+/g, ' ').trim().toLowerCase();
+const sectionName = h => String(h || '').replace(/[*_`]/g, '').replace(/^\s*\d+[.)]\s*/, '').trim();
+const inDays = n => n === 0 ? 'today' : n > 0 ? `in ${plural(n, 'day')}` : `${plural(-n, 'day')} ago`;
+
+async function loadSprintPage() {
+  const list = await api('/api/sprints'); S.sprints = list;
+  const today = iso(TODAY), dated = list.filter(s => s.window);
+  const running = dated.find(s => s.window.start <= today && today < s.window.end);
+  const next = dated.filter(s => s.window.start > today).sort((a, b) => a.window.start < b.window.start ? -1 : 1)[0];
+  const n = list.some(s => s.number === st.spn) ? st.spn : (running || next || list[list.length - 1] || {}).number;
+  S.spage = n ? await api(`/api/sprints/${n}/page`) : null;
+  if (!S.statuses) api('/api/sprints/statuses').then(r => { S.statuses = r; }).catch(() => {});
+  if (!S.issuesAt || Date.now() - S.issuesAt > 60000) {
+    S.issuesAt = Date.now();
+    api('/api/issues/config').then(c => c.enabled ? api('/api/issues/totals').then(t => { S.issues = {on: true, open: t.totals.open, partial: t.partial}; }) : (S.issues = {on: false}))
+      .then(() => { if (st.view === 'sprint') render(); }).catch(() => { S.issues = {on: false}; });
+  }
+}
+const spMode = () => { const P = S.spage; if (!P) return 'during'; return st.smode || (P.mode === 'planning' ? 'planning' : 'during'); };
+function spDates(P) {
+  const W = P.window; if (!W) return 'No dates on the first line';
+  const s = d(W.start), range = `${fmt(s)} → ${fmtY(d(W.end))}`;
+  if (P.mode === 'planning') return `${range} · planning, starts ${inDays(days(TODAY, s))}`;
+  if (P.mode === 'during') return `${range} · day ${P.day} of ${P.days}`;
+  return `${range} · ended`;
+}
+function issuesLink(cls = '') {
+  const I2 = S.issues; if (!I2 || !I2.on || I2.open == null) return '';
+  return `<a class="${cls}" href="/#/issues" data-k="sp-issues" data-tip="Read from the issue hosts just now; opens the Issues page">${cls === 'sig' ? `<span class="big">${I2.open}</span><span><b>open issues ↗</b><small>${I2.partial ? 'some hosts did not say' : 'across the repositories'}</small></span>` : `${plural(I2.open, 'open issue')} ↗`}</a>`;
+}
+function spRow(P, r, i, grouped = false) {
+  const k = `${r.block}:${r.row}`, grey = !r.linked;
+  return `<tr class="${grey ? 'xrow' : ''}" data-srow="${i}">
+    <td><div class="tc">${r.linked ? (grouped ? '' : dchip(r.ref)) : '<span class="xtag" data-tip="Not linked to a deliverable: extra work, still counted">extra</span>'}<input class="scell st" data-sc="${k}:${r.task_at}:task" data-k="sc-${k}-t" data-was="${esc(r.task)}" value="${esc(r.task)}" aria-label="Task"></div></td>
+    <td><input class="scell" data-sc="${k}:${r.pic_at}:pic" data-k="sc-${k}-p" data-was="${esc(r.pic)}" value="${esc(r.pic)}" placeholder="—" aria-label="PIC"></td>
+    <td>${r.points_at >= 0 ? `<input class="scell num" data-sc="${k}:${r.points_at}:sp" data-k="sc-${k}-s" data-was="${esc(r.sp_raw)}" value="${esc(r.sp_raw)}" placeholder="–" aria-label="SP">` : '<span class="muted">–</span>'}</td>
+    <td>${r.status_at >= 0 ? `<button type="button" class="px ${SP_STATUS_CLS(r.status)}" data-act="srstatus" data-i="${i}" data-k="sc-${k}-st">${esc(r.status || 'No status')}</button>` : '<span class="muted">–</span>'}</td></tr>`;
+}
+const spThead = '<thead><tr><th>Task</th><th>PIC</th><th class="n">SP</th><th>Status</th></tr></thead>';
+function spBar(P) {
+  const L = P.split.linked_sp, X = P.split.extra_sp, T = L + X;
+  return `<div class="lbar" data-k="sp-bar" data-tip="SP in this file only: rows linked to a deliverable against extra work. Not a capacity, never added across sprints"><i class="a" style="width:${T ? L / T * 100 : 0}%"></i><i class="x" style="width:${T ? X / T * 100 : 0}%"></i></div>
+    <p class="lleg">${T ? `${L} SP toward projects · ${X} SP extra` : 'No SP written in this file yet'}</p>`;
+}
+function spPlanning(P) {
+  const rows = P.rows, tables = P.tables.filter(t => t.work && (t.block === P.task_table || rows.some(r => r.block === t.block)));
+  const body = tables.map(t => `<section class="sptab"><h2>${esc(sectionName(t.heading) || 'Tasks')}</h2>
+    <table class="spt rows">${spThead}<tbody>${rows.map((r, i) => r.block === t.block ? spRow(P, r, i) : '').join('')}</tbody></table>
+    <button type="button" class="linkb addrow" data-act="sradd" data-block="${t.block}" data-k="sradd-${t.block}">${ic('plus', 14, 2)}Add row</button></section>`).join('')
+    || '<p class="empty1">No task table in this file. <a class="linkb" href="/#/sprint/' + P.number + '">Open it in the editor</a></p>';
+  const cap = P.capacity.length ? `<section class="sptab"><h2>Capacity</h2><table class="spt cap"><thead><tr><th>Person</th><th>Available days</th><th>Open rows</th></tr></thead><tbody>${P.capacity.map(c => `<tr><td>${esc(c.person)}</td><td>${c.available ? esc(c.available) : '<span class="muted">–</span>'}${c.leave ? ` <span class="muted">(leave ${esc(c.leave)})</span>` : ''}</td><td>${c.open.length ? esc(c.open.join(', ')) : '<span class="muted">none yet</span>'}</td></tr>`).join('')}</tbody></table></section>` : '';
+  return `<div class="spwrap"><div>${body}${spBar(P)}${cap}</div>${dueSoonPanel(P)}</div>`;
+}
+function dueSoonPanel(P) {
+  const ds = P.due_soon, end = P.window ? add(d(P.window.end), -1) : TODAY;
+  const ph = ds.phases.map(q => { const late = q.days < 0, un = q.unplanned.length;
+    const note = `${late ? `ended ${fmt(d(q.due))}, ${plural(-q.days, 'day')} ago` : `ends ${fmt(d(q.due))}`} · ${un ? `${plural(un, 'deliverable')} in no sprint` : q.open ? 'all planned ✓' : 'every deliverable ticked'}`;
+    return `<div class="dsi" data-k="ds-${q.id}"><a href="#/project/${q.project_id}?phase=${q.id}"><b>${esc(q.name)}</b> · ${esc(q.project_name)}</a><div class="m ${un || late ? 'late' : 'okk'}">${note}</div>
+      ${q.unplanned.map(z => `<div class="dsd">${dchip(z.id)}<span>${esc(z.name)}</span><button type="button" class="linkb" data-act="sraddref" data-d="${z.id}" data-k="sraddref-${z.id}">${ic('plus', 13, 2)}Add row</button></div>`).join('')}</div>`; }).join('');
+  const ms = ds.checkpoints.map(m => `<div class="dsi"><a href="#/project/${m.project_id}"><b>◆ ${esc(m.name)}</b> · ${esc(m.project_name)}</a><div class="m warn">checkpoint due ${fmt(d(m.target))}${m.after_end > 0 ? `, ${plural(m.after_end, 'day')} after` : d(m.target) <= end ? ', inside the sprint' : ''}</div></div>`).join('');
+  const isl = issuesLink();
+  return `<aside class="sppanel" id="duesoon"><h3>Due soon</h3><p class="s" data-tip="A reminder: it raises no priority and adds nothing by itself">Ends before this sprint does, or within a week after</p>
+    ${ph + ms || '<p class="m muted">Nothing due before this sprint ends.</p>'}${isl ? `<div class="dsi"><b>Issues</b><div class="m">${isl}</div></div>` : ''}</aside>`;
+}
+function spDuring(P) {
+  const G = P.groups, rows = P.rows, W = P.window, end = W ? add(d(W.end), -1) : TODAY;
+  const head = g => { const left = g.due ? days(TODAY, d(g.due)) : null;
+    const why = g.missing ? '<span class="late">not in the plan any more</span>' : g.at_risk ? `<span class="late">phase ends ${fmt(d(g.due))}${left >= 0 ? `, ${plural(left, 'day')} left` : `, ${plural(-left, 'day')} ago`}${g.not_started ? `, ${plural(g.not_started, 'row')} not started` : `, ${plural(g.open, 'row')} open`}</span>` : `<span class="okk">on track</span>`;
+    return `<tr class="grp ${g.at_risk ? 'risk' : ''}" data-k="grp-${g.id}"><td colspan="4">${dchip(g.id)} <b>${esc(g.name || 'D-' + g.id)}</b>${g.phase_name ? ` <span class="muted">· ${esc(g.phase_name)}</span>` : ''} · ${why}</td></tr>`; };
+  const tbody = G.groups.map(g => head(g) + g.rows.map(i => spRow(P, rows[i], i, true)).join('')).join('')
+    + (G.extra.length ? `<tr class="grp x" data-k="grp-extra"><td colspan="4">Extra · not linked to a deliverable</td></tr>${G.extra.map(i => spRow(P, rows[i], i, true)).join('')}` : '');
+  const sp = P.split, isl = issuesLink('sig');
+  const tp = P.touches.map(q => { const due = q.due ? d(q.due) : null, over = q.slip > 0, late = due && due < TODAY && q.status !== 'done', starts = q.start && W && q.start > W.start && q.start < W.end;
+    return `<div class="dsi" data-k="tp-${q.id}"><a href="#/project/${q.project_id}?phase=${q.id}"><b>${esc(q.name)}</b> · ${esc(q.project_name)}</a><div class="m ${over || late ? 'late' : ''}">${starts ? `starts ${fmt(d(q.start))} · ` : ''}${due ? `ends ${fmt(due)}` : 'not dated'}${over ? ` · ${q.slip} d over its first promise` : ''}${q.status === 'done' ? ' · done' : ''}</div></div>`; }).join('');
+  return `<div class="sigband s4 ${isl ? '' : 's3'}">
+      <div class="sig" data-k="sp-days"><span class="big">${P.day}<small>/${P.days}</small></span><span><b>days</b><small>${P.mode === 'ended' ? 'ended' : `ends ${fmt(end)}`}</small></span></div>
+      <div class="sig" data-k="sp-done"><span class="big">${sp.sp_done}<small>/${sp.sp}</small></span><span><b>SP done</b><small>this file only</small></span></div>
+      <div class="sig ${G.at_risk ? 'red' : 'calm'}" data-k="sp-risk" data-tip="A deliverable whose phase ends by this sprint's end, with a row here not done. Read from the rows; moves nothing"><span class="big">${G.at_risk}</span><span><b>${G.at_risk === 1 ? 'deliverable' : 'deliverables'} at risk</b><small>${G.groups.length - G.at_risk} on track</small></span></div>
+      ${isl}</div>
+    ${spBar(P)}
+    <div class="spwrap"><div><table class="spt rows">${spThead}<tbody>${tbody || '<tr><td colspan="4" class="muted">No rows in this file yet.</td></tr>'}</tbody></table></div>
+    <aside class="sppanel" id="touches"><h3>Phases this sprint touches</h3><p class="s">Their end dates; nothing here moves a date.</p>${tp || '<p class="m muted">No linked or running phase.</p>'}</aside></div>`;
+}
+function sprintView() {
+  const P = S.spage;
+  if (!P) return `<div class="page wide"><div class="crumb">Sprint</div><h1 class="title">No sprint yet</h1><p class="lede">A sprint is a markdown file; the first one starts from the template.</p><p style="margin-top:20px"><button type="button" class="btn" data-act="srnew" data-k="srnew">${ic('plus', 16, 2)}New sprint</button></p></div>`;
+  const mode = spMode(), list = S.sprints, at = list.findIndex(s => s.number === P.number);
+  const prev = list[at - 1], next = list[at + 1];
+  return `<div class="page wide spage">
+    <div class="crumb">Sprint</div>
+    <div class="sphead"><div><h1 class="title">Sprint ${P.number}</h1><p class="dates">${esc(spDates(P))}</p></div>
+      <div class="sptools">
+        <a class="ghost" href="${prev ? '#/sprint/' + prev.number : '#'}" ${prev ? '' : 'aria-disabled="true" tabindex="-1"'} aria-label="Previous sprint" data-k="spprev">‹</a>
+        <a class="ghost" href="${next ? '#/sprint/' + next.number : '#'}" ${next ? '' : 'aria-disabled="true" tabindex="-1"'} aria-label="Next sprint" data-k="spnext">›</a>
+        <a class="ghost" href="/#/sprint/${P.number}" data-k="speditor" data-tip="The whole file, as markdown, in the classic Sprint tab">Open in editor ↗</a>
+        <button type="button" class="btn" data-act="srnew" data-k="srnew">${ic('plus', 16, 2)}New sprint</button></div></div>
+    <div class="seg spmode" role="group" aria-label="Mode"><button type="button" data-smode="planning" aria-pressed="${mode === 'planning'}">Planning</button><button type="button" data-smode="during" aria-pressed="${mode === 'during'}">During the sprint</button></div>
+    <div class="spgoal"><small>Sprint goal</small>${P.goal ? esc(P.goal) : '<span class="muted">No goal written in the file yet</span>'}</div>
+    ${mode === 'planning' ? spPlanning(P) : spDuring(P)}
+  </div>`;
+}
+
+/* A choice's due note: how far off its phase ends, and whether any row plans it. */
+function dueNote(c) {
+  if (c.days == null) return {t: `phase not dated${c.planned ? '' : ' · not planned'}`, cls: ''};
+  const t = `phase ${c.days < 0 ? `ended ${plural(-c.days, 'day')} ago` : c.days === 0 ? 'ends today' : `ends in ${c.days} d`}${c.planned ? '' : ' · not planned'}`;
+  return {t, cls: !c.planned && c.days <= 14 ? 'late' : ''};
+}
+/* Adding a row asks which deliverable first; extra work is the last choice. */
+function linkFirst(btn, block) {
+  const P = S.spage;
+  const opts = P.choices.map(c => { const n = dueNote(c); return {v: c.id, label: `D-${c.id} ${c.name} ${c.project_name} ${c.phase_name}`,
+    html: `<span class="pko">${dchip(c.id)}<span class="pkn">${esc(c.name)}<small>${esc(c.project_name)} · ${esc(c.phase_name)}</small></span><span class="pkd ${n.cls}">${esc(n.t)}</span></span>`}; });
+  opts.push({v: 'extra', label: "No deliverable, it's extra work", html: `<span class="pko x"><span class="xtag">extra</span><span class="pkn">No deliverable, it's extra work</span></span>`});
+  pick(btn, {opts, cur: null, ph: 'New row: which deliverable?', onPick: v => {
+    const c = P.choices.find(x => x.id === v);
+    addRow(block, c ? c.id : null, c ? c.name : 'New task');
+  }});
+  const dd = $('#pk .dd'); if (dd) { dd.classList.add('linkpick'); place(btn, dd); }
+}
+async function addRow(block, ref, name) {
+  const n = S.spage.number;
+  try {
+    const f = await api(`/api/sprints/${n}`), b = f.blocks[block], T = b && b.table;
+    if (!T) throw new ApiError(409, 'That table moved. Reload and try again.');
+    const head = T.head.map(spHead), col = names => head.findIndex(h => names.includes(h));
+    const pos = {task: col(['task', 'work']), pic: col(['pic', 'pics', 'owner', 'owners', 'assignee', 'assignees']), sp: col(['sp', 'points', 'story points']), status: col(['status'])};
+    if (pos.task < 0) pos.task = 0;
+    const task = ref ? `${name} [#D-${ref}]` : name, isTotal = r => /^total$/i.test(String(r[0] || '').replace(/[*_]/g, '').trim());
+    const blank = T.rows.findIndex(r => !isTotal(r) && ['task', 'pic', 'sp'].every(k => pos[k] < 0 || !String(r[pos[k]] || '').trim()));
+    let at;
+    if (blank >= 0) {
+      at = blank; const cells = [{r: at, c: pos.task, expect: T.rows[at][pos.task] || '', text: task}];
+      if (pos.status >= 0 && !String(T.rows[at][pos.status] || '').trim()) cells.push({r: at, c: pos.status, expect: '', text: 'Not Started'});
+      await api(`/api/sprints/${n}/cells`, {method: 'PATCH', body: {at: block, head: T.head, cells}});
+    } else {
+      const rows = T.rows.map(r => r.slice()), width = Math.max(T.head.length, ...rows.map(r => r.length)), row = Array(width).fill('');
+      row[pos.task] = task; if (pos.status >= 0) row[pos.status] = 'Not Started';
+      at = rows.length && isTotal(rows[rows.length - 1]) ? rows.length - 1 : rows.length; rows.splice(at, 0, row);
+      const made = await api('/api/sprints/table', {method: 'POST', body: {head: T.head, align: T.align || [], rows}});
+      await api(`/api/sprints/${n}/blocks`, {method: 'PATCH', body: {at: block, expect: [b.raw], blocks: [{raw: made.blocks[0].raw}]}});
+    }
+    toast(ref ? `Row added, linked to D-${ref}. Name the task.` : 'Extra row added. Name the task.');
+    await load(); render(true);
+    const inp = $(`[data-sc^="${block}:${at}:"][data-sc$=":task"]`); if (inp) { inp.focus(); inp.select(); }
+  } catch (e) { fail(e); }
+}
+/* One cell, through the editor's cell route: only that cell is guarded and written. */
+async function writeSprintCell(el) {
+  const P = S.spage, [block, row, c, kind] = el.dataset.sc.split(':'), r = P.rows.find(x => x.block === +block && x.row === +row);
+  const t = P.tables.find(x => x.block === +block); if (!r || !t) return;
+  const was = el.dataset.was ?? '', val = el.value.trim(); if (val === was.trim()) return;
+  if (kind === 'task' && !val) { el.value = was; return; }
+  let expect = was, text = val;
+  if (kind === 'task') { const toks = (r.task_raw.match(REF_TOKEN) || []); expect = r.task_raw; text = toks.length ? `${val} ${toks.join(' ')}` : val; }
+  if (kind === 'sp') expect = r.sp_raw;
+  if (kind === 'pic') expect = r.pic;
+  await sprintCell(+block, t.head, +row, +c, expect, text, el, kind);
+}
+async function sprintCell(block, head, row, c, expect, text, el, kind) {
+  const n = S.spage.number, put = (e, x) => api(`/api/sprints/${n}/cells`, {method: 'PATCH', body: {at: block, head, cells: [{r: row, c, expect: e, text: x}]}});
+  try { await put(expect, text); if (el) el.dataset.was = el.value; toast(`${{task: 'Task', pic: 'PIC', sp: 'SP', status: 'Status'}[kind] || 'Cell'} saved.`, () => put(text, expect)); }
+  catch (e) { fail(e); }
+  refresh();
+}
+function statusPick(btn) {
+  const P = S.spage, r = P.rows[+btn.dataset.i], t = P.tables.find(x => x.block === r.block);
+  const seen = (S.statuses || []).map(s => s.value), opts = [...new Set(['Not Started', 'Development', 'PR Review', 'Testing', 'Done', 'Blocked', ...seen])].map(v => ({v, label: v}));
+  pick(btn, {opts, cur: r.status, free: true, ph: 'Pick, or type a status', onPick: v => { if (v !== r.status) sprintCell(r.block, t.head, r.row, r.status_at, r.status, v, null, 'status'); }});
+}
+/* New sprint: the latest file's unfinished rows, all ticked. The ended file is only read. */
+async function newSprint() {
+  const list = S.sprints || [], last = list[list.length - 1];
+  let L = null; try { L = last ? (S.spage && S.spage.number === last.number ? S.spage : await api(`/api/sprints/${last.number}/page`)) : null; } catch (e) { fail(e); return; }
+  const num = last ? last.number + 1 : 1, carry = L ? L.carry : [];
+  let start = L && L.window && L.window.end >= iso(TODAY) ? L.window.end : iso(TODAY);
+  const note = r => { if (!r.ref) return ''; if (!r.due) return '<span class="m muted">phase not dated</span>'; const due = d(r.due); return `<span class="m ${due < TODAY ? 'late' : 'muted'}">${due < TODAY ? `phase ended ${fmt(due)}` : `ends ${fmt(due)}`}</span>`; };
+  $('#layer').innerHTML = `<div class="veil" data-close></div><form class="rdlg wide2" role="dialog" aria-modal="true" aria-label="New sprint" id="nsp" novalidate><button type="button" class="x" data-close aria-label="Close">${ic('x', 18)}</button>
+    <h2>New sprint: Sprint ${num}</h2>
+    <p class="sub">${L ? (carry.length ? `Sprint ${L.number} left ${plural(carry.length, 'row')} unfinished. Untick what you're dropping; the rest are copied in with their link. Sprint ${L.number} is not changed.` : `Sprint ${L.number} has nothing unfinished.`) : 'The first sprint, copied from the template.'}</p>
+    <div class="carry">${carry.map((r, i) => `<label class="ck"><input type="checkbox" data-carry="${i}" checked>${r.linked ? dchip(r.ref) : '<span class="xtag">extra</span>'}<span class="t">${esc(r.task)}${r.pic ? ` · ${esc(r.pic)}` : ''}${r.sp_raw ? ` · ${esc(r.sp_raw)} SP` : ''}</span>${note(r)}</label>`).join('')}</div>
+    <div class="nsdate"><span class="lbl">Starts</span><button type="button" class="ffb" id="nsstart"><span class="v">${fmtY(d(start))}</span>${ic('sprint', 15)}</button><span class="muted small2">two weeks from there</span></div>
+    <p class="err" id="nserr" role="alert"></p>
+    <div class="foot"><button type="button" class="ghost" data-close>Cancel</button><button class="btn" type="submit" id="nsgo"></button></div></form>`;
+  const fm = $('#nsp'), go = $('#nsgo');
+  const count = () => { const k = $$('[data-carry]', fm).filter(x => x.checked).length; go.textContent = carry.length ? `Create Sprint ${num} with ${plural(k, 'row')}` : `Create Sprint ${num}`; };
+  count(); fm.addEventListener('change', count);
+  $('#nsstart').onclick = () => pickDate($('#nsstart'), {cur: start, onPick: v => { if (v) { start = v; $('#nsstart .v').textContent = fmtY(d(v)); } }});
+  (fm.querySelector('[data-carry]') || go).focus();
+  fm.onsubmit = async ev => { ev.preventDefault(); go.disabled = true;
+    const picked = $$('[data-carry]', fm).filter(x => x.checked).map(x => carry[+x.dataset.carry]).map(r => ({block: r.block, row: r.row, task: r.task}));
+    try { const made = await api('/api/sprints', {method: 'POST', body: {start, ...(picked.length ? {carry_from: L.number, carry: picked} : {})}});
+      close(); toast(`Sprint ${made.number} created${made.carried ? ` with ${plural(made.carried, 'row')} carried over` : ''}.`);
+      st.smode = ''; location.hash = '#/sprint/' + made.number; }
+    catch (e) { $('#nserr').textContent = e.message; go.disabled = false; } };
+}
+
 /* ---------- one click handler for the whole page ---------- */
 const ACT = {
   search, mode: () => { st.mode = st.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mm-calm-mode', st.mode); } catch (e) {} render(true); },
   settings: () => settingsSheet(), newproj: () => newProject(), pickme: b => pickMe(b),
+  sradd: b => linkFirst(b, +b.dataset.block), srnew: () => newSprint(), srstatus: b => statusPick(b),
+  sraddref: b => { const P = S.spage, c = P.choices.find(x => x.id === +b.dataset.d); if (P.task_table == null) { toast('This file has no task table to add to. Open it in the editor.', null, 'bad'); return; } addRow(P.task_table, +b.dataset.d, c ? c.name : 'D-' + b.dataset.d); },
   jumpattn: (b, e) => { e.preventDefault(); $('#attn')?.scrollIntoView({behavior: 'smooth'}); $('#attn a')?.focus({preventScroll: true}); },
   arch: () => { st.arch = !st.arch; render(); },
   ladder: b => ladderPop(b), anatomy: b => anatomyPop(b),
@@ -1493,6 +1703,7 @@ document.addEventListener('click', e => {
   if (t.closest('[data-close]')) { close(); return; }
   if (a && !a.disabled && ACT[a.dataset.act]) { ACT[a.dataset.act](a, e); return; }
   const fc = t.closest('[data-fc]'); if (fc) { const [g, v] = fc.dataset.fc.split('|'); st.f[g].has(v) ? st.f[g].delete(v) : st.f[g].add(v); setPlanHash(); if ($('#layer .popc')) { render(); fmorePop($('[data-act="fmore"]')); } else render(); return; }
+  const sm = t.closest('[data-smode]'); if (sm) { st.smode = sm.dataset.smode; history.replaceState(null, '', `#/sprint/${S.spage ? S.spage.number : ''}?mode=${st.smode}`); render(); return; }
   const pm = t.closest('[data-pm]'); if (pm) { st.pmode = pm.dataset.pm; st.off = 0; setPlanHash(false); render(); return; }
   const wn = t.closest('[data-win]'); if (wn) { st.win = wn.dataset.win; st.off = 0; setPlanHash(); render(); return; }
   const fo = t.closest('[data-fold]'); if (fo) { const id = +fo.dataset.fold; st.fold.has(id) ? st.fold.delete(id) : st.fold.add(id); render(); return; }
@@ -1500,6 +1711,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', async e => {
   const el = e.target;
+  if (el.matches('[data-sc]')) return writeSprintCell(el);
   if (await saveText(el)) return;
   if (el.matches('[data-pf="duration_weeks"], [data-pf="effort_points"]')) {
     const q = phaseOf(+el.dataset.q), f = el.dataset.pf, v = +el.value;
@@ -1575,20 +1787,21 @@ document.addEventListener('dragover', e => { const col = e.target.closest && e.t
 document.addEventListener('drop', e => { const col = e.target.closest && e.target.closest('[data-col]'); if (!col) return; e.preventDefault(); col.classList.remove('dropover'); const id = +e.dataTransfer.getData('text/plain'); if (id) cardTo(id, col); });
 
 /* ---------- routing ---------- */
-const VIEWS = {home, plan, project: projectView};
+const VIEWS = {home, plan, project: projectView, sprint: sprintView};
 const after = {
   plan: () => { if (st.pmode !== 'map') return; drawMap(); if (!mapObs && window.ResizeObserver) { mapObs = new ResizeObserver(() => drawMap()); } const m = $('#map'); if (m && mapObs) { mapObs.disconnect(); mapObs.observe(m); } },
   project: () => { const ph = new URLSearchParams(location.hash.split('?')[1] || '').get('phase'); if (ph && !st._phaseShown) { st._phaseShown = ph; st.open.add(+ph); setTimeout(() => { const r = $(`[data-row="phase:${ph}"]`); r && r.scrollIntoView({block: 'center'}); }, 0); } }
 };
 async function route() {
   const h = location.hash || '#/home', [path, qs] = h.slice(1).split('?'), parts = path.split('/').filter(Boolean);
-  const was = st.view + ':' + st.pid;
-  st.view = ['home', 'plan', 'project'].includes(parts[0]) ? parts[0] : 'home';
+  const was = st.view + ':' + st.pid + ':' + st.spn;
+  st.view = ['home', 'plan', 'project', 'sprint'].includes(parts[0]) ? parts[0] : 'home';
+  if (st.view === 'sprint') { const n = +parts[1] || 0; if (n !== st.spn) st.spn = n; const m = new URLSearchParams(qs || '').get('mode'); st.smode = m === 'planning' || m === 'during' ? m : ''; }
   if (st.view === 'project') { const id = +parts[1] || 0; if (id !== st.pid) { st.pid = id; st.open = new Set(); st.msOpen = new Set(); st.adding = 0; st.shot = false; st._phaseShown = null; S.plan = S.plan && S.plan.project.id === id ? S.plan : undefined; } if (!id) { location.replace(projectHref()); return; } }
   if (st.view === 'plan') fload(qs);
   if (st.view === 'home') st.as = (new URLSearchParams(qs || '').get('as') || '').replace(/^@/, '');
   close(); pkClose();
-  if (was !== st.view + ':' + st.pid) { window.scrollTo(0, 0); render(true); }
+  if (was !== st.view + ':' + st.pid + ':' + st.spn) { window.scrollTo(0, 0); render(true); }
   sendHere();
   if (await load()) render(true);
 }

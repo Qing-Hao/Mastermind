@@ -3855,6 +3855,7 @@ def sprint_page_tables(text):
             labels.append(" ".join(DELIVERABLE_REF.sub("", cell).split()))
             in_task.append(any(_ref_key(found)[0] == "D" for found in DELIVERABLE_REF.finditer(cell)))
         tables.append({"block": one["block"], "head": one["head"], "head_raw": list(table["head"]),
+                       "section": one["section"],
                        "rows": table["rows"], "total": one["total"], "refs": refs,
                        "labels": labels, "ref_in_task": in_task})
     return tables
@@ -3870,6 +3871,29 @@ def planned_deliverables():
             continue
         found.update(one["id"] for one in sprint_task_refs(text) if one["kind"] == "D")
     return found
+
+
+def task_positions(head):
+    """Where a task table's columns are, by their matched names. -1 where absent."""
+    def at(names):
+        return next((index for index, name in enumerate(head) if name in names), -1)
+    return {"task": at(SPRINT_TASK_COLUMNS), "pic": at(SPRINT_PIC_COLUMNS),
+            "sp": at(SPRINT_POINTS_COLUMNS), "priority": at(SPRINT_PRIORITY_COLUMNS),
+            "status": at(("status",))}
+
+
+def first_task_table(text):
+    """The file's first table with a task, PIC, SP and Status column, and its positions.
+
+    Where a carried row and a row added from the Due soon panel land. A column
+    is matched by name, never by the heading above the table. None if there is
+    no such table.
+    """
+    for one in review_tables(text):
+        positions = task_positions(one["head"])
+        if min(positions["task"], positions["pic"], positions["sp"], positions["status"]) >= 0:
+            return one, positions
+    return None
 
 
 def carried_into(text, number, picked):
@@ -3898,18 +3922,10 @@ def carried_into(text, number, picked):
                 f"“{row['task']}” is done in sprint {number} now. Nothing was created."))
         copies.append(carry_row(row, in_task.get((one.block, one.row), False)))
 
-    blocks = split_blocks(text)
-    for one in review_tables(text):
-        head = one["head"]
-
-        def at(names):
-            return next((index for index, name in enumerate(head) if name in names), -1)
-
-        positions = {"task": at(SPRINT_TASK_COLUMNS), "pic": at(SPRINT_PIC_COLUMNS),
-                     "sp": at(SPRINT_POINTS_COLUMNS), "priority": at(SPRINT_PRIORITY_COLUMNS),
-                     "status": at(("status",))}
-        if min(positions["task"], positions["pic"], positions["sp"], positions["status"]) < 0:
-            continue
+    found = first_task_table(text)
+    if found:
+        one, positions = found
+        blocks = split_blocks(text)
         index = one["block"]
         table = rows_into_table(one["table"], positions, copies)
         spliced, _ = splice_blocks(text, index, [blocks[index]["raw"]],
@@ -3937,6 +3953,7 @@ def read_sprint_page(number: int):
     window = sprint_window_from_heading(text.partition("\n")[0])
     tables = sprint_page_tables(text)
     rows = sprint_rows(tables)
+    first = first_task_table(text)
 
     projects = {one["id"]: one for one in db.list_projects()}
     live = {pid for pid, one in projects.items() if one.get("stage") not in (STAGE_IDEA, STAGE_DONE)}
@@ -3967,7 +3984,10 @@ def read_sprint_page(number: int):
         "number": number, "name": os.path.basename(path), "mtime": os.path.getmtime(path),
         "window": window, "today": today.isoformat(),
         "goal": sprint_goal([block["raw"] for block in split_blocks(text)]),
-        "tables": [{"block": one["block"], "head": one["head_raw"]} for one in tables],
+        "tables": [{"block": one["block"], "head": one["head_raw"], "heading": one["section"],
+                    "work": task_positions(one["head"])["pic"] >= 0,
+                    "positions": task_positions(one["head"])} for one in tables],
+        "task_table": first[0]["block"] if first else None,
         "rows": rows,
         "split": link_split(rows),
         "capacity": sprint_capacity(tables, rows),
