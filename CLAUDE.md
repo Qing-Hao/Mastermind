@@ -390,7 +390,8 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
 
    PROMPT.md amendment 18. The lines:
    - **The button reads no deliverable tick** (non-negotiable 4).
-   - **Nothing else derives from `end_*`.**
+   - **Nothing else derives from `end_*`**, beyond the project list moving
+     a project ended over two weeks ago (`end_on`) into Archive.
    - **No per-person total and no saved person**: the person is in the link
      only.
    - **"Works on" is read from the sprint files each time**, and never
