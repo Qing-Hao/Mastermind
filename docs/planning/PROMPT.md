@@ -1079,6 +1079,69 @@ the text above, **the amendment wins** — the code follows the amendments.
     - **The summary is not a review.** No approval, no edit lock, no length
       score. 200 characters is a limit, not a target.
 
+19. **The Sprint page plans toward the projects, and shows what is almost
+    due.** *(Added 2026-12-20, for the calm redesign's Sprint page. Adds two
+    readouts over one sprint file and one user-triggered copy between sprint
+    files. Narrows non-negotiable 8's "nothing sums points across a window"
+    for one figure inside one sprint. Non-negotiables 1, 4 and 7 are
+    untouched.)*
+
+    The requester, on the page: *"normally i will just look within this sprint
+    how is the progress, then when planning for next sprint i will look into
+    current sprint progress and the timeline to get a balance"*; on due work:
+    *"unfinished work from this sprint and phases due soon, this could be
+    helpful, reminding me what is almost up to raise the priority of it"*; and
+    on engineers' own tasks: *"i want recognise their effort along the way
+    also ... from my perspective, they are not contributing towards the
+    project but extra"*.
+
+    **A row links first.** Adding a row asks which deliverable it serves,
+    listing deliverables by their phase's end, soonest first. "No deliverable,
+    it's extra work" is one click and writes an ordinary row with no `D-`
+    reference. A row with a `D-` reference is **linked**; any other row is
+    **extra**, in whichever table of the file it sits. The page never reads a
+    heading for meaning: only the first line of a sprint file does.
+
+    **Linked versus extra.** The page draws one bar: the `SP` cells of linked
+    rows against those of extra rows, inside **one sprint file**. It is the
+    Total row's genus (amendment 11) split in two, not a window sum: nothing
+    plans from it, no rule or warning reads it, it is never added across files
+    and never per person.
+
+    **Due soon, while planning.** Beside a sprint that has not started, a panel
+    lists the phases ending before it ends and the checkpoints due within a
+    week after; under each phase, its deliverables that no sprint row
+    references, each with **+ Add row**, which writes a linked row. Derived on
+    read from the plan and the sprint files, like `/api/late`; it raises no
+    priority and adds nothing by itself.
+
+    **At risk, during the sprint.** Rows are grouped under the deliverable
+    they reference. A deliverable reads **at risk** when its phase ends before
+    the sprint does and one of its rows is not done. It is a readout: it moves
+    no date and writes no status, and nothing else reads it.
+
+    **Carrying unfinished work.** "New sprint" lists the previous sprint's rows
+    that are not done, all ticked. Unticked rows are left behind; ticked ones
+    are copied into the new file with their PIC, SP and reference. **The
+    ended sprint is not written to**: what slipped stays as it was recorded,
+    and a row done later is counted once, in the sprint where it is done.
+
+    **What else the page shows**, each read from the file or the plan, none
+    stored: the sprint goal, each person's available days beside the names of
+    their open rows (no sum per person), and the open-issue count, linking out
+    as amendment 7 does.
+
+    **What still holds:**
+
+    - **No per-person total.** No SP done per person, no ranking, no
+      scoreboard; the year review (amendment 16) stays the one exception.
+    - **No allocation against velocity** (non-negotiable 8): the page suggests
+      nothing to fit a capacity, and the bar is not a capacity.
+    - **No board.** Rows are not dragged between status columns; a status is
+      text in a cell (non-negotiable 7).
+    - **The deliverable tick is untouched** (non-negotiable 4): at risk reads
+      row statuses and the phase's date, never the tick.
+
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
 
