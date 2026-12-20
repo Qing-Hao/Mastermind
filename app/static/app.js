@@ -3509,15 +3509,22 @@ async function refreshView() {
   syncHash();
 }
 
-async function loadPlan() {
+// `held`, from a live refresh only, is asked once both reads are back and before
+// anything is kept: true means a box has the caret, so nothing is kept or drawn
+// and this answers false. The plan stays the one on screen, which is what a save
+// from that box must still expect.
+async function loadPlan(held) {
   if (!state.currentProjectId) return;
-  state.plan = await api(`/api/projects/${state.currentProjectId}`);
-  state.plan.phases = state.plan.phases.filter((phase) => !isPendingDelete("phase", phase.id));
-  state.settings = state.plan.settings;
   // Before the render, because the deliverable list draws the badge from it. Read
   // on every plan load rather than cached: the references it counts are typed
   // into markdown, and nothing about a roadmap edit says when that happened.
-  await loadDeliverableSprints();
+  const [plan, links] = await Promise.all([
+    api(`/api/projects/${state.currentProjectId}`), readDeliverableSprints()]);
+  if (held && held()) return false;
+  state.plan = plan;
+  state.plan.phases = state.plan.phases.filter((phase) => !isPendingDelete("phase", phase.id));
+  state.settings = state.plan.settings;
+  state.deliverableSprints.byId = links;
   // Opening a project frames the chart on that project's dates. Once per
   // selection, not once per load: every edit lands here, and refitting on each
   // one would drag the viewport back while you were paging it. `Fit` in the
@@ -3546,23 +3553,28 @@ async function loadPlan() {
   await loadProjectList();
 }
 
-async function loadPortfolio() {
-  state.portfolio = await api("/api/portfolio");
+// `held` as `loadPlan` takes it: asked after the reads, before anything is kept.
+async function loadPortfolio(held) {
+  const portfolio = await api("/api/portfolio");
   // Dragging a bar moves work into or out of the open fortnight, so the slice
   // is re-read with it. The drawer still writes nothing -- it is the chart's
   // edit that invalidated what it was showing.
-  if (state.fortnight.start) {
-    // Re-asked with the day that was picked, not the Monday it snapped to, so
-    // the slice comes back reporting the same pair of dates it did when it was
-    // opened -- the heading's "snapped back from" line is read off that pair.
-    state.fortnight.slice = await api(`/api/fortnight?start=${
-      encodeURIComponent(state.fortnight.planFrom || state.fortnight.start)}`);
-  }
+  const start = state.fortnight.start;
+  // Re-asked with the day that was picked, not the Monday it snapped to, so
+  // the slice comes back reporting the same pair of dates it did when it was
+  // opened -- the heading's "snapped back from" line is read off that pair.
+  const slice = start ? await api(`/api/fortnight?start=${
+    encodeURIComponent(state.fortnight.planFrom || start)}`) : null;
+  if (held && held()) return false;
+  state.portfolio = portfolio;
+  if (start) state.fortnight.slice = slice;
   renderPortfolio();
 }
 
-async function loadGraph() {
-  state.graph = await api("/api/graph");
+async function loadGraph(held) {
+  const graph = await api("/api/graph");
+  if (held && held()) return false;
+  state.graph = graph;
   const gone = (id) => isPendingDelete("project", id);
   state.graph.projects = state.graph.projects.filter((project) => !gone(project.id));
   state.graph.dependencies = state.graph.dependencies.filter((link) =>
@@ -10417,13 +10429,12 @@ function revealSprintReference(id, retry = true) {
 // The other direction, for the Project tab's badge. Read with the plan and never
 // cached against `roadmapRevision`: a sprint save does not touch the roadmap, so
 // the roadmap's edition cannot tell you a reference was typed into a file.
-async function loadDeliverableSprints() {
+async function readDeliverableSprints() {
   try {
     const found = await api("/api/sprints/links");
-    state.deliverableSprints.byId = new Map(
-      found.map((one) => [one.deliverable_id, one.sprints]));
+    return new Map(found.map((one) => [one.deliverable_id, one.sprints]));
   } catch {
-    state.deliverableSprints.byId = new Map();
+    return new Map();
   }
 }
 
@@ -16578,6 +16589,17 @@ function drawSprintPresence(others) {
 // is the handler that *saves the field*. So an unguarded live refresh does not
 // merely interrupt: it can save a half-typed value or throw it away. Hold it
 // while something in the open view has focus, and run it on blur.
+//
+// **And ask again when the read comes back, before drawing.** The read is not
+// instant, and leaving one box is usually clicking into the next: a refresh
+// released by Track's blur landed with the caret already in Owner, and the
+// redraw wrote `.value` into Owner. A script's write into a focused box resets
+// what the browser compares against, so leaving it fired no `change` -- the save
+// -- and that edit was silently never written. So each loader takes `held`, asks
+// it once its reads are back, and keeps and draws nothing if a box has the caret;
+// the refresh is owed again and runs on that box's blur. The one await left
+// between that question and the draw is an open "move the later items too?"
+// offer re-asking the server, which is rare and local.
 const LIVE_EDITABLE = "input, textarea, select, [contenteditable='true']";
 
 function editableWithFocus() {
@@ -16601,8 +16623,11 @@ function liveRefresh() {
   }
   state.live.pending = false;
   state.live.loading = true;
-  reloadCurrentView().finally(() => {
+  reloadCurrentView(editableWithFocus).then((drawn) => {
     state.live.loading = false;
+    // Held under a caret that arrived while reading: owed, and `liveRefresh`
+    // arms the blur that pays it.
+    if (drawn === false) state.live.pending = true;
     if (state.live.pending) liveRefresh();
   });
 }
@@ -16617,12 +16642,14 @@ function watchForBlur() {
   }, { once: true });
 }
 
-async function reloadCurrentView() {
+// False when `held` said a box had the caret once the reads were back, so
+// nothing was kept or drawn and the refresh is still owed.
+async function reloadCurrentView(held) {
   try {
     if (state.view === "portfolio") {
-      await loadPortfolio();
+      if (await loadPortfolio(held) === false) return false;
     } else if (state.view === "map") {
-      await loadGraph();
+      if (await loadGraph(held) === false) return false;
     } else if (state.view === "sprint") {
       const wanted = state.live.sprintReload;
       state.live.sprintReload = null;
@@ -16632,12 +16659,16 @@ async function reloadCurrentView() {
       // held under a cursor.
       await loadSprints();
       if (wanted !== null && wanted === state.sprint.number && !sprintHasUnsavedWork()) {
+        if (held && held()) {
+          state.live.sprintReload = wanted;
+          return false;
+        }
         await loadSprintFile(wanted);
         renderSprintView();
       }
     } else if (state.projects.length) {
       const before = planRowSignatures();
-      await loadPlan();
+      if (await loadPlan(held) === false) return false;
       flashChangedRows(before);
     } else {
       await loadProjects();  // the first project somebody else created
