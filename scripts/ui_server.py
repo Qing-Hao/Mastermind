@@ -148,6 +148,23 @@ def seed(base):
     milestone(portal["id"], name="Pilot client signed")
     call(base, "PUT", f"/api/projects/{portal['id']}", {"stage": "planned"})
 
+    # 6-7. Two projects closed without finishing: one today, one a month ago.
+    #    The project list keeps the first under Completed and archives the
+    #    second by itself (amendment 18, two weeks after `end_on`). `end_on` is
+    #    never typed, so the old one is backdated in the file directly.
+    ended = {}
+    for name, days in (("Billing cleanup", 0), ("Legacy importer", 30)):
+        made = project(name=name, tier=3, stage="idea")
+        call(base, "PUT", f"/api/projects/{made['id']}",
+             {"stage": "done", "end_kind": "closed", "end_cause": "Priority changed",
+              "end_note": "Dropped for the search work."})
+        ended[name] = made["id"]
+        if days:
+            from app import db
+            with db.connect() as connection:
+                connection.execute("UPDATE project SET end_on = ? WHERE id = ?",
+                                   (iso(today - timedelta(days=days)), made["id"]))
+
     # Quarter goal for the current quarter.
     quarter = f"{today.year}-Q{(today.month - 1) // 3 + 1}"
     call(base, "PUT", f"/api/quarter-goals/{quarter}", {"goal": "Search beta in ten teams' hands"})
@@ -168,7 +185,8 @@ def seed(base):
     call(base, "PUT", f"/api/sprints/{number}", {"text": text, "mtime": current["mtime"]})
 
     return {"projects": {"search": search["id"], "tokens": tokens["id"], "usage": usage["id"],
-                         "library": lib["id"], "portal": portal["id"]},
+                         "library": lib["id"], "portal": portal["id"],
+                         "recent": ended["Billing cleanup"], "old": ended["Legacy importer"]},
             "phases": {"index": p1["id"], "harness": p2["id"], "audit": p3["id"],
                        "rollout": p4["id"], "schema": p5["id"], "export": p6["id"]},
             "deliverables": {"backfill": d11["id"], "reindex": d12["id"], "golden": d21["id"],

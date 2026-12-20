@@ -23,6 +23,10 @@
         {
           "title": "Project details save when you move quickly between them",
           "text": "Typing in one project field and clicking straight into the next could lose one of the edits, usually Owner, Velocity or Notes. Every field you leave now saves, and the page catches up once you click outside the fields."
+        },
+        {
+          "title": "Finished projects archive themselves",
+          "text": "In the new view's project list, a project moves from Completed into Archive two weeks after somebody marks it finished or closes it. Projects done before this release count from their last checkpoint. Archive opens with one click and nothing about the project changes."
         }
       ]
     },

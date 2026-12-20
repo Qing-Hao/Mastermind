@@ -232,9 +232,22 @@ c('NAV', 'projects are listed in the sidebar on every page; a click opens one, n
   }
   await page.click('#side .plist a.pli[href="#/project/' + P().search + '"]');
   await page.waitForFunction(id => location.hash === '#/project/' + id, P().search);
-  await page.waitForSelector('#view h1');
+  await until(async () => /Search revamp/.test(await textOf(page, '#view h1')), 'the project did not open');
   ok(!(await page.$('#view .plist')), 'the project page still draws its own list');
   ok(await page.$('#side .plist a.pli[aria-current]'), 'the open project is not marked in the sidebar');
+});
+c('ARCH', 'a project ended over two weeks ago is in Archive by itself; one ended today is under Completed', async page => {
+  await page.go('#/home');
+  const shown = async () => page.$$eval('#side .plist .pli span:first-of-type', s => s.map(x => x.textContent));
+  let names = await shown();
+  ok(names.includes('Billing cleanup'), 'ended today is not listed: ' + JSON.stringify(names));
+  ok(!names.includes('Legacy importer'), 'ended a month ago is not archived');
+  await page.click('#side .plist [data-act="arch"]');
+  names = await shown();
+  ok(names.includes('Legacy importer'), 'Archive does not open to show it');
+  await page.click('#side .plist a.pli[href="#/project/' + P().old + '"]');
+  await until(async () => /Legacy importer/.test(await textOf(page, '#view h1')), 'an archived project does not open');
+  ok(await page.$('#side .plist a.pli[aria-current][href="#/project/' + P().old + '"]'), 'Archive closed on the project it holds');
 });
 c('P17', 'rename a phase, change points and weeks', async page => {
   await page.go(`#/project/${P().search}`);

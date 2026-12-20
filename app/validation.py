@@ -2016,6 +2016,23 @@ def end_writes(before, patch):
     return merged
 
 
+def end_on_write(before, patch, today):
+    """The day this write records the project as ended, as a dict to merge.
+
+    Entering `done` stores `today`; leaving it clears the day. Changing the
+    words of a project already done keeps the day it ended. Never typed by a
+    person -- the page's project list reads it to move a project into Archive
+    two weeks later, and nothing else derives from it (amendment 18).
+    """
+    stage_before = before.get("stage") or ""
+    stage_after = patch.get("stage", stage_before)
+    if stage_after == STAGE_DONE and stage_before != STAGE_DONE:
+        return {"end_on": as_date(today).isoformat()}
+    if stage_after != STAGE_DONE and stage_before == STAGE_DONE:
+        return {"end_on": ""}
+    return {}
+
+
 def phase_due(phase):
     """The last working day of a dated phase, as a date -- the day it is due.
 

@@ -190,6 +190,10 @@ CREATE TABLE IF NOT EXISTS {name} (
     end_kind          TEXT NOT NULL DEFAULT '',
     end_note          TEXT NOT NULL DEFAULT '',
     end_cause         TEXT NOT NULL DEFAULT '',
+    -- The day it was ended (YYYY-MM-DD), written with `stage` going to or from
+    -- 'done' and never typed. '' for a project not ended, or ended before
+    -- amendment 18. The page's project list archives two weeks after it.
+    end_on            TEXT NOT NULL DEFAULT '',
     created_at        TEXT NOT NULL,
     updated_at        TEXT NOT NULL
 );
@@ -494,7 +498,7 @@ SCHEMA = SETTINGS_TABLE + PROJECT_TABLE.format(name="project") + REST_OF_SCHEMA
 PROJECT_COLUMNS = (
     "id", "name", "description", "goal", "start_date", "velocity_override",
     "stage", "track", "tier", "kind", "owner", "notes",
-    "end_kind", "end_note", "end_cause", "created_at", "updated_at",
+    "end_kind", "end_note", "end_cause", "end_on", "created_at", "updated_at",
 )
 
 # Phase-level dependency rows, translated up to the projects they belonged to.
@@ -592,6 +596,9 @@ ADDED_COLUMNS = [
     ("project", "end_kind", "TEXT NOT NULL DEFAULT ''"),
     ("project", "end_note", "TEXT NOT NULL DEFAULT ''"),
     ("project", "end_cause", "TEXT NOT NULL DEFAULT ''"),
+    # A project done before this has no day it ended; the list falls back to
+    # its last checkpoint, or its last change.
+    ("project", "end_on", "TEXT NOT NULL DEFAULT ''"),
     # Whether `migrate_ready_stage` has run on this file. Named `migrated_` so
     # `settings_for_export` strips it: it describes this file's history, not
     # the dataset, and `import_all` never writes it.
@@ -1501,7 +1508,7 @@ def create_project(name, start_date, description="", goal="", velocity_override=
 def update_project(project_id, fields, author="", reason=""):
     allowed = {"name", "description", "goal", "start_date", "velocity_override",
                "stage", "track", "tier", "kind", "owner", "notes",
-               "end_kind", "end_note", "end_cause"}
+               "end_kind", "end_note", "end_cause", "end_on"}
     updates = {key: value for key, value in fields.items() if key in allowed}
     if updates:
         update_versioned("project", "project", project_id, updates, author,
@@ -2088,7 +2095,7 @@ def export_all():
         # landed, which is the plan's own record. A pre-15 file arrives with no
         # baseline and no actual date, the honest reading. The reasons do not
         # travel: they live in `item_version`, which never does.
-        # 16 added project.end_kind / end_note / end_cause (amendment 18), and
+        # 16 added project.end_kind / end_note / end_cause / end_on (amendment 18), and
         # changed what every checkpoint reached means: it read `done` before and
         # reads `ready` now. A pre-16 file is converted on the way in by
         # `import_all` -- the same one-time step `migrate_ready_stage` runs on a
@@ -2237,8 +2244,8 @@ def import_all(payload):
                 """INSERT INTO project (id, name, description, goal, start_date,
                                         velocity_override, stage, track, tier,
                                         kind, owner, notes, end_kind, end_note,
-                                        end_cause, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                        end_cause, end_on, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     project["id"], project["name"], project.get("description", ""),
                     project.get("goal", ""),
@@ -2262,6 +2269,7 @@ def import_all(payload):
                     project.get("end_kind") or "",
                     project.get("end_note") or "",
                     project.get("end_cause") or "",
+                    project.get("end_on") or "",
                     # A version-9 file carries `draft_complete`. It is read and
                     # discarded rather than translated: the milestone list is
                     # what answers that question now, and inventing a checkpoint

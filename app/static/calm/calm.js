@@ -67,7 +67,7 @@ const st = {
   view: 'home', pid: 0, pmode: 'time', win: 'quarter', off: 0,
   f: {track: new Set(), status: new Set(['dated', 'active', 'overdue', 'ready']), tier: new Set(), kind: new Set(), person: ''},
   as: '',                  // Home's "show for @handle", from the link only, never stored
-  open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, shot: false, arch: false, doneOpen: false, showIdeas: true, showDone: false,
+  open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, shot: false, arch: false, showIdeas: true, showDone: false,
   mode: 'light'
 };
 /* What the server last said. Thrown away on reload; nothing about who looks is kept. */
@@ -627,22 +627,23 @@ function home() {
 }
 
 /* ---------- Projects: listed in the sidebar, one click to any of them ---------- */
+const ARCHIVE_DAYS = 14;
 function plist() {
-  const qStart = new Date(TODAY.getFullYear(), Math.floor(TODAY.getMonth() / 3) * 3, 1);
-  const pf = S.portfolio ? Object.fromEntries(S.portfolio.projects.map(p => [p.id, p])) : {};
-  const endOf = p => (pf[p.id] && pf[p.id].span_end) || p.updated_at || '';
-  const archived = p => stageOf(p) === 'done' && endOf(p) && d(endOf(p)) < qStart;
+  /* Amendment 18: two weeks after the day it was ended. A project done before
+     the amendment has no end_on: its last checkpoint, else its last change. */
+  const cut = new Date(TODAY); cut.setDate(cut.getDate() - ARCHIVE_DAYS);
+  const endOf = p => p.end_on || p.last_reached_on || (p.updated_at || '').slice(0, 10);
+  const archived = p => stageOf(p) === 'done' && !!endOf(p) && d(endOf(p)) < cut;
   const live = S.projects.filter(p => !['idea', 'done'].includes(stageOf(p))).sort((a, b) => (stageOf(b) === 'overdue') - (stageOf(a) === 'overdue') || (a.tier || 9) - (b.tier || 9));
   const ideas = S.projects.filter(p => stageOf(p) === 'idea'), done = S.projects.filter(p => stageOf(p) === 'done' && !archived(p)), arch = S.projects.filter(archived);
   const here = list => st.view === 'project' && list.some(p => p.id === st.pid);
-  const showDone = st.doneOpen || here(done), showArch = st.arch || here(arch);
+  const showArch = st.arch || here(arch);
   const it = p => `<a class="pli" href="#/project/${p.id}" ${st.view === 'project' && p.id === st.pid ? 'aria-current="page"' : ''}>${stageOf(p) === 'idea' ? ic('idea', 15) : pie(p, 15)}<span>${esc(p.name)}</span></a>`;
   const grp = (t, list) => list.length ? `<div class="plg">${t}</div>${list.map(it).join('')}` : '';
   const fold = (act, t, tip, list, open) => list.length ? `<button type="button" class="pli fold" data-act="${act}" aria-expanded="${open}" data-tip="${tip}">${ic('folder', 15)}<span>${t}</span><span class="n">${list.length}</span></button>${open ? list.map(it).join('') : ''}` : '';
   return `<nav class="plist" aria-label="Projects"><div class="plh"><span>Projects</span><button type="button" class="lblplus" data-act="newproj" aria-label="New project" data-tip="New project">${ic('plus', 15, 2)}</button></div>
-    ${grp('In flight', live)}${grp('Ideas', ideas)}
-    ${fold('donefold', 'Completed this quarter', 'Finished or closed since this quarter began', done, showDone)}
-    ${fold('arch', 'Archive', 'Finished before this quarter began', arch, showArch)}</nav>`;
+    ${grp('In flight', live)}${grp('Ideas', ideas)}${grp('Completed', done)}
+    ${fold('arch', 'Archive', 'Ended more than two weeks ago', arch, showArch)}</nav>`;
 }
 const projectView = () => S.plan && S.plan.project.id === st.pid ? project() : `<div class="page"><p class="lede">${S.error || (S.plan === null ? 'That project is not there any more.' : 'Loading…')}</p></div>`;
 
@@ -1440,7 +1441,6 @@ const ACT = {
   settings: () => settingsSheet(), newproj: () => newProject(), pickme: b => pickMe(b),
   jumpattn: (b, e) => { e.preventDefault(); $('#attn')?.scrollIntoView({behavior: 'smooth'}); $('#attn a')?.focus({preventScroll: true}); },
   arch: () => { st.arch = !st.arch; render(); },
-  donefold: () => { st.doneOpen = !st.doneOpen; render(); },
   ladder: b => ladderPop(b), anatomy: b => anatomyPop(b),
   pkowner: b => pickProp(b, 'owner'), pktrack: b => pickProp(b, 'track'), pkkind: b => pickProp(b, 'kind'), pktier: b => pickProp(b, 'tier'),
   pkdates: b => { const p = S.plan.project, A = planAxis(S.plan); pickDate(b, {cur: iso(A.s), onPick: v => { if (!v) return; moveFlow({p, kind: 'project', from: A.s, to: d(v), name: p.name}); }}); },

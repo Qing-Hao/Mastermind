@@ -116,6 +116,7 @@ from app.validation import (
     uncommit_needs_reason,
     DATED_FIELDS,
     end_problem,
+    end_on_write,
     end_writes,
 )
 
@@ -1401,6 +1402,7 @@ def require_end_words(project, fields):
     for field in ("end_kind", "end_note", "end_cause"):
         fields.pop(field, None)
     fields.update(writes)
+    fields.update(end_on_write(project, fields, date.today()))
 
 
 def moves_a_date(entity, before, fields):
@@ -1724,6 +1726,11 @@ def with_milestone_tally(projects, milestones):
         reached, total = milestone_tally(milestones, project["id"])
         project["milestones_reached"] = reached
         project["milestones_total"] = total
+        # The latest day a checkpoint was reached: the day a project done before
+        # amendment 18, with no `end_on`, is read as ended, for the list's Archive.
+        project["last_reached_on"] = max(
+            (m.get("achieved_on") or "" for m in milestones.get(project["id"], [])
+             if m["achieved"]), default="")
     return projects
 
 

@@ -7639,6 +7639,17 @@ def test_closing_without_finishing_needs_a_cause_and_a_sentence(client):
     assert stored["end_note"] == "Dropped for the platform work."
 
 
+def test_ending_a_project_records_the_day_and_reopening_clears_it(client):
+    project = make_project(client)
+    url = f"/api/projects/{project['id']}"
+    stored = client.put(url, json=CLOSE_WITHOUT_FINISHING).json()
+    assert stored["end_on"] == date.today().isoformat()
+    assert client.get("/api/projects").json()[0]["end_on"] == stored["end_on"]
+    # A day sent by the page is not a write it can make.
+    assert client.put(url, json={"end_on": "2020-01-01"}).json()["end_on"] == stored["end_on"]
+    assert client.put(url, json={"stage": "active"}).json()["end_on"] == ""
+
+
 def test_a_project_ended_without_its_words_is_refused_and_nothing_is_saved(client):
     project = ready_project(client)
     url = f"/api/projects/{project['id']}"

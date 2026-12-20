@@ -2320,6 +2320,7 @@ def test_only_the_next_change_can_undo_one():
 
 from app.validation import (  # noqa: E402 -- grouped with the tests that use them
     END_NOTE_MAX,
+    end_on_write,
     end_problem,
     end_writes,
 )
@@ -2396,3 +2397,16 @@ def test_leaving_done_clears_how_it_ended():
     assert end_writes(RUNNING, {"end_kind": "finished", "end_note": "x"}) == {
         "end_kind": "", "end_note": "", "end_cause": ""}
     assert end_writes(RUNNING, {"name": "x"}) == {}
+
+
+def test_the_day_a_project_ended_is_written_by_ending_it_and_cleared_by_reopening():
+    today = date(2026, 12, 20)
+    assert end_on_write(RUNNING, {"stage": "done", "end_kind": "finished"}, today) == {
+        "end_on": "2026-12-20"}
+    done = dict(RUNNING, stage="done", end_kind="finished", end_note="x", end_on="2026-12-01")
+    # Rewording an ended project keeps the day it ended.
+    assert end_on_write(done, {"end_note": "y"}, today) == {}
+    assert end_on_write(done, {"stage": "done"}, today) == {}
+    # Reopening clears it; a write that never touches done says nothing.
+    assert end_on_write(done, {"stage": "active"}, today) == {"end_on": ""}
+    assert end_on_write(RUNNING, {"name": "x"}, today) == {}
