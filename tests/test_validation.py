@@ -794,13 +794,24 @@ def test_the_ladder_ignores_whether_a_deliverable_is_ticked():
     assert project_stage(COMMITTED, phases, unticked, OPEN, DURING) == "active"
 
 
-def test_done_is_derived_once_every_milestone_is_achieved():
-    """What the plan was aiming at has been reached, so the plan is finished."""
+def test_ready_is_derived_once_every_milestone_is_achieved():
+    """What the plan was aiming at has been reached, so the plan is ready to
+    finish -- and only a person finishing it makes it `done` (amendment 18)."""
     phases = [make_phase(1), make_phase(2)]
     reached = [milestone(1, "Private beta", achieved=1),
                milestone(2, "Launch", achieved=1)]
     assert project_stage(COMMITTED, phases, [deliverable(1, 1)], reached,
-                         AFTER) == "done"
+                         AFTER) == "ready"
+
+
+def test_only_the_stored_stage_reads_done():
+    phases = [make_phase(1)]
+    reached = [milestone(1, "Launch", achieved=1)]
+    finished = {**COMMITTED, "stage": "done", "end_kind": "finished"}
+    assert project_stage(finished, phases, [deliverable(1, 1)], reached, AFTER) == "done"
+    # A legacy close with nothing reached still reads done: the stored stage wins.
+    legacy = {**COMMITTED, "stage": "done"}
+    assert project_stage(legacy, phases, [], OPEN, AFTER) == "done"
 
 
 def test_one_unreached_milestone_keeps_a_project_off_done():
@@ -938,13 +949,14 @@ def test_a_late_checkpoint_does_not_pull_an_undated_plan_to_overdue():
 
 
 def test_every_checkpoint_reached_still_beats_a_late_one():
-    """`done` is decided above the span, so a plan that arrived cannot then be
-    re-read as late -- and an achieved checkpoint is not late anyway."""
+    """`ready` is decided above the span, where `done` was, so a plan that
+    arrived cannot then be re-read as late -- and an achieved checkpoint is not
+    late anyway."""
     phases = [make_phase(1, "Design")]
     reached = [milestone(1, "Private beta", achieved=1,
                          target_date="2026-01-10")]
     assert project_stage(COMMITTED, phases, [deliverable(1, 1)], reached,
-                         AFTER) == "done"
+                         AFTER) == "ready"
 
 
 def test_closing_every_phase_no_longer_derives_done():
@@ -2127,8 +2139,12 @@ def test_owner_matches_handle_or_display_name_however_written():
     assert not owned_by("QingHaoX", "QingHao")
 
 
+FINISHED = {"stage": "done", "end_kind": "finished"}
+LEGACY_DONE = {"stage": "done", "end_kind": ""}
+
+
 def test_delivery_is_the_last_checkpoint_reached_against_the_promise():
-    found = project_delivery([
+    found = project_delivery(FINISHED, [
         {"achieved": 1, "achieved_on": "2026-03-10", "target_date": "2026-03-01",
          "baseline_target": "2026-03-05"},
         {"achieved": 1, "achieved_on": "2026-03-14", "target_date": "2026-03-10",
@@ -2138,18 +2154,37 @@ def test_delivery_is_the_last_checkpoint_reached_against_the_promise():
 
 
 def test_without_a_promise_delivery_is_compared_with_the_plan_and_says_so():
-    found = project_delivery([{"achieved": 1, "achieved_on": "2026-03-10",
-                               "target_date": "2026-03-12", "baseline_target": ""}])
+    found = project_delivery(FINISHED, [{"achieved": 1, "achieved_on": "2026-03-10",
+                                         "target_date": "2026-03-12",
+                                         "baseline_target": ""}])
     assert (found["late"], found["against"]) == (-2, "plan")
 
 
 def test_a_project_reached_before_days_were_recorded_has_no_day_rather_than_a_guess():
-    found = project_delivery([{"achieved": 1, "achieved_on": "", "target_date": "2026-03-12"}])
+    found = project_delivery(LEGACY_DONE,
+                             [{"achieved": 1, "achieved_on": "", "target_date": "2026-03-12"}])
     assert found["delivered"] is True and found["on"] == ""
 
 
-def test_a_project_with_no_checkpoints_is_never_delivered():
-    assert project_delivery([])["delivered"] is False
+def test_a_legacy_done_with_no_checkpoints_is_never_delivered():
+    # A plain "Done" from before amendment 18 counts only on the reading the
+    # review used then -- every checkpoint reached -- so a legacy manual close
+    # is not promoted to a delivery.
+    assert project_delivery(LEGACY_DONE, [])["delivered"] is False
+
+
+REACHED_ONE = [{"achieved": 1, "achieved_on": "2026-03-10", "target_date": "2026-03-12"}]
+
+
+def test_a_ready_project_is_not_delivered_until_somebody_finishes_it():
+    ready = {"stage": "active", "end_kind": ""}
+    assert project_delivery(ready, REACHED_ONE)["delivered"] is False
+    assert project_delivery(FINISHED, REACHED_ONE)["delivered"] is True
+
+
+def test_a_project_closed_without_finishing_is_never_delivered():
+    closed = {"stage": "done", "end_kind": "closed"}
+    assert project_delivery(closed, REACHED_ONE)["delivered"] is False
 
 
 def test_which_projects_belong_to_a_year():
@@ -2279,3 +2314,85 @@ def test_only_the_next_change_can_undo_one():
                              version(2, "start_date", "B", "A", entity_id=2)]) == set()
     assert reversed_changes([version(1, "start_date", "A", "B"),
                              version(2, "target_date", "B", "A")]) == set()
+
+
+# --- how a project ends (amendment 18) --------------------------------------
+
+from app.validation import (  # noqa: E402 -- grouped with the tests that use them
+    END_NOTE_MAX,
+    end_problem,
+    end_writes,
+)
+
+RUNNING = {"stage": "active", "end_kind": "", "end_note": "", "end_cause": ""}
+
+
+def test_ending_a_project_without_saying_how_is_refused():
+    assert end_problem(RUNNING, {"stage": "done"})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "shipped",
+                                 "end_note": "x"})
+
+
+def test_finishing_needs_a_line_on_what_was_delivered():
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "finished"})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "finished",
+                                 "end_note": "   \n "})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "finished",
+                                 "end_note": "Ledger v2 live for all teams"}) is None
+
+
+def test_the_note_is_at_most_two_hundred_characters_after_trimming():
+    assert END_NOTE_MAX == 200
+    exact = "  " + "x" * 200 + "  "
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "finished",
+                                 "end_note": exact}) is None
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "finished",
+                                 "end_note": "x" * 201})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "closed",
+                                 "end_cause": "Priority changed",
+                                 "end_note": "x" * 201})
+
+
+def test_closing_without_finishing_needs_a_cause_and_a_sentence():
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "closed",
+                                 "end_note": "Dropped for Q3"})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "closed",
+                                 "end_cause": "Priority changed"})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "closed",
+                                 "end_cause": "  ", "end_note": "Dropped"})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "closed",
+                                 "end_cause": "Priority changed",
+                                 "end_note": "Dropped for Q3"}) is None
+
+
+def test_a_write_that_leaves_done_alone_has_nothing_to_answer():
+    legacy = {"stage": "done", "end_kind": "", "end_note": "", "end_cause": ""}
+    assert end_problem(legacy, {"name": "Renamed"}) is None
+    assert end_problem(legacy, {"stage": "done"}) is None
+    assert end_problem(RUNNING, {"stage": "planned"}) is None
+    # But changing how a done project ended is checked like ending it.
+    finished = {"stage": "done", "end_kind": "finished", "end_note": "Shipped",
+                "end_cause": ""}
+    assert end_problem(finished, {"end_note": ""})
+    assert end_problem(finished, {"end_note": "Shipped v2"}) is None
+
+
+def test_the_stored_words_are_trimmed_and_a_finish_carries_no_cause():
+    writes = end_writes(RUNNING, {"stage": "done", "end_kind": "finished",
+                                  "end_note": "  Shipped  ", "end_cause": "Other"})
+    assert writes == {"end_kind": "finished", "end_note": "Shipped", "end_cause": ""}
+    writes = end_writes(RUNNING, {"stage": "done", "end_kind": "closed",
+                                  "end_note": " Dropped ", "end_cause": " Priority changed "})
+    assert writes == {"end_kind": "closed", "end_note": "Dropped",
+                      "end_cause": "Priority changed"}
+
+
+def test_leaving_done_clears_how_it_ended():
+    closed = {"stage": "done", "end_kind": "closed", "end_note": "Dropped",
+              "end_cause": "Priority changed"}
+    assert end_writes(closed, {"stage": "active"}) == {
+        "end_kind": "", "end_note": "", "end_cause": ""}
+    # End fields sent to a project that is not ending describe nothing.
+    assert end_writes(RUNNING, {"end_kind": "finished", "end_note": "x"}) == {
+        "end_kind": "", "end_note": "", "end_cause": ""}
+    assert end_writes(RUNNING, {"name": "x"}) == {}

@@ -115,6 +115,8 @@ from app.validation import (
     FOLLOWED_MARK,
     uncommit_needs_reason,
     DATED_FIELDS,
+    end_problem,
+    end_writes,
 )
 
 # At import rather than in `lifespan`, so anything reading the environment during
@@ -971,6 +973,13 @@ class ProjectPatch(BaseModel):
     kind: str | None = None
     owner: str | None = None
     notes: str | None = None
+    # How the project ended, amendment 18. Sent with `stage: 'done'`: 'finished'
+    # with `end_note` (what was delivered), or 'closed' with `end_cause` and
+    # `end_note`. Missing words are a 422 `needs_end_note`; leaving `done`
+    # clears all three.
+    end_kind: str | None = None
+    end_note: str | None = None
+    end_cause: str | None = None
     expect: Expectation = None
     # Why, when this write moves a committed date or takes the project back to
     # an idea. Required then, ignored by nothing: amendment 15.
@@ -1371,6 +1380,29 @@ def require_reason(fields, reason):
         )
 
 
+def require_end_words(project, fields):
+    """Refuse a project ended without its words; then settle the end fields.
+
+    **Non-negotiable 2's fourth refusal**, added by amendment 18. It refuses a
+    write that is missing a sentence, never one whose ending is a judgement --
+    any summary at all is accepted. `needs_end_note` is the code a page keys on.
+    The check itself is `validation.end_problem`; this only carries it to HTTP
+    and folds `validation.end_writes` back into `fields`, which trims the note,
+    clears a cause a finish does not carry, and clears all three when the write
+    takes the project out of `done`.
+    """
+    problem = end_problem(project, fields)
+    if problem:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "needs_end_note", "message": problem},
+        )
+    writes = end_writes(project, fields)
+    for field in ("end_kind", "end_note", "end_cause"):
+        fields.pop(field, None)
+    fields.update(writes)
+
+
 def moves_a_date(entity, before, fields):
     """Does this write change any of the entity's date-bearing fields?"""
     return any(field in fields and not same_stored_value(before.get(field), fields[field])
@@ -1724,11 +1756,11 @@ def read_projects():
     It rides on the list rather than the single-project payload because the
     point of it is comparing projects before opening one.
 
-    Finished work is re-sorted to the bottom here rather than in `db`, because
-    only the ladder knows a project is finished: `db.list_projects` can sort on
-    the stored stage, which now says 'done' only for a manual close. A project
-    whose every phase is done is done too, and it should not sit in the middle
-    of the picker among work in flight.
+    Finished work is re-sorted to the bottom here rather than in `db`, which
+    sorts on the stored stage too. Since amendment 18 only the stored stage reads
+    `done`, so the two agree; a project reading `ready` -- every checkpoint
+    reached, nobody has finished it yet -- stays among the work in flight,
+    because finishing it is still a thing somebody has to do.
     """
     phases = db.phases_by_project()
     deliverables = db.deliverables_by_project()
@@ -3519,6 +3551,15 @@ def build_review(year, subject, today=None):
                     "undated": work["undated"]},
     }
 
+    def closed_apart(rows):
+        # Amendment 18: a project closed without finishing is never delivered
+        # (`validation.project_delivery`) and is listed apart with its cause.
+        # Planning accuracy per quarter (amendment 17) is not built yet; when it
+        # is, a closed project must not count toward it either.
+        return [{"id": one["id"], "name": one["name"], "owner": one["owner"],
+                 "end_cause": one["end_cause"], "end_note": one["end_note"]}
+                for one in rows if one["closed"]]
+
     if (subject or REVIEW_SUBJECT_TEAM).lower() == REVIEW_SUBJECT_TEAM:
         delivered = [one for one in in_year if one["delivered"]]
         kinds = {}
@@ -3549,6 +3590,7 @@ def build_review(year, subject, today=None):
                           "no_day": sum(1 for one in delivered if not one["delivered_on"]),
                           **delivery_tally([{"late": one["delivered_late"]}
                                             for one in delivered])},
+            "closed": closed_apart(in_year),
             "phases": {**delivery_tally(phase_rows), "list": phase_rows},
             "checkpoints": {**delivery_tally(checkpoint_rows), "list": checkpoint_rows},
             "quarter_goals": quarter_goal_tally(list(db.quarter_goals_by_period().values()), year),
@@ -3576,6 +3618,7 @@ def build_review(year, subject, today=None):
         "owned": {"count": len(owned), "big": sum(1 for one in owned if one["big"]),
                   "small": sum(1 for one in owned if not one["big"]),
                   "delivered": sum(1 for one in owned if one["delivered"])},
+        "closed": closed_apart(owned),
         "phases": {**delivery_tally(own_phases), "list": own_phases},
         "slips": [one for one in slips if one["project_id"] in owned_ids],
         "problems": [one for one in work["problems"] if person["handle"] in one["handles"]],
@@ -4354,6 +4397,12 @@ def rebaseline_project(request: Request, project_id: int, body: Rebaseline):
     return {"reset": reset}
 
 
+@app.get("/api/causes")
+def read_causes():
+    """The causes a close without finishing can pick (amendments 17 and 18)."""
+    return {"causes": db.list_end_causes()}
+
+
 @app.put("/api/projects/{project_id}")
 def edit_project(request: Request, project_id: int, body: ProjectPatch):
     project = require_project(project_id)
@@ -4373,6 +4422,7 @@ def edit_project(request: Request, project_id: int, body: ProjectPatch):
     if "stage" in fields and uncommit_needs_reason(project["stage"], fields["stage"]):
         needed.append("stage")
     require_reason(needed, reason)
+    require_end_words(project, fields)
     if "tier" in fields:
         fields["tier"] = clean_tier(fields["tier"])
     if "kind" in fields:
@@ -5066,6 +5116,16 @@ def import_dataset(payload: dict):
 @app.get("/")
 def index():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+
+@app.get("/calm")
+def calm_index():
+    """The second front end, at its own path. Gated exactly as `/` is: the
+    middleware decides for every path it does not exempt, and this is not one."""
+    page = os.path.join(STATIC_DIR, "calm", "index.html")
+    if not os.path.isfile(page):
+        raise HTTPException(status_code=404, detail="The calm front end is not installed.")
+    return FileResponse(page)
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

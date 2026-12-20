@@ -27,6 +27,12 @@ from app import db, main
 from app.main import app
 
 
+# A manual close as amendment 18 has it: a cause and a sentence.
+CLOSE_WITHOUT_FINISHING = {"stage": "done", "end_kind": "closed",
+                           "end_cause": "Priority changed",
+                           "end_note": "Dropped for the platform work."}
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     db.set_db_path(str(tmp_path / "cases.db"))
@@ -164,17 +170,32 @@ def test_case_06_a_missed_checkpoint_makes_a_dated_project_overdue(client):
     assert stage(client, missed["id"]) == "overdue"
 
 
-def test_case_07_done_is_reached_by_checkpoints_or_by_closing_and_an_idea_stays_an_idea(client):
-    """Every checkpoint achieved: `done`. A manual close: `done`. An idea: `idea`."""
+def test_case_07_every_checkpoint_reached_is_ready_and_only_a_person_makes_it_done(client):
+    """Every checkpoint achieved: `ready`, never `done` by itself. Finishing it
+    with a line on what was delivered: `done`. Closing it without finishing,
+    with a cause and a sentence: `done`. Ending it without the words is refused.
+    An idea: `idea`. Amendment 18 -- until then, the checkpoints alone read
+    `done`."""
     shipped = project(client, start=day(-14))
     phase(client, shipped["id"], "Build", start=day(-14), weeks=8)
     launch = milestone(client, shipped["id"], target=day(7))
     client.put(f"/api/milestones/{launch['id']}", json={"achieved": True})
+    assert stage(client, shipped["id"]) == "ready"
+
+    refused = client.put(f"/api/projects/{shipped['id']}", json={"stage": "done"})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["code"] == "needs_end_note"
+    assert stage(client, shipped["id"]) == "ready"
+
+    finished = client.put(f"/api/projects/{shipped['id']}", json={
+        "stage": "done", "end_kind": "finished",
+        "end_note": "Checkout v2 live for every market."})
+    assert finished.status_code == 200
     assert stage(client, shipped["id"]) == "done"
 
     closed = project(client, "Cancelled", start=day(-70))
     phase(client, closed["id"], "Build", start=day(-70), weeks=4)
-    client.put(f"/api/projects/{closed['id']}", json={"stage": "done"})
+    client.put(f"/api/projects/{closed['id']}", json=CLOSE_WITHOUT_FINISHING)
     assert stage(client, closed["id"]) == "done"
 
     idea = project(client, "Someday", start=day(-7), stage="idea")

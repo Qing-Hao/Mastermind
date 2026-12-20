@@ -900,6 +900,10 @@ STAGE_DATED = "dated"
 STAGE_ACTIVE = "active"
 STAGE_OVERDUE = "overdue"
 STAGE_DONE = "done"
+# Every checkpoint reached, waiting for a person to say it is finished. Sits
+# where the derived `done` sat in the ladder, so it is never read as overdue.
+# PROMPT.md amendment 18.
+STAGE_READY = "ready"
 
 def milestones_all_achieved(milestones):
     """True when a project has checkpoints and every one of them is ticked.
@@ -917,9 +921,9 @@ def milestones_all_achieved(milestones):
 def phases_left_open(phases, milestones, deliverables_by_phase):
     """The phases still open in a project whose every checkpoint is reached.
 
-    **A readout for one moment, not a rule.** `project_stage` reads `done` off
-    the checkpoints alone, so a project can close itself with phases still
-    `planned` or `in_progress`. That is correct and stays correct -- this only
+    **A readout for one moment, not a rule.** `project_stage` reads `ready` off
+    the checkpoints alone (it read `done` before amendment 18), so a project can
+    reach every checkpoint with phases still `planned` or `in_progress`. That is correct and stays correct -- this only
     lists them, so the tick that finished the project can offer to close them
     too. Nothing here writes, and nothing derives from the answer: the offer is a
     list of tickboxes and a button someone presses (non-negotiable 5).
@@ -975,15 +979,19 @@ def project_stage(project, phases, deliverables, milestones, today):
     - `idea`   -- nobody has committed. Beats everything below it, so an idea
                   that somehow acquired dates still reads as an idea; the
                   portfolio filters on the stored value and the two must agree.
-    - `done`   -- the manual close, and it wins outright. Not "delivered" but
-                  "closed without finishing": work that is cancelled or descoped
-                  never reaches every-phase-done, and without this hatch it would
-                  sit overdue forever until the colour stopped meaning anything.
+    - `done`   -- how a project ends, and it wins outright. Since amendment 18
+                  it is reached only by a write that says how: finished, with a
+                  line on what was delivered, or closed without finishing, with a
+                  cause and a sentence (`project.end_kind`). A `done` from before
+                  that carries no words and reads plain "Done".
 
     Everything else is derived here, first match wins:
 
-    - `done`     -- every milestone achieved, and there is at least one. See
-                    `milestones_all_achieved` for why the count matters.
+    - `ready`    -- every milestone achieved, and there is at least one. See
+                    `milestones_all_achieved` for why the count matters. This
+                    read `done` until amendment 18: finishing is now a write, like
+                    promotion, and `ready` is the prompt to make it. Never
+                    `done` by inference.
     - `overdue`  -- fully dated, and either the runway has run out with phases
                     still open, or a checkpoint is past its target date and
                     unticked. The one alarm in the vocabulary.
@@ -1049,7 +1057,7 @@ def project_stage(project, phases, deliverables, milestones, today):
         return STAGE_IDEA
 
     if milestones_all_achieved(milestones):
-        return STAGE_DONE
+        return STAGE_READY
 
     if phases and is_scheduled(project) and all(is_scheduled(p) for p in phases):
         start, end = project_span(project, phases)
@@ -1913,6 +1921,101 @@ def crosses_commitment(stage_before, stage_after):
     return is_committed(stage_before) != is_committed(stage_after)
 
 
+# --- how a project ends (PROMPT.md amendment 18) -----------------------------
+#
+# The fourth write-time refusal under non-negotiable 2: **a project ended
+# without its words.** Like amendment 15's reason it refuses something missing,
+# never a date or a judgement -- any summary at all is accepted. Nothing derives
+# from `end_*` beyond the stored stage itself and the review's Delivered.
+
+END_FINISHED = "finished"
+END_CLOSED = "closed"
+END_KINDS = (END_FINISHED, END_CLOSED)
+END_FIELDS = ("end_kind", "end_note", "end_cause")
+# A summary, not a paragraph -- the requester's limit, shown with a live counter.
+END_NOTE_MAX = 200
+
+
+def _end_after(before, patch):
+    """The stage and the three end fields as this write would leave them."""
+    stage_before = before.get("stage") or ""
+    stage_after = patch.get("stage", stage_before)
+    staying = stage_before == STAGE_DONE
+    merged = {field: str(patch[field] if field in patch
+                         else (before.get(field, "") if staying else "") or "")
+              for field in END_FIELDS}
+    merged["end_note"] = merged["end_note"].strip()
+    merged["end_cause"] = merged["end_cause"].strip()
+    merged["end_kind"] = merged["end_kind"].strip()
+    return stage_before, stage_after, merged
+
+
+def _end_changes(before, patch):
+    """Does this write end the project, or change how an ended one ended?"""
+    stage_before, stage_after, merged = _end_after(before, patch)
+    if stage_after != STAGE_DONE:
+        return False
+    if stage_before != STAGE_DONE:
+        return True
+    return any(merged[field] != str(before.get(field) or "").strip()
+               for field in END_FIELDS if field in patch)
+
+
+def end_problem(before, patch):
+    """Why this project write is refused as a project ended without its words, or None.
+
+    `before` is the stored project, `patch` the fields being written. Checked
+    only when the write puts the project into `done`, or changes how a `done`
+    project ended; a write that leaves `done` alone, or leaves it entirely, has
+    nothing to say here. A legacy `done` with no words stays as it is until
+    somebody writes to its end fields.
+
+    - **finished** needs a line on what was delivered, trimmed, at most
+      `END_NOTE_MAX` characters.
+    - **closed** needs a cause (amendment 17's list, or any word the team
+      added) and a sentence, the same limit.
+    """
+    if not _end_changes(before, patch):
+        return None
+    _, _, merged = _end_after(before, patch)
+    kind, note, cause = merged["end_kind"], merged["end_note"], merged["end_cause"]
+    if kind not in END_KINDS:
+        return ("Say how the project ended: finished, with a line on what was "
+                "delivered, or closed without finishing, with a cause and a "
+                "sentence. Nothing was saved.")
+    if kind == END_CLOSED and not cause:
+        return "Pick a cause for closing it without finishing. Nothing was saved."
+    if not note:
+        if kind == END_FINISHED:
+            return "Write a line on what was delivered. Nothing was saved."
+        return "Write a sentence on why it closed without finishing. Nothing was saved."
+    if len(note) > END_NOTE_MAX:
+        return (f"Keep it to {END_NOTE_MAX} characters -- a summary, not a "
+                f"paragraph. Nothing was saved.")
+    return None
+
+
+def end_writes(before, patch):
+    """The end fields this write stores, as a dict to merge into the patch.
+
+    Leaving `done` clears all three in the same write. Entering it, or changing
+    how it ended, stores the kind, the trimmed note and -- for a close only --
+    the trimmed cause. Anything else stores nothing: end fields sent to a
+    project that is not ending are dropped, because they would describe an end
+    that has not happened. Call `end_problem` first; this does not check.
+    """
+    stage_before, stage_after, merged = _end_after(before, patch)
+    if stage_after != STAGE_DONE:
+        if stage_before == STAGE_DONE or any(field in patch for field in END_FIELDS):
+            return {field: "" for field in END_FIELDS}
+        return {}
+    if not _end_changes(before, patch):
+        return {}
+    if merged["end_kind"] != END_CLOSED:
+        merged["end_cause"] = ""
+    return merged
+
+
 def phase_due(phase):
     """The last working day of a dated phase, as a date -- the day it is due.
 
@@ -2394,19 +2497,29 @@ def promise_check(baseline, planned, actual):
     return {"late": (done - promised).days, "against": against}
 
 
-def project_delivery(milestones):
-    """When a project was delivered, by its checkpoints. Never by the manual close.
+def project_delivery(project, milestones):
+    """When a project was delivered. Never by a close without finishing.
 
-    Delivered means every checkpoint is reached -- the reading `project_stage`
-    already uses for `done` -- and the day is the latest `achieved_on`. A project
-    whose checkpoints were reached before amendment 15 recorded the day is
-    delivered with `on = ''`, and the page lists it apart rather than placing it
-    in a month nobody recorded.
+    Amendment 18 narrowed amendment 16's reading: a project is delivered when
+    its stored stage is `done` and it ended `finished` -- or ended before
+    amendment 18 with no words (`end_kind` empty), which counts only when every
+    checkpoint was reached, the reading the review used until then, so a legacy
+    manual close is not promoted to a delivery. A project `closed` without
+    finishing is **never** delivered. A project reading `ready` is not either:
+    nobody has said it is finished.
+
+    The day is the latest `achieved_on`. A project whose checkpoints were
+    reached before amendment 15 recorded the day is delivered with `on = ''`,
+    and the page lists it apart rather than placing it in a month nobody
+    recorded.
     """
-    if not milestones_all_achieved(milestones):
+    kind = project.get("end_kind") or ""
+    if project.get("stage") != STAGE_DONE or kind == END_CLOSED:
+        return {"delivered": False, "on": "", "late": None, "against": ""}
+    if kind != END_FINISHED and not milestones_all_achieved(milestones):
         return {"delivered": False, "on": "", "late": None, "against": ""}
     days = [one.get("achieved_on") or "" for one in milestones]
-    on = max(days) if all(days) else ""
+    on = max(days) if days and all(days) else ""
     baselines = [one.get("baseline_target") for one in milestones if one.get("baseline_target")]
     targets = [one.get("target_date") for one in milestones if one.get("target_date")]
     check = promise_check(max(baselines) if baselines else "",
@@ -2429,8 +2542,15 @@ def review_project(project, phases, milestones, stage, big_points):
         "big": planned >= int(big_points),
         "start": start.isoformat() if start else "",
         "end": end.isoformat() if end else "",
+        # How it ended (amendment 18). `closed` is listed apart with its cause
+        # and is never delivered; the words are shown, nothing counts them.
+        "end_kind": project.get("end_kind") or "",
+        "end_note": project.get("end_note") or "",
+        "end_cause": project.get("end_cause") or "",
+        "closed": project.get("stage") == STAGE_DONE
+                  and project.get("end_kind") == END_CLOSED,
         **{f"delivered_{key}" if key != "delivered" else key: value
-           for key, value in project_delivery(milestones).items()},
+           for key, value in project_delivery(project, milestones).items()},
     }
 
 
