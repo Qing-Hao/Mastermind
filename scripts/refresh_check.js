@@ -92,6 +92,7 @@ function load() {
   const page = {
     active: null,
     boxes: {},
+    puts: [],
     // Leaving a box: the browser fires `blur` while the caret is on the body,
     // then puts it in the next box.
     moveTo(next) {
@@ -143,8 +144,14 @@ function load() {
     console,
     setTimeout, clearTimeout, setInterval, clearInterval,
     requestAnimationFrame: () => 0,
-    fetch: (url) => {
+    fetch: (url, options = {}) => {
       const where = String(url).split("?")[0];
+      if (where === "/api/projects/1" && options.method === "PUT") {
+        // The server answers a project save with the row as stored.
+        const { expect, ...written } = JSON.parse(options.body);
+        page.puts.push({ ...written, expect });
+        return answer({ id: 1, ...written });
+      }
       if (where === "/api/projects/1") {
         return new Promise((resolve) => held.push((plan) => resolve({
           ok: true, status: 200, json: async () => plan,
@@ -273,6 +280,74 @@ async function run() {
       + `boxes ${box["project-track"].value}/${owner.value}/${box["project-velocity"].value}`);
   check("...and owes nothing after", state.live.pending === false && held.length === 0);
 
+  // --- the save's own redraw ---------------------------------------------------
+
+  // Leaving Owner saves it, and the save redraws the plan. By the time the PUT
+  // is back the caret is in Velocity and "30" is typed -- the same write into a
+  // focused box, from the save path rather than the socket. Change fires before
+  // blur, so the save starts while Owner still has the caret.
+  box["project-owner"].focus();
+  box["project-owner"].type("Dana Lee");
+  const saving = box["project-owner"].onchange({ currentTarget: box["project-owner"] });
+  box["project-velocity"].focus();
+  box["project-velocity"].type("31");
+  // A redraw read made while the caret was in Velocity, answered there.
+  await settle();
+  if (held.length) next(held)(plan({ track: "Platform", owner: "Dana Lee", velocity_override: 30 }));
+  await saving;
+  await settle();
+  const velocity = box["project-velocity"];
+  check("the save went out", page.puts.length === 1
+    && page.puts[0].owner === "Dana Lee", JSON.stringify(page.puts));
+  check("...and the page's plan holds what it wrote, though the redraw is held",
+    state.plan.project.owner === "Dana Lee", state.plan.project.owner);
+  check("a save's redraw landing while the next box has the caret writes nothing into it",
+    velocity.writtenWhileFocused.length === 0,
+    `wrote ${JSON.stringify(velocity.writtenWhileFocused)} into Velocity while typing in it`);
+  check("...and the box keeps what was typed", velocity.value === "31", velocity.value);
+
+  // Back into Owner before the held redraw has run. The Goal does this on every
+  // move between its boxes -- one field, several boxes -- so a second save must
+  // expect what the first one wrote, not the plan from before it.
+  box["project-owner"].focus();
+  box["project-owner"].type("Dana L.");
+  const again = box["project-owner"].onchange({ currentTarget: box["project-owner"] });
+  box["project-velocity"].focus();
+  await again;
+  await settle();
+  check("a second save of a field expects what this page's first save wrote",
+    page.puts.length === 2 && page.puts[1].expect.owner === "Dana Lee",
+    JSON.stringify(page.puts[1]));
+
+  // Each move between boxes released a read, and leaving the last asks again:
+  // answer whatever is waiting until nothing is.
+  box["project-velocity"].blur();
+  for (let round = 0; round < 5 && held.length; round += 1) {
+    next(held)(plan({ track: "Platform", owner: "Dana L.", velocity_override: 30 }));
+    await settle();
+  }
+  check("the save's redraw is drawn once the caret leaves",
+    state.plan.project.owner === "Dana L." && state.live.pending === false && held.length === 0,
+    `plan owner ${state.plan.project.owner}, pending ${state.live.pending}, ${held.length} reads`);
+
+  // --- a dropdown still redraws at once -----------------------------------------
+
+  // A dropdown saves while it keeps the caret, and nothing is typed into it, so
+  // its save redraws straight away -- the ladder and the badge follow the pick.
+  const stage = box["project-stage"];
+  stage.focus();
+  stage.type("idea");
+  const picked = stage.onchange({ currentTarget: stage });
+  await settle();
+  check("a dropdown's save reads the plan while it still has the caret", held.length === 1,
+    `${held.length} reads`);
+  if (held.length) next(held)(plan({ track: "Platform", owner: "Dana L.", stage: "idea" }));
+  await picked;
+  await settle();
+  check("...and draws it", state.plan.project.stage === "idea", state.plan.project.stage);
+  stage.blur();
+  await settle();
+
   // --- a refresh with no caret anywhere is not held at all --------------------
 
   probe.liveRefresh();
@@ -292,8 +367,8 @@ setTimeout(() => {
 run().then(() => {
   if (failures === 0) {
     console.log("refresh clean: a live refresh never writes into the box being typed "
-      + "in, keeps the plan it drew until it can draw again, and still draws once "
-      + "the caret leaves");
+      + "in, a save's redraw included, keeps the plan it drew until it can draw "
+      + "again, and still draws once the caret leaves");
     process.exit(0);
   }
   console.log("");

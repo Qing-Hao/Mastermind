@@ -15277,15 +15277,29 @@ function bindEvents() {
     const fields = { [key]: projectFieldValue(key, input.value) };
     if (loaded) fields.expect = { [key]: loaded[key] };
     try {
-      await api(`/api/projects/${state.currentProjectId}`, {
+      const saved = await api(`/api/projects/${state.currentProjectId}`, {
         method: "PUT",
         body: JSON.stringify(fields),
       });
+      // What this save wrote is what the next save of the field expects, even
+      // while the redraw below is held: the Goal is one field over several
+      // boxes, and box two's save expecting the goal from before box one's was
+      // a 409 against your own write. Only the field written -- anybody else's
+      // change still waits for the redraw, so a save over it is still refused.
+      if (saved && loaded && state.plan && state.plan.project === loaded) {
+        loaded[key] = saved[key];
+      }
     } catch (failure) {
       keepGoalDraft(failure, loaded);
       reportStaleWrite(failure);
     }
-    await loadProjects();
+    // A text box saves on leaving it, usually by clicking into the next, so
+    // this lands with the caret already there, and a redraw writing `.value`
+    // into it meant leaving it saved nothing. Then the redraw waits under the
+    // live refresh's hold. A dropdown saves while it keeps the caret, and that
+    // redraws at once as it always did.
+    if (editableWithFocus() && document.activeElement !== input) liveRefresh();
+    else await loadProjects();
   };
   for (const id of Object.keys(PROJECT_SAVES)) {
     $(id).onchange = saveProject;
