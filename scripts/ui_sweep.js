@@ -1,0 +1,681 @@
+#!/usr/bin/env node
+/* The calm front end, driven through a real browser against a real server.
+ *
+ *   node scripts/ui_sweep.js                 every case
+ *   node scripts/ui_sweep.js --only P18,L2   some cases
+ *   node scripts/ui_sweep.js --shots DIR     also save the evidence screenshots
+ *
+ * Starts scripts/ui_server.py (a temp folder, never the real data/ or sprints/),
+ * which seeds a known plan. Before each case the plan is put back with
+ * /api/import of the export taken after seeding, so cases do not lean on each
+ * other. Each case acts through the page, then reads the API back: a page that
+ * looks right while nothing was written fails.
+ *
+ * Every case fails on a page error, a console error or a failed request,
+ * except the ones a case names (a 409 the case provokes, for instance).
+ *
+ * Not a *_check.js: it needs Playwright and a browser, which CI does not have.
+ * Uses the preinstalled `playwright` package; installs nothing.
+ */
+'use strict';
+const {spawn} = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const {chromium} = require('playwright');
+
+const ROOT = path.resolve(__dirname, '..');
+const argv = process.argv.slice(2);
+const opt = k => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : null; };
+const ONLY = (opt('--only') || '').split(',').filter(Boolean);
+const SHOTS = opt('--shots');
+const PORT = +(opt('--port') || 8790);
+const PY = process.env.PYTHON || [path.join(ROOT, '.venv/bin/python'), path.join(ROOT, '.venv/Scripts/python.exe')].find(p => fs.existsSync(p)) || 'python3';
+
+/* ---------- dates, as the server sees them ---------- */
+const pad = n => String(n).padStart(2, '0');
+const iso = t => `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
+const d = s => { const [y, m, dd] = s.split('-').map(Number); return new Date(y, m - 1, dd); };
+const add = (t, n) => new Date(t.getFullYear(), t.getMonth(), t.getDate() + n);
+const now = new Date(), TODAY = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+/* ---------- the server ---------- */
+let server, BASE, IDS, SNAPSHOT;
+function startServer() {
+  return new Promise((resolve, reject) => {
+    server = spawn(PY, [path.join(ROOT, 'scripts/ui_server.py'), '--port', String(PORT)], {cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe']});
+    let out = '', err = '';
+    const t = setTimeout(() => reject(new Error('server did not start:\n' + err.slice(-2000))), 60000);
+    server.stdout.on('data', b => { out += b; const m = /READY (\S+) (\{.*\})/.exec(out); if (m) { clearTimeout(t); BASE = m[1]; IDS = JSON.parse(m[2]); resolve(); } });
+    server.stderr.on('data', b => { err += b; });
+    server.on('exit', c => { clearTimeout(t); if (!BASE) reject(new Error(`server exited ${c}:\n${err.slice(-2000)}`)); });
+  });
+}
+async function api(method, p, body) {
+  const r = await fetch(BASE + p, {method, headers: {'Content-Type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
+  const text = await r.text(); let json = null; try { json = text ? JSON.parse(text) : null; } catch (e) { json = text; }
+  if (!r.ok) { const e = new Error(`${method} ${p} → ${r.status} ${text.slice(0, 300)}`); e.status = r.status; e.body = json; throw e; }
+  return json;
+}
+const GET = p => api('GET', p);
+const reset = () => api('POST', '/api/import', SNAPSHOT);
+const proj = id => GET(`/api/projects/${id}`);
+const phaseRow = async (pid, qid) => (await proj(pid)).phases.find(q => q.id === qid);
+const msRow = async (pid, mid) => (await proj(pid)).milestones.find(m => m.id === mid);
+
+/* ---------- small assertions ---------- */
+class Fail extends Error {}
+function ok(c, msg) { if (!c) throw new Fail(msg); }
+function eq(a, b, msg) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Fail(`${msg}: got ${JSON.stringify(a)}, wanted ${JSON.stringify(b)}`); }
+async function until(fn, msg, ms = 6000) {
+  const end = Date.now() + ms; let last;
+  while (Date.now() < end) { try { last = await fn(); if (last) return last; } catch (e) { last = e; } await new Promise(r => setTimeout(r, 120)); }
+  throw new Fail(`${msg}${last instanceof Error ? ' (' + last.message + ')' : ''}`);
+}
+
+/* ---------- the browser ---------- */
+let browser;
+async function openPage({dark = false, allow = []} = {}) {
+  const ctx = await browser.newContext({viewport: {width: 1440, height: 960}, deviceScaleFactor: 1, acceptDownloads: true});
+  if (dark) await ctx.addInitScript(() => { try { localStorage.setItem('mm-calm-mode', 'dark'); } catch (e) {} });
+  const page = await ctx.newPage(), problems = [];
+  const allowed = s => allow.some(re => re.test(s));
+  page.on('pageerror', e => problems.push('page error: ' + e.message));
+  page.on('console', m => { if (m.type() === 'error' && !allowed(m.text())) problems.push('console error: ' + m.text()); });
+  page.on('requestfailed', r => { const f = r.failure() ? r.failure().errorText : '';
+    /* A read the page abandoned when it navigated is not a failure of the page. */
+    if (f.includes('ERR_ABORTED') && r.method() === 'GET') return;
+    if (!allowed(r.url())) problems.push(`failed request: ${r.method()} ${r.url()} ${f}`); });
+  page.on('response', r => { if (r.status() >= 400 && !allowed(`${r.status()} ${r.url()}`)) problems.push(`HTTP ${r.status()} ${r.request().method()} ${r.url()}`); });
+  page.go = async (hash, sel = '#view h1') => { await page.goto(`${BASE}/static/calm/index.html${hash}`); await page.waitForSelector(sel); await page.waitForTimeout(250); };
+  page.problems = problems; page.ctx = ctx;
+  return page;
+}
+const textOf = async (page, sel) => (await page.textContent(sel)) || '';
+async function pickDay(page, day) {
+  for (let i = 0; i < 24; i++) {
+    const b = await page.$(`#pk [data-day="${day}"]`); if (b) { await b.click(); return; }
+    const first = await page.getAttribute('#pk [data-day]', 'data-day');
+    await page.click(`#pk [data-cm="${day < first ? -1 : 1}"]`);
+  }
+  throw new Fail('day not in the calendar: ' + day);
+}
+async function why(page, sentence = 'Vendor slipped a week.') {
+  await page.waitForSelector('#layer [data-cause]');
+  await page.click('#layer [data-cause] >> nth=0');
+  await page.fill('#why', sentence);
+}
+async function undo(page) { await page.click('.toast button'); }
+const versions = (ent, id) => GET(`/api/versions/${ent}/${id}`).then(r => r.rows);
+
+/* ---------- the cases ---------- */
+const P = () => IDS.projects, Q = () => IDS.phases, D = () => IDS.deliverables, M = () => IDS.milestones;
+const cases = [];
+const c = (id, name, fn, o = {}) => cases.push({id, name, fn, ...o});
+
+/* ----- project page: writes ----- */
+c('P1', 'rename the project in place, then Undo', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click('h1.title'); await page.keyboard.press('Control+A'); await page.keyboard.type('Search rebuild'); await page.keyboard.press('Enter');
+  await until(async () => (await proj(P().search)).project.name === 'Search rebuild', 'name not saved');
+  await undo(page);
+  await until(async () => (await proj(P().search)).project.name === 'Search revamp', 'undo did not revert');
+});
+c('P2', 'set owner from the picker', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click('[data-act="pkowner"]'); await page.fill('#pk .ddq', 'jordan'); await page.keyboard.press('Enter');
+  await until(async () => (await proj(P().search)).project.owner === 'jordan', 'owner not saved');
+});
+c('P3', 'set a new track by typing it', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click('[data-act="pktrack"]'); await page.fill('#pk .ddq', 'Search / Infra'); await page.keyboard.press('Enter');
+  await until(async () => (await proj(P().search)).project.track === 'Search / Infra', 'track not saved');
+});
+c('P4', 'set tier', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click('[data-act="pktier"]'); await page.click('#pk button:has-text("Tier 2")');
+  await until(async () => (await proj(P().search)).project.tier === 2, 'tier not saved');
+});
+c('P5', 'set kind to a new word', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click('[data-act="pkkind"]'); await page.fill('#pk .ddq', 'spike'); await page.keyboard.press('Enter');
+  await until(async () => (await proj(P().search)).project.kind === 'spike', 'kind not saved');
+});
+c('P6', 'edit the goal', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click('.goal'); await page.keyboard.press('Control+End'); await page.keyboard.type(' Under a second.');
+  await page.click('.crumb');
+  await until(async () => (await proj(P().search)).project.goal === 'Teams find a document in one query. Under a second.', 'goal not saved');
+});
+c('P7', 'edit notes', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.fill('textarea.notes', 'Ask the vendor about January.'); await page.click('.crumb');
+  await until(async () => (await proj(P().search)).project.notes === 'Ask the vendor about January.', 'notes not saved');
+});
+c('P8', 'velocity override in project settings', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click('[data-act="pmenu"]'); await page.click('#layer [data-act="psettings"]');
+  await page.fill('#fm input[name="v"]', '12'); await page.click('#fm [type=submit]');
+  await until(async () => (await proj(P().search)).project.velocity_override === 12, 'velocity not saved');
+});
+c('P9', 'promote an idea', async page => {
+  await page.go(`#/project/${P().library}`);
+  await page.click('[data-act="promote"]');
+  await until(async () => (await proj(P().library)).project.stage === 'planned', 'not promoted');
+});
+c('P10', 'mark finished with what was delivered (needs the amendment 18 backend)', async page => {
+  const got = await proj(P().usage);
+  ok(got.project.derived_stage === 'ready', `Usage export reads "${got.project.derived_stage}", not "ready": the backend for amendment 18 is not in`);
+  await page.go(`#/project/${P().usage}`);
+  await page.click('[data-act="finish"]');
+  ok(await page.isDisabled('#endok'), 'Finish is enabled with no summary');
+  await page.fill('#endnote', 'x'.repeat(84)); eq((await textOf(page, '#endnote-n')).trim(), '84 / 200', 'counter');
+  await page.fill('#endnote', 'x'.repeat(185)); ok(await page.$eval('#endnote-n', e => e.classList.contains('near')), 'counter is not red near the limit');
+  await page.fill('#endnote', 'Nightly usage export, used by finance for the month close.');
+  await page.click('#endok');
+  await until(async () => { const p = (await proj(P().usage)).project; return p.stage === 'done' && p.end_kind === 'finished' && p.end_note.startsWith('Nightly'); }, 'not finished');
+  await page.waitForSelector('.finban');
+  /* The server refuses a finish without a summary, and the page would show it inline. */
+  let e = null; try { await api('PUT', `/api/projects/${P().tokens}`, {stage: 'done', end_kind: 'finished'}); } catch (x) { e = x; }
+  ok(e && e.status === 422 && e.body && e.body.detail && e.body.detail.code === 'needs_end_note', 'a finish with no summary was not refused with needs_end_note');
+});
+c('P11', 'close without finishing, with a cause and a sentence (needs the amendment 18 backend)', async page => {
+  await page.go(`#/project/${P().tokens}`);
+  await page.click('[data-act="pmenu"]'); await page.click('#layer [data-act="closeproj"]');
+  await page.click('#layer [data-cause] >> nth=3'); await page.fill('#endnote', 'Priorities moved to the client portal.');
+  ok(/\d+ \/ 200/.test(await textOf(page, '#endnote-n')), 'no counter');
+  await page.click('#endok');
+  await until(async () => { const p = (await proj(P().tokens)).project; return p.stage === 'done' && p.end_kind === 'closed' && p.end_cause && p.end_note; }, 'stored stage/end_kind/end_cause/end_note do not read as closed');
+  await page.waitForSelector('.closedban');
+}, {allow: [/status of 422/, /^422 /]});
+c('P12', 'delete a project', async page => {
+  await page.go(`#/project/${P().portal}`);
+  await page.click('[data-act="pmenu"]'); await page.click('#layer [data-act="delproj"]');
+  await page.fill('#fm input[name="n"]', 'Client portal'); await page.click('#fm [type=submit]');
+  await until(async () => { try { await proj(P().portal); return false; } catch (e) { return e.status === 404; } }, 'still there');
+}, {allow: [/status of 404/, /^404 /]});
+c('P13', 'move the whole project: knock-on, cause, every date written once', async page => {
+  const before = await proj(P().search);
+  await page.go(`#/project/${P().search}`);
+  const start = d(before.project.span_start);
+  await page.click('[data-act="pkdates"]'); await pickDay(page, iso(add(start, 14)));
+  await page.waitForSelector('#layer [role=dialog]');
+  const txt = await textOf(page, '#layer');
+  ok(/Design tokens waits on this/.test(txt) && /@?jordan/.test(txt), 'knock-on does not name the blocked project and its owner');
+  await why(page);
+  await page.click('#mv');
+  await until(async () => { const a = await proj(P().search); return a.phases.filter(q => q.status !== 'done' && q.start_date).every(q => { const b = before.phases.find(z => z.id === q.id); return q.start_date === iso(add(d(b.start_date), 14)); }); }, 'open phases did not move 14 days');
+  const v = await versions('phase', Q().harness); ok(v.some(r => r.field === 'start_date' && /Vendor slipped/.test(r.reason || '')), 'no reason on the moved phase');
+});
+c('P14', 'lay out undated phases (asks for a start first)', async page => {
+  await page.go(`#/project/${P().library}`);
+  await page.click('[data-act="layout"]'); await page.click('#pk [data-cq="today"]');
+  await until(async () => (await proj(P().library)).phases.every(q => q.start_date), 'phases not laid out');
+});
+c('P15', 'reset the first promise inside the slip history', async page => {
+  await api('PUT', `/api/phases/${Q().harness}`, {start_date: iso(add(d((await phaseRow(P().search, Q().harness)).start_date), 7)), reason: 'Moved for the sweep.'});
+  await page.go(`#/project/${P().search}`);
+  await page.click('[data-act="slips"]'); await page.click('[data-act="rebaseline"]');
+  await why(page, 'Replan agreed at the review.'); await page.click('#endok');
+  await until(async () => (await versions('project', P().search)).some(r => r.field === 'baseline'), 'no baseline row');
+  const q = await phaseRow(P().search, Q().harness); eq(q.baseline_start, q.start_date, 'baseline start');
+});
+c('P16', 'add a phase', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click('[data-act="addphase"]'); await page.fill('#fm input[name="name"]', 'QA pass'); await page.click('#fm [type=submit]');
+  await until(async () => (await proj(P().search)).phases.some(q => q.name === 'QA pass'), 'phase not added');
+});
+c('P17', 'rename a phase, change points and weeks', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click(`[data-tw="${Q().harness}"]`);
+  await page.fill(`[data-pf="name"][data-q="${Q().harness}"]`, 'Relevance lab'); await page.keyboard.press('Tab');
+  await page.fill(`[data-pf="effort_points"][data-q="${Q().harness}"]`, '21'); await page.keyboard.press('Tab');
+  await until(async () => { const q = await phaseRow(P().search, Q().harness); return q.name === 'Relevance lab' && q.effort_points === 21; }, 'name/points not saved');
+  /* Weeks on an idea: no dialog. */
+  await page.go(`#/project/${P().library}`);
+  const lib = (await proj(P().library)).phases[0];
+  await page.click(`[data-tw="${lib.id}"]`); await page.fill(`[data-pf="duration_weeks"][data-q="${lib.id}"]`, '5'); await page.keyboard.press('Tab');
+  await until(async () => (await phaseRow(P().library, lib.id)).duration_weeks === 5, 'weeks not saved');
+});
+c('P18', 'phase start: knock-on listed, Put it back writes nothing, Move writes date and reason', async page => {
+  const q0 = await phaseRow(P().search, Q().index);
+  await page.go(`#/project/${P().search}`);
+  await page.click(`[data-tw="${Q().index}"]`); await page.click(`[data-act="pkphstart"][data-q="${Q().index}"]`);
+  await pickDay(page, iso(add(d(q0.start_date), 28)));
+  await page.waitForSelector('#mv');
+  const txt = await textOf(page, '#layer');
+  ok(/Relevance harness starts/.test(txt), 'knock-on misses the overlapping phase');
+  ok(/Beta to 10 teams is due/.test(txt), 'knock-on misses the checkpoint');
+  ok(/Design tokens waits on this/.test(txt), 'knock-on misses the blocked project');
+  ok(/\+28 d\s*since first promised/.test(txt), 'since-first-promised is not +28');
+  await page.click('[data-k="putback"]');
+  await page.waitForTimeout(500);
+  eq((await phaseRow(P().search, Q().index)).start_date, q0.start_date, 'Put it back wrote something');
+  await page.click(`[data-act="pkphstart"][data-q="${Q().index}"]`); await pickDay(page, iso(add(d(q0.start_date), 7)));
+  ok(await page.isDisabled('#mv'), 'Move enabled before a cause and a sentence');
+  await why(page); await page.click('#mv');
+  await until(async () => (await phaseRow(P().search, Q().index)).start_date === iso(add(d(q0.start_date), 7)), 'start not moved');
+  ok((await versions('phase', Q().index)).some(r => r.field === 'start_date' && /Vendor slipped/.test(r.reason || '')), 'reason not recorded');
+  /* An idea's phase moves with no dialog. */
+  const lib = (await proj(P().library)).phases[0];
+  await page.go(`#/project/${P().library}`);
+  await page.click(`[data-tw="${lib.id}"]`); await page.click(`[data-act="pkphstart"][data-q="${lib.id}"]`); await page.click('#pk [data-cq="today"]');
+  await until(async () => (await phaseRow(P().library, lib.id)).start_date === iso(TODAY), 'idea phase date not written');
+  ok(!(await page.$('#mv')), 'an idea asked why');
+});
+c('P19', 'phase status', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click(`[data-tw="${Q().harness}"]`); await page.click(`[data-act="pkphst"][data-q="${Q().harness}"]`);
+  await page.click('#pk button:has-text("In progress")');
+  await until(async () => (await phaseRow(P().search, Q().harness)).status === 'in_progress', 'status not saved');
+});
+c('P20+H3', 'clear a challenge; Home loses its row', async page => {
+  await page.go('#/home');
+  ok(/challenge/.test(await textOf(page, '#attn')), 'Home has no challenge row');
+  await page.go(`#/project/${P().search}`);
+  await page.click(`[data-tw="${Q().index}"]`); await page.fill(`[data-pf="challenge"][data-q="${Q().index}"]`, ''); await page.keyboard.press('Tab');
+  await until(async () => (await phaseRow(P().search, Q().index)).challenge === '', 'challenge not cleared');
+  await page.go('#/home');
+  ok(!/challenge/.test(await textOf(page, '#attn')), 'challenge row still on Home');
+});
+c('P21', 'reorder phases with Alt+Up, and checkpoints by dragging the handle', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.focus(`[data-drag="phase:${Q().harness}"]`); await page.keyboard.press('Alt+ArrowUp');
+  await until(async () => { const a = await proj(P().search); const h = a.phases.find(q => q.id === Q().harness), i = a.phases.find(q => q.id === Q().index); return h.sort_order < i.sort_order; }, 'phase not moved up');
+  await page.waitForSelector(`[data-row="milestone:${M().relevance}"]`);
+  await page.hover(`[data-row="milestone:${M().relevance}"]`);
+  const h = await page.$(`[data-drag="milestone:${M().relevance}"]`), hb = await h.boundingBox();
+  const tb = await (await page.$(`[data-row="milestone:${M().beta}"]`)).boundingBox();
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2); await page.mouse.down();
+  await page.mouse.move(hb.x + hb.width / 2, tb.y + 4, {steps: 8}); await page.mouse.up();
+  await until(async () => { const a = await proj(P().search); const r = a.milestones.find(m => m.id === M().relevance), b = a.milestones.find(m => m.id === M().beta); return r.sort_order < b.sort_order; }, 'checkpoint not dragged up');
+});
+c('P22', 'remove a phase', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.hover(`[data-row="phase:${Q().harness}"]`); await page.click(`[data-act="rmphase"][data-q="${Q().harness}"]`); await page.click('#fm [type=submit]');
+  await until(async () => !(await proj(P().search)).phases.some(q => q.id === Q().harness), 'phase still there');
+});
+c('P23', 'deliverables: add, rename, tick, remove with Undo', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click(`[data-tw="${Q().index}"]`); await page.click(`[data-act="adddl"][data-q="${Q().index}"]`);
+  await page.fill('#new-dl', 'Cutover plan'); await page.keyboard.press('Enter');
+  await until(async () => (await phaseRow(P().search, Q().index)).deliverables.some(z => z.name === 'Cutover plan'), 'not added');
+  ok(await page.$eval('#new-dl', e => e === document.activeElement), 'focus left the new-deliverable box');
+  await page.keyboard.press('Escape');
+  await page.fill(`[data-dlname="${D().backfill}"]`, 'Backfill job v2'); await page.keyboard.press('Tab');
+  await page.check(`[data-dl="${D().backfill}"]`);
+  await until(async () => { const z = (await phaseRow(P().search, Q().index)).deliverables.find(x => x.id === D().backfill); return z.name === 'Backfill job v2' && z.done; }, 'rename/tick not saved');
+  await page.hover(`[data-row="deliverable:${D().reindex}"]`); await page.click(`[data-act="rmdl"][data-d="${D().reindex}"]`);
+  await until(async () => !(await phaseRow(P().search, Q().index)).deliverables.some(z => z.id === D().reindex), 'not removed');
+  await undo(page);
+  await until(async () => (await phaseRow(P().search, Q().index)).deliverables.some(z => z.name === 'Reindex script' && z.done), 'Undo did not bring it back');
+});
+c('P24', 'reorder deliverables with Alt+Down', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click(`[data-tw="${Q().index}"]`); await page.focus(`[data-drag="deliverable:${D().backfill}"]`); await page.keyboard.press('Alt+ArrowDown');
+  await until(async () => { const dl = (await phaseRow(P().search, Q().index)).deliverables; return dl.find(z => z.id === D().backfill).sort_order > dl.find(z => z.id === D().reindex).sort_order; }, 'not reordered');
+});
+c('P25', 'add a checkpoint', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click('[data-act="addms"]'); await page.fill('#fm input[name="name"]', 'General availability'); await page.click('#fm [type=submit]');
+  await until(async () => (await proj(P().search)).milestones.some(m => m.name === 'General availability' && m.target_date), 'checkpoint not added with a date');
+});
+c('P26', 'checkpoint date: committed asks why, once', async page => {
+  const m0 = await msRow(P().search, M().relevance);
+  await page.go(`#/project/${P().search}`);
+  await page.click(`[data-act="msopen"][data-m="${M().relevance}"]`); await page.click(`[data-act="pkmsdate"][data-m="${M().relevance}"]`);
+  await pickDay(page, iso(add(d(m0.target_date), 7))); await why(page); await page.click('#mv');
+  await until(async () => (await msRow(P().search, M().relevance)).target_date === iso(add(d(m0.target_date), 7)), 'target not moved');
+  ok((await versions('milestone', M().relevance)).some(r => r.field === 'target_date' && r.reason), 'no reason');
+});
+c('P27', 'reach a checkpoint, then undo it on the row', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click(`[data-act="reach"][data-m="${M().relevance}"]`);
+  await until(async () => (await msRow(P().search, M().relevance)).achieved, 'not reached');
+  await page.waitForSelector(`[data-act="reach"][data-m="${M().relevance}"]:has-text("Undo")`);
+  await page.click(`[data-act="reach"][data-m="${M().relevance}"]`);
+  await until(async () => !(await msRow(P().search, M().relevance)).achieved, 'not undone');
+});
+c('P28', 'remove a checkpoint, Undo brings it back', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.hover(`[data-row="milestone:${M().relevance}"]`); await page.click(`[data-act="rmms"][data-m="${M().relevance}"]`);
+  await until(async () => !(await proj(P().search)).milestones.some(m => m.id === M().relevance), 'not removed');
+  await undo(page);
+  await until(async () => (await proj(P().search)).milestones.some(m => m.name === 'Relevance beats the old box'), 'Undo did not bring it back');
+});
+c('P29', 'link: waits on', async page => {
+  await page.go(`#/project/${P().portal}`);
+  await page.click('[data-act="link"]'); await page.click('#layer button:has-text("Waits on Usage export")');
+  await until(async () => (await proj(P().portal)).dependencies.some(x => x.predecessor_project_id === P().usage), 'not linked');
+});
+c('P30', 'unlink with Undo', async page => {
+  await page.go(`#/project/${P().tokens}`);
+  await page.hover('.lchip'); await page.click('[data-act="unlink"]');
+  await until(async () => !(await proj(P().tokens)).dependencies.length, 'not unlinked');
+  await undo(page);
+  await until(async () => (await proj(P().tokens)).dependencies.length === 1, 'Undo did not relink');
+});
+c('P31', 'who changed this: the hover tip names the change', async page => {
+  await api('PUT', `/api/projects/${P().search}`, {owner: 'sam'});
+  await page.go(`#/project/${P().search}`);
+  await page.waitForSelector('[data-act="pkowner"][data-blame="1"]');
+  await page.hover('[data-act="pkowner"]'); await page.waitForSelector('#tipx:not([hidden])');
+  const t = await textOf(page, '#tipx'); ok(/changed this/.test(t) && /avery → sam/.test(t), 'tip reads: ' + t);
+  ok(!(await page.$('h1.title[data-blame="1"]')), 'an unchanged field has a tip');
+});
+c('P32', 'slip history lists the move with its reason', async page => {
+  const q = await phaseRow(P().search, Q().harness);
+  await api('PUT', `/api/phases/${Q().harness}`, {start_date: iso(add(d(q.start_date), 7)), reason: 'Golden set not labelled yet.'});
+  await page.go(`#/project/${P().search}`);
+  await page.click('[data-act="slips"]');
+  ok(/Golden set not labelled yet/.test(await textOf(page, '#layer')), 'reason not in the history');
+});
+c('P33', 'clean for screenshot', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click('[data-act="pmenu"]'); await page.click('#layer [data-act="shot"]');
+  ok(!(await page.$('[data-act="addpc"]')) && await page.$('.shotexit'), 'tools still shown');
+  await page.click('.shotexit'); await page.waitForSelector('[data-act="addpc"]');
+});
+c('P34', 'no blank: page edits leave descriptions, notes and baselines alone', async page => {
+  const before = await proj(P().search);
+  await page.go(`#/project/${P().search}`);
+  await page.click('h1.title'); await page.keyboard.press('End'); await page.keyboard.type('!'); await page.keyboard.press('Enter');
+  await page.click(`[data-tw="${Q().index}"]`); await page.fill(`[data-pf="name"][data-q="${Q().index}"]`, 'Index rebuild 2'); await page.keyboard.press('Tab');
+  await page.check(`[data-dl="${D().backfill}"]`);
+  await page.click(`[data-act="reach"][data-m="${M().beta}"]`);
+  await until(async () => { const a = await proj(P().search); return a.project.name.endsWith('!') && a.phases.find(q => q.id === Q().index).name === 'Index rebuild 2' && a.milestones.find(m => m.id === M().beta).achieved; }, 'edits not saved');
+  const a = await proj(P().search);
+  eq(a.project.description, before.project.description, 'project description');
+  eq(a.project.notes, before.project.notes, 'project notes');
+  const qa = a.phases.find(q => q.id === Q().index), qb = before.phases.find(q => q.id === Q().index);
+  eq(qa.description, qb.description, 'phase description'); eq([qa.baseline_start, qa.baseline_end], [qb.baseline_start, qb.baseline_end], 'phase baseline');
+  eq(a.milestones.find(m => m.id === M().beta).baseline_target, before.milestones.find(m => m.id === M().beta).baseline_target, 'checkpoint baseline');
+});
+
+/* ----- the coordinator's case: a live refresh never eats a field being typed in ----- */
+c('FOCUS', 'type in several fields quickly, with live refreshes landing, and every one saves', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click(`[data-tw="${Q().index}"]`);
+  await page.click('h1.title'); await page.keyboard.press('End'); await page.keyboard.type(' A');
+  await page.click('.goal'); await page.keyboard.press('Control+End'); await page.keyboard.type(' B');
+  await api('PUT', `/api/projects/${P().tokens}`, {notes: 'poke 1'});           // somebody else's write: a live refresh
+  await page.click('textarea.notes'); await page.keyboard.press('Control+End'); await page.keyboard.type(' C');
+  await page.click(`[data-pf="name"][data-q="${Q().index}"]`); await page.keyboard.press('End'); await page.keyboard.type(' D');
+  await api('PUT', `/api/projects/${P().tokens}`, {notes: 'poke 2'});
+  await page.waitForTimeout(300);                                                 // the refresh resolves while typing
+  await page.keyboard.type('E');
+  await page.click(`[data-pf="challenge"][data-q="${Q().index}"]`); await page.keyboard.press('End'); await page.keyboard.type(' F');
+  await page.click(`[data-pf="effort_points"][data-q="${Q().index}"]`); await page.keyboard.press('Control+A'); await page.keyboard.type('34');
+  await page.click(`[data-dlname="${D().backfill}"]`); await page.keyboard.press('End'); await page.keyboard.type(' G');
+  await page.click('.crumb');
+  await until(async () => { const a = await proj(P().search), q = a.phases.find(x => x.id === Q().index), z = q.deliverables.find(x => x.id === D().backfill);
+    return a.project.name === 'Search revamp A' && a.project.goal === 'Teams find a document in one query. B' && a.project.notes === 'Vendor connector ships in January. C'
+      && q.name === 'Index rebuild DE' && q.challenge === 'Vendor API not released F' && q.effort_points === 34 && z.name === 'Backfill job G'; },
+    'not every field saved', 8000).catch(async e => { const a = await proj(P().search), q = a.phases.find(x => x.id === Q().index);
+    throw new Fail(`${e.message}: name=${a.project.name} | goal=${a.project.goal} | notes=${a.project.notes} | phase=${q.name} | challenge=${q.challenge} | pts=${q.effort_points} | dl=${q.deliverables.find(x => x.id === D().backfill).name}`); });
+  /* And the page shows what was typed after the refreshes settle. */
+  await page.waitForTimeout(600);
+  ok((await textOf(page, 'h1.title')).trim() === 'Search revamp A', 'the title on the page reverted');
+});
+
+/* ----- two people ----- */
+c('TWO', 'two people in one field: the second gets a 409 naming it, nothing overwritten', async (pageA, extra) => {
+  const pageB = await extra({allow: [/status of 409/, /^409 /]});
+  await pageA.go(`#/project/${P().search}`); await pageB.go(`#/project/${P().search}`);
+  await pageB.click('textarea.notes');
+  await pageA.fill('textarea.notes', 'A wrote this.'); await pageA.click('.crumb');
+  await until(async () => (await proj(P().search)).project.notes === 'A wrote this.', 'A not saved');
+  await pageB.waitForTimeout(400);
+  await pageB.keyboard.press('Control+End'); await pageB.keyboard.type(' and B wrote this.'); await pageB.click('.crumb');
+  await pageB.waitForSelector('#layer [role=dialog]:has-text("Somebody else changed this first")');
+  ok(/Notes/.test(await textOf(pageB, '#layer')), 'the 409 dialog does not name Notes');
+  eq((await proj(P().search)).project.notes, 'A wrote this.', 'B overwrote A');
+});
+
+/* ----- Plan ----- */
+c('L1', 'timeline: window and stepping', async page => {
+  await page.go('#/plan');
+  ok(await page.$(`[data-bar="${P().search}:${Q().index}"]`), 'Index rebuild bar missing');
+  await page.click('[data-win="half"]'); ok(/^H[12] \d{4}/.test((await textOf(page, '.per b')).trim()), 'not a half-year');
+  const a = await textOf(page, '.per b'); await page.click('[data-act="rmnext"]'); ok(a !== await textOf(page, '.per b'), '› did not step');
+  await page.click('[data-act="rmtoday"]'); eq(await textOf(page, '.per b'), a, 'Today did not come back');
+  ok(/win=half/.test(await page.evaluate(() => location.hash)), 'window not in the link');
+});
+c('L2', 'drag a timeline bar a week: committed asks why', async page => {
+  const q0 = await phaseRow(P().search, Q().harness);
+  await page.go('#/plan');
+  const bar = await page.$(`[data-bar="${P().search}:${Q().harness}"]`), bb = await bar.boundingBox();
+  const wk = await page.evaluate(() => { const r = document.querySelector('.rm-body').getBoundingClientRect(); const t = new Date(), q = Math.floor(t.getMonth() / 3); const s = new Date(t.getFullYear(), q * 3, 1), e = new Date(t.getFullYear(), q * 3 + 3, 1); return r.width / Math.round((e - s) / 864e5) * 7; });
+  await page.mouse.move(bb.x + 10, bb.y + bb.height / 2); await page.mouse.down(); await page.mouse.move(bb.x + 10 - wk, bb.y + bb.height / 2, {steps: 6}); await page.mouse.up();
+  await why(page); await page.click('#mv');
+  await until(async () => (await phaseRow(P().search, Q().harness)).start_date === iso(add(d(q0.start_date), -7)), 'bar move not written');
+  /* The keyboard does the same. */
+  await page.focus(`[data-bar="${P().search}:${Q().harness}"]`); await page.keyboard.press('ArrowRight');
+  await page.waitForSelector('#mv'); await page.click('[data-k="putback"]');
+});
+const shownLanes = page => page.$$eval('.rm-lane .pnm b', els => els.map(e => e.textContent));
+c('L3', 'track and status chips change rows and counts; Clear all restores', async page => {
+  await page.go('#/plan');
+  eq((await shownLanes(page)).sort(), ['Design tokens', 'Search revamp'], 'default rows');
+  await page.click('[data-fc="track|Developer experience"]');
+  eq(await shownLanes(page), ['Design tokens'], 'track filter');
+  ok(/1/.test(await textOf(page, '[data-fc="status|active"] .c')) && /0/.test(await textOf(page, '[data-fc="status|overdue"] .c')), 'status counts did not follow the track');
+  await page.click('[data-fc="track|Developer experience"]'); await page.click('[data-fc="status|done"]');
+  ok((await shownLanes(page)).includes('Usage export'), 'Done chip did not add Usage export');
+  await page.click('[data-act="fclear"]');
+  eq((await shownLanes(page)).sort(), ['Design tokens', 'Search revamp'], 'Clear all');
+});
+c('L4', 'more filters: tier, kind with counts', async page => {
+  await page.go('#/plan');
+  await page.click('[data-act="fmore"]'); await page.click('.popc [data-fc="tier|1"]');
+  eq(await shownLanes(page), ['Search revamp'], 'tier 1');
+  ok(await page.$('.popc [data-fc="kind|feature"] .c'), 'kind has no count');
+});
+c('L5', 'person: owns and works on, marked apart, nothing saved', async page => {
+  await page.go('#/plan');
+  await page.click('[data-act="fperson"]'); await page.fill('#pk .ddq', 'jordan'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => /person=jordan/.test(location.hash));
+  await page.waitForSelector('.rm-lane .pm');
+  const marks = await page.$$eval('.rm-lane', ls => ls.map(l => [l.querySelector('.pnm b').textContent, l.querySelector('.pm') ? l.querySelector('.pm').className : '']));
+  const m = Object.fromEntries(marks);
+  ok(/own/.test(m['Design tokens'] || ''), 'jordan does not own Design tokens on the page');
+  ok(/work/.test(m['Search revamp'] || ''), 'jordan has no "works on" mark on Search revamp');
+  eq(await page.evaluate(() => Object.keys(localStorage).filter(k => /person|filter/i.test(k))), [], 'a person preference was stored');
+});
+c('L6', 'the filter is in the link, and the link restores it', async page => {
+  await page.go('#/plan');
+  await page.click('[data-fc="track|Source expansion"]'); await page.click('[data-pm="board"]');
+  const h = await page.evaluate(() => location.hash);
+  ok(/track=Source%20expansion/.test(h) && /view=board/.test(h), 'hash: ' + h);
+  const p2 = await openPage(); try {
+    await p2.go(h, '.board');
+    ok(await p2.$eval('[data-fc="track|Source expansion"]', e => e.getAttribute('aria-pressed') === 'true'), 'link did not restore the chip');
+    eq(p2.problems, [], 'second page problems');
+  } finally { await p2.ctx.close(); }
+});
+c('L7', 'board: drag a checkpoint to the next quarter', async page => {
+  const m0 = await msRow(P().search, M().relevance);
+  await page.go('#/plan?view=board', '.board');
+  const src = `[data-card="${M().relevance}"]`, col = await page.$eval(src, e => e.closest('[data-col]').nextElementSibling.dataset.col);
+  await page.dragAndDrop(src, `[data-col="${col}"]`);
+  await why(page); await page.click('#mv');
+  await until(async () => { const t = (await msRow(P().search, M().relevance)).target_date; return t > m0.target_date && t.slice(0, 4) + '-Q' + (Math.floor((+t.slice(5, 7) - 1) / 3) + 1) === col; }, 'target not in the next quarter');
+});
+c('L8', 'quarter goals: tick, remove, add', async page => {
+  await page.go('#/plan?view=board', '.board');
+  const per = IDS.quarter;
+  await page.check(`[data-goaltick="${per}"]`);
+  await until(async () => (((await GET('/api/quarter-goals'))[per]) || {}).achieved, 'not ticked');
+  await page.hover(`.qgoals:has([data-period="${per}"]) .dlrow`); await page.click(`[data-act="goalrm"][data-period="${per}"]`);
+  await until(async () => !(((await GET('/api/quarter-goals'))[per]) || {}).goal, 'not removed');
+  const next = await page.$eval('[data-goal]', e => e.dataset.goal);
+  await page.fill(`[data-goal="${next}"]`, 'Tokens shipped'); await page.keyboard.press('Enter');
+  await until(async () => (((await GET('/api/quarter-goals'))[next]) || {}).goal === 'Tokens shipped', 'not added');
+});
+c('L9', 'map draws the projects the filters allow', async page => {
+  await page.go('#/plan?view=map', '#map .node');
+  const n = await page.$$eval('#map .node', ns => ns.length);
+  ok(n >= 3, 'map nodes: ' + n);
+});
+c('L10', 'tracks: insert a level above, then remove it, with the preview count', async page => {
+  await page.go('#/plan');
+  await page.click('[data-act="settings"]');
+  await page.click('[data-tedit="insert"][data-tv="Data"]'); await page.fill('#tname', 'Platform');
+  ok(/2 projects move under “Platform”/.test(await textOf(page, '#tnote')), 'preview: ' + await textOf(page, '#tnote'));
+  await page.click('#tgo');
+  await until(async () => (await GET('/api/projects')).filter(p => p.track === 'Platform / Data').length === 2, 'not inserted');
+  await page.click('[data-tedit="remove"][data-tv="Platform"]');
+  ok(/2 projects rise a level/.test(await textOf(page, '#tnote')), 'remove preview');
+  await page.click('#tgo');
+  await until(async () => (await GET('/api/projects')).filter(p => p.track === 'Data').length === 2, 'not removed');
+});
+c('L11', 'new project and new idea', async page => {
+  await page.go('#/plan');
+  await page.fill('#new-idea', 'Offline mode'); await page.keyboard.press('Enter');
+  await until(async () => (await GET('/api/projects')).some(p => p.name === 'Offline mode' && p.stage === 'idea'), 'idea not added');
+  await page.click('[data-act="newproj"]'); await page.fill('#fm input[name="name"]', 'Audit log export'); await page.click('#fm [type=submit]');
+  await page.waitForFunction(() => /#\/project\/\d+/.test(location.hash));
+  await until(async () => (await GET('/api/projects')).some(p => p.name === 'Audit log export'), 'project not added');
+});
+c('L12', 'search with Ctrl+K', async page => {
+  await page.go('#/home');
+  await page.keyboard.press('Control+K'); await page.fill('#q', 'Index reb');
+  await page.waitForSelector('#res li[data-i]'); await page.keyboard.press('Enter');
+  await page.waitForFunction(id => location.hash.startsWith(`#/project/${id}`), P().search);
+});
+c('L13', 'rule warnings on the project', async page => {
+  const w = (await proj(P().search)).warnings.length;
+  await page.go(`#/project/${P().search}`);
+  ok(new RegExp(`${w} things? to look at`).test(await textOf(page, '.attn summary')), 'warning count');
+});
+
+/* ----- Home ----- */
+c('H1', 'late rows with owner and days', async page => {
+  await page.go('#/home');
+  const t = await textOf(page, '#attn');
+  ok(/Index rebuild/.test(t) && /@avery/.test(t) && /\d+ d late/.test(t), 'late row: ' + t.slice(0, 200));
+});
+c('H2', 'keeps slipping for one cause (needs the amendment 17 backend)', async page => {
+  for (let i = 1; i <= 3; i++) {
+    const q = await phaseRow(P().search, Q().harness);
+    await api('PUT', `/api/phases/${Q().harness}`, {start_date: iso(add(d(q.start_date), 7)), reason: `Move ${i}.`, cause: 'Waiting on another team'});
+  }
+  const v = await versions('phase', Q().harness);
+  ok(v.some(r => r.cause === 'Waiting on another team'), 'the server does not store a cause (item_version.cause)');
+  await page.go('#/home');
+  ok(/same cause ×3/.test(await textOf(page, '#attn')), 'no repeat row');
+});
+c('H4', 'ticking the last deliverable puts the phase in "ready to close"', async page => {
+  await page.go(`#/project/${P().search}`);
+  await page.click(`[data-tw="${Q().index}"]`); await page.check(`[data-dl="${D().backfill}"]`);
+  await until(async () => (await phaseRow(P().search, Q().index)).deliverables.every(z => z.done), 'not ticked');
+  await page.go('#/home');
+  ok(/ready to close/.test(await textOf(page, '#attn')), 'no ready-to-close row');
+});
+c('H5', 'on your plate, for a handle in the link', async page => {
+  await page.go('#/home?as=jordan');
+  const t = await textOf(page, '.cols3b');
+  ok(/Backfill job/.test(t) && /Golden query set/.test(t), 'plate: ' + t.slice(0, 300));
+  ok(/^2$/.test((await textOf(page, '[data-k="sig-mine"] .big')).trim()), 'plate count');
+});
+c('H6', 'sprint day and SP done, from the current file only', async page => {
+  await page.go('#/home');
+  const t = await textOf(page, '[data-k="sig-sprint"]');
+  ok(new RegExp(`Sprint ${IDS.sprint}, day \\d+`).test(t) && /2 of 10 SP done/.test(t), 'sprint signal: ' + t);
+});
+c('H7', 'coming up', async page => {
+  await page.go('#/home');
+  ok(/Tokens in the design kit/.test(await textOf(page, '.cols3b')), 'not coming up');
+});
+
+/* ----- Settings ----- */
+c('SET', 'settings: one field each, template guarded, export downloads', async page => {
+  await page.go('#/home');
+  await page.click('[data-act="settings"]');
+  await page.fill('[data-set="department_name"]', 'Search & Data'); await page.keyboard.press('Tab');
+  await page.fill('[data-set="sprint_length_days"]', '10'); await page.keyboard.press('Tab');
+  await page.fill('[data-set="project_template"]', '## Why\n\n## Done when'); await page.click('.sheet h2');
+  await until(async () => { const s = (await proj(P().search)).settings; return s.department_name === 'Search & Data' && s.sprint_length_days === 10 && s.project_template.startsWith('## Why'); }, 'settings not saved');
+  ok(await page.$('.sheet a[href="/#/issues"]') && await page.$('.sheet a[href="/auth/settings"]'), 'connections links');
+  ok(!(await page.$('.sheet [data-set*="year"]')), 'a planning-year setting is shown');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act="export"]')]);
+  ok(/^roadmap-\d{4}-\d{2}-\d{2}\.json$/.test(dl.suggestedFilename()), 'export name');
+  await page.keyboard.press('Escape'); ok(!(await page.$('.sheet')), 'Escape did not close the sheet');
+});
+
+/* ----- page health, light and dark ----- */
+c('HEALTH', 'every page in light and dark: no error, no failed request', async (page, extra) => {
+  for (const dark of [false, true]) {
+    const p = dark ? await extra({dark: true}) : page;
+    for (const [h, sel] of [['#/home', '#attn'], ['#/plan', '.rm'], ['#/plan?view=board', '.board'], ['#/plan?view=map', '#map .node'], [`#/project/${P().search}`, '.plan'], [`#/project/${P().library}`, '.plan']]) await p.go(h, sel);
+    if (dark) eq(await p.evaluate(() => document.documentElement.dataset.mode), 'dark', 'dark mode');
+  }
+});
+
+/* ---------- evidence screenshots ---------- */
+async function shots(dir) {
+  fs.mkdirSync(dir, {recursive: true});
+  const snap = async (page, name) => { await page.mouse.move(1, 1); await page.waitForTimeout(300); await page.screenshot({path: path.join(dir, name + '.png')}); console.log('  shot', name); };
+  await reset();
+  let page = await openPage({allow: [/.*/]});
+  await page.go('#/home', '#attn'); await snap(page, '01-home');
+  await page.go('#/plan', '.rm'); await snap(page, '02-plan-timeline');
+  await page.go('#/plan?view=board', '.board'); await snap(page, '03-plan-board');
+  await page.go('#/plan?view=map', '#map .node'); await snap(page, '04-plan-map');
+  await page.go('#/plan?person=jordan&status=dated,active,overdue,ready,done', '.rm'); await page.waitForSelector('.rm-lane .pm'); await snap(page, '05-plan-filter-person');
+  await page.go(`#/project/${P().search}`, '.plan'); await snap(page, '06-project-dated');
+  await page.go(`#/project/${P().library}`, '.plan'); await snap(page, '07-project-weeks');
+  await page.go(`#/project/${P().search}?phase=${Q().index}`, '.pedit'); await page.evaluate(() => window.scrollTo(0, 380)); await snap(page, '08-project-open-phase');
+  await page.click(`[data-act="pkphstart"][data-q="${Q().index}"]`); await pickDay(page, iso(add(d((await phaseRow(P().search, Q().index)).start_date), 28)));
+  await page.waitForSelector('#mv'); await page.click('#layer [data-cause] >> nth=2'); await page.fill('#why', 'Vendor API slipped to January.'); await snap(page, '09-move-dialog-knock-on');
+  await page.click('[data-k="putback"]');
+  const usage = (await proj(P().usage)).project;
+  await page.go(`#/project/${P().usage}`, '.plan');
+  if (!(await page.$('[data-act="finish"]'))) {
+    /* Without the amendment 18 backend nothing reads "ready": draw the dialog over a
+       read that says it does, so the screenshot shows the page, and say so. */
+    await page.route(`**/api/projects/${P().usage}`, async r => { const res = await r.fetch(), j = await res.json(); j.project.derived_stage = 'ready'; await r.fulfill({response: res, json: j}); });
+    await page.reload(); await page.waitForSelector('[data-act="finish"]');
+    console.log('  shot 10-mark-finished: "ready" simulated in the browser; the backend does not derive it yet');
+  }
+  if (await page.$('[data-act="finish"]')) { await page.click('[data-act="finish"]'); await page.fill('#endnote', 'Nightly usage export; finance closed November from it.'); await snap(page, '10-mark-finished'); await page.keyboard.press('Escape'); }
+  else console.log(`  shot 10-mark-finished skipped: Usage export reads "${usage.derived_stage}", the amendment 18 backend is not in`);
+  await page.click('[data-act="settings"]'); await page.waitForSelector('.sheet'); await snap(page, '11-settings');
+  await page.ctx.close();
+  page = await openPage({dark: true, allow: [/.*/]});
+  await page.go(`#/project/${P().search}`, '.plan'); await snap(page, '12-project-dark');
+  await page.go('#/home', '#attn'); await snap(page, '13-home-dark');
+  await page.ctx.close();
+}
+
+/* ---------- run ---------- */
+(async () => {
+  let code = 0;
+  try {
+    await startServer();
+    SNAPSHOT = await GET('/api/export');
+    browser = await chromium.launch();
+    const run = cases.filter(k => !ONLY.length || ONLY.includes(k.id));
+    const results = [];
+    for (const k of run) {
+      await reset();
+      const pages = [], extra = async o => { const p = await openPage({...o, allow: [...(k.allow || []), ...((o && o.allow) || [])]}); pages.push(p); return p; };
+      const page = await extra({});
+      let err = null;
+      try { await k.fn(page, extra); await page.waitForTimeout(150); } catch (e) { err = e; }
+      const probs = pages.flatMap(p => p.problems);
+      for (const p of pages) await p.ctx.close().catch(() => {});
+      const pass = !err && !probs.length;
+      results.push({k, pass});
+      console.log(`${pass ? 'PASS' : 'FAIL'}  ${k.id.padEnd(7)} ${k.name}`);
+      if (err) console.log(`        ${err instanceof Fail ? '' : 'error: '}${String(err.message).split('\n')[0]}`);
+      if (err && process.env.SWEEP_DEBUG) console.log(err.message);
+      for (const p of [...new Set(probs)].slice(0, 6)) console.log(`        ${p}`);
+    }
+    const failed = results.filter(r => !r.pass);
+    console.log(`\n${results.length - failed.length} passed, ${failed.length} failed${failed.length ? ': ' + failed.map(r => r.k.id).join(', ') : ''}`);
+    if (failed.length) code = 1;
+    if (SHOTS) await shots(path.resolve(SHOTS));
+  } catch (e) { console.error(e); code = 2; }
+  finally { if (browser) await browser.close().catch(() => {}); if (server) server.kill(); }
+  process.exit(code);
+})();
