@@ -573,6 +573,40 @@ function run() {
   check("switching a Total cell off is an edit",
     probe.changedCells(sumWas, switchedOff).length === 1);
 
+  // **An edit in a table with a Total row could not be taken back once you had
+  // clicked into another cell** (2026-12-20). Leaving the cell closes the entry,
+  // with the Total cell still holding the sum the file had; the save then lands
+  // and writes the new sum into the grid. That sum is the server's, not an edit,
+  // but the restore read it as somebody having changed the table since and
+  // refused. Every table the template makes has a Total row, so in practice no
+  // cell edit survived a click into the next cell.
+  const totalDoc = () => [
+    { index: 0, type: "paragraph", raw: "one", gap: "\n\n", html: "" },
+    { index: 1, type: "table", raw: "| t |", gap: "\n", html: "", table: work() },
+  ];
+  state.sprint.number = 7;
+  state.sprint.blocks = totalDoc();
+  probe.clearSprintUndo(7);
+  const totalGrid = () => state.sprint.blocks[1].table;
+  probe.pushSprintUndo();                    // into the SP cell of Deploy
+  totalGrid().rows[1][1] = "8";
+  probe.pushSprintUndo();                    // click into another cell
+  probe.sealSprintUndo();                    // the save lands...
+  totalGrid().rows[4][1] = "15";             // ...and writes the server's sum
+  probe.undoSprintEdit();
+  check("a cell edit still undoes after the next cell is entered and the sum lands",
+    totalGrid().rows[1][1] === "3", `SP "${totalGrid().rows[1][1]}"`);
+
+  // The rule is the one `changedCells` keeps: only number-to-number is the sum
+  // arriving. Switching a column's sum off is still an edit, and still undoes.
+  state.sprint.blocks = totalDoc();
+  probe.clearSprintUndo(7);
+  probe.pushSprintUndo();
+  totalGrid().rows[4][1] = "";
+  probe.undoSprintEdit();
+  check("switching a column's sum off can still be taken back",
+    totalGrid().rows[4][1] === "0", `"${totalGrid().rows[4][1]}"`);
+
   check("a Total cell cannot be opened for typing",
     probe.editSprintCell(new FakeNode(".sprint-cell-host"), totalBlock, 0, 4, 1) === null);
 

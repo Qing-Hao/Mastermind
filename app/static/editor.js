@@ -5927,11 +5927,26 @@ const undoBlocks = (blocks) => blocks.map((block) => ({
   table: block.table ? copyGrid(block.table) : null,
 }));
 
+// **A summed Total cell is compared by whether it sums, never by the sum** --
+// `changedCells`'s rule, for the reason the `raw` below is skipped: the number is
+// the server's, written into the grid when a save lands. Comparing it meant that
+// leaving a cell closed the entry on the old sum, the save then wrote the new one,
+// and the entry read as a table somebody else had changed since -- so `Ctrl+Z`
+// refused it. Found by driving the real page: edit SP, click the next cell, and
+// the edit could not be taken back. Number to blank is still an edit.
 function sameUndoGrid(one, two) {
   if (!one || !two) return one === two;
   if (!sameGridShape(one, two)) return false;
+  const total = totalRow(two);
+  const sameCell = (r, column) => {
+    const value = one.rows[r][column];
+    const other = two.rows[r][column];
+    if (sameCellText(value, other)) return true;
+    return r === total && r === totalRow(one) && column > 0
+      && isTotalNumber(value) && isTotalNumber(other);
+  };
   return one.head.every((value, column) => sameCellText(value, two.head[column]))
-    && one.rows.every((row, r) => row.every((value, column) => sameCellText(value, two.rows[r][column])));
+    && one.rows.every((row, r) => row.every((_, column) => sameCell(r, column)));
 }
 
 // **A table is compared by its grid and never by its `raw`, and that is the whole

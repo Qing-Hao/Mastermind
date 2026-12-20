@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "2026.12.4",
+      "date": "2026-12-20",
+      "changes": [
+        {
+          "title": "Undo in a table with a Total row",
+          "text": "Ctrl+Z takes back a table cell edit after you have clicked into another cell or block. Before, an edit in any table with a Total row could no longer be taken back once you moved on and the sum was saved."
+        }
+      ]
+    },
+    {
       "version": "2026.12.3",
       "date": "2026-12-13",
       "changes": [
