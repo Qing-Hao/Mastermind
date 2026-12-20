@@ -5015,8 +5015,10 @@ async function runSprintCommit(index, text) {
   }
 
   // Below here the block is changing, so this is the boundary -- above it the two
-  // early returns leave the file exactly as it was.
-  pushSprintUndo();
+  // early returns leave the file exactly as it was. Pending until the split lands
+  // -- see `landSprintUndo`.
+  const entry = pushSprintUndo();
+  if (entry) entry.pending = true;
 
   let fresh;
   try {
@@ -5025,6 +5027,7 @@ async function runSprintCommit(index, text) {
       body: JSON.stringify({ text }),
     })).blocks;
   } catch (failure) {
+    if (entry) dropSprintUndo(entry);
     // Keep what was typed on screen and say why it did not take. Throwing the
     // text away because a localhost fetch failed would be the worse bug.
     sprint.editing = index;
@@ -5044,8 +5047,10 @@ async function runSprintCommit(index, text) {
   // `gap` is document structure, not block content: whatever the edit turned
   // into, what separated this block from the next one still separates them.
   if (fresh.length) fresh[fresh.length - 1].gap = original.gap;
+  const pre = undoBlocks(sprint.blocks);
   sprint.blocks.splice(index, 1, ...fresh);
   sprint.blocks.forEach((block, position) => { block.index = position; });
+  if (entry) landSprintUndo(entry, pre, undoBlocks(sprint.blocks));
 
   // The person may already be in the next block: the click that opened it is what
   // blurred this one, and it landed while the split was in the air. Their caret is
@@ -5982,11 +5987,52 @@ function pushSprintUndo() {
   if (sprint.number === null) return;
   if (sprintUndo.key !== sprint.number) clearSprintUndo(sprint.number);
   sealSprintUndo();
-  sprintUndo.done.push({ before: undoBlocks(sprint.blocks), after: null });
+  const entry = { before: undoBlocks(sprint.blocks), after: null };
+  sprintUndo.done.push(entry);
   if (sprintUndo.done.length > SPRINT_UNDO_LIMIT) sprintUndo.done.shift();
   // A redo only means something against the document an undo left behind. A fresh
   // edit is a different document, so what was undone is not coming back.
   sprintUndo.undone.length = 0;
+  return entry;
+}
+
+// **A block's commit opens its entry before the split and changes the blocks
+// after it**, and the click that blurred the block lands in between: entering a
+// cell pushed its own boundary while the split was in the air. That sealed the
+// commit's entry before anything had changed, so it was dropped as empty -- and
+// the cell's entry, opened on the pre-edit document, then took the paragraph back
+// with the cell. One `Ctrl+Z` undid two edits. Found by driving the real page.
+//
+// So a commit's entry is `pending` until its blocks land: a seal leaves it open,
+// and landing closes it on exactly the run the commit replaced, then carries that
+// run into every entry opened above it, so theirs no longer remembers the block
+// before this edit.
+function landSprintUndo(entry, pre, post) {
+  entry.pending = false;
+  const at = sprintUndo.done.indexOf(entry);
+  if (at < 0) return;
+  const { head, was, now } = undoRun(pre, post);
+  const carry = (blocks) => (blocks && blocks.length === pre.length
+    ? blocks.slice(0, head).concat(now, blocks.slice(head + was.length))
+    : blocks);
+  entry.after = carry(entry.before);
+  // The document changed length in the air, so positions no longer line up. Left
+  // open on top it seals as before; under a newer entry it can never be sealed.
+  if (entry.after === entry.before) {
+    entry.after = null;
+    if (at !== sprintUndo.done.length - 1) dropSprintUndo(entry);
+  }
+  for (const later of sprintUndo.done.slice(at + 1)) {
+    later.before = carry(later.before);
+    later.after = carry(later.after);
+  }
+}
+
+// A commit that never landed changed nothing, so its entry goes -- wherever it is
+// in the stack, because a cell may have been entered above it meanwhile.
+function dropSprintUndo(entry) {
+  const at = sprintUndo.done.indexOf(entry);
+  if (at >= 0) sprintUndo.done.splice(at, 1);
 }
 
 // Close the open entry against the document as it stands. **Every path that
@@ -5998,7 +6044,7 @@ function pushSprintUndo() {
 // `Ctrl+Z` that appears to do nothing.
 function sealSprintUndo() {
   const open = sprintUndo.done[sprintUndo.done.length - 1];
-  if (!open || open.after) return;
+  if (!open || open.after || open.pending) return;
   open.after = undoBlocks(state.sprint.blocks);
   if (sameUndoDocument(open.before, open.after)) sprintUndo.done.pop();
 }
@@ -6078,6 +6124,11 @@ function undoSprintEdit() {
   sealSprintUndo();
   let stale = 0;
   while (sprintUndo.done.length) {
+    // A block still being split has no second half to go back from yet.
+    if (sprintUndo.done.some((entry) => entry.pending)) {
+      showToast("That edit is still being written. Try again in a moment.");
+      return;
+    }
     const entry = sprintUndo.done.pop();
     if (restoreSprintUndo(entry, "undo")) {
       sprintUndo.undone.push(entry);

@@ -7,6 +7,10 @@
         {
           "title": "Undo in a table with a Total row",
           "text": "Ctrl+Z takes back a table cell edit after you have clicked into another cell or block. Before, an edit in any table with a Total row could no longer be taken back once you moved on and the sum was saved."
+        },
+        {
+          "title": "One Ctrl+Z, one edit",
+          "text": "Editing a paragraph and then typing in a table cell are two edits to take back, one Ctrl+Z each. Before, a single Ctrl+Z took back both."
         }
       ]
     },

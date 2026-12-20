@@ -139,6 +139,7 @@ function load() {
     totalRow, columnTotal, totalMenuItems, addTotalRow, moveGridRow, editSprintCell,
     isShortCell, sprintOutline,
     goalBoxes, composeGoal, carryGoalTyping, keepGoalDraft, applyGoalDraft,
+    commitSprintBlock,
   };`;
 
   vm.runInContext(
@@ -146,7 +147,7 @@ function load() {
     context,
     { filename: "sprint-frontend.js" },
   );
-  return { probe: context.probe, listeners };
+  return { probe: context.probe, listeners, context };
 }
 
 // --- the checks ---------------------------------------------------------------
@@ -165,8 +166,8 @@ const CAPACITY = {
   rows: [["@qh", "10", "on leave"], ["@sam", "8", ""]],
 };
 
-function run() {
-  const { probe, listeners } = load();
+async function run() {
+  const { probe, listeners, context } = load();
   const { state } = probe;
   state.sprint.number = 7;
 
@@ -534,6 +535,36 @@ function run() {
       document3().map((b, i) => (i === 0 ? { ...b, raw: "one, edited" } : b)),
     )).was.length === 1);
 
+  // **A paragraph edit and the cell clicked into next undid as one** (2026-12-20).
+  // A block commits on blur and is split by the server before its blocks change,
+  // and the click that blurred it enters the cell while that split is in the air.
+  // The cell's boundary sealed the commit's entry before anything had changed, so
+  // it was dropped -- and the cell's entry, opened on the document before the
+  // paragraph landed, took both back at once. Driven here in that order: the
+  // split is answered only after the cell has been entered.
+  reset();
+  let answerSplit = null;
+  context.fetch = () => new Promise((resolve) => { answerSplit = resolve; });
+  const committed = probe.commitSprintBlock(0, "one, edited");
+  probe.pushSprintUndo();                    // the click lands in a cell
+  answerSplit({
+    ok: true,
+    status: 200,
+    json: async () => ({ blocks: [{ type: "paragraph", raw: "one, edited", gap: "\n\n", html: "" }] }),
+  });
+  await committed;
+  context.fetch = () => Promise.reject(new Error("lock_check makes no requests"));
+  liveGrid().rows[1][0] = "@ada";            // typed in the cell
+  probe.pushSprintUndo();                    // and clicked away
+  probe.undoSprintEdit();
+  check("one Ctrl+Z after a paragraph and then a cell takes back only the cell",
+    liveGrid().rows[1][0] === "@sam" && state.sprint.blocks[0].raw === "one, edited",
+    `cell "${liveGrid().rows[1][0]}", paragraph "${state.sprint.blocks[0].raw}"`);
+  probe.undoSprintEdit();
+  check("and the second takes back the paragraph",
+    state.sprint.blocks[0].raw === "one" && liveGrid().rows[1][0] === "@sam",
+    `cell "${liveGrid().rows[1][0]}", paragraph "${state.sprint.blocks[0].raw}"`);
+
   // --- a Total row ------------------------------------------------------------
   //
   // Drawn, never typed, and never sent as an edit when only its sum moved. The
@@ -728,8 +759,9 @@ function run() {
       && probe.composeGoal(flattened).includes("ship it"), probe.composeGoal(flattened));
 }
 
+async function main() {
 try {
-  run();
+  await run();
 } catch (failure) {
   console.error(`threw while checking: ${failure.stack}`);
   process.exit(1);
@@ -746,3 +778,6 @@ if (failures === 0) {
 console.log("");
 console.log(`${failures} check${failures === 1 ? "" : "s"} failed.`);
 process.exit(1);
+}
+
+main();
