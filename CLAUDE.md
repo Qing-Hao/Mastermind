@@ -185,11 +185,14 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    The "move the later items too?" banner (PROMPT.md amendment 12) is the same
    footing: it lists every date it would write and moves nothing until Move.
 2. **Write-time refusals are for malformed data only, never for scheduling
-   opinions.** There are exactly three: a dependency cycle (409), a sprint file
-   overlapping one on disk (409), and — *added 2026-12-08, PROMPT.md amendment
-   15* — a committed date moved without a reason (422 `needs_reason`). Each
-   refuses to *write* something missing or bad; none repairs something good, and
-   the third accepts any date at all once the sentence is there.
+   opinions.** There are exactly four: a dependency cycle (409), a sprint file
+   overlapping one on disk (409), — *added 2026-12-08, PROMPT.md amendment
+   15* — a committed date moved without a reason (422 `needs_reason`), and —
+   *added 2026-12-20, amendment 18* — a project ended without its words (422:
+   finished with no summary, or closed with no cause or sentence; 200 characters
+   at most). Each refuses to *write* something missing or bad; none repairs
+   something good, the third accepts any date at all once the sentence is there,
+   and the fourth accepts any words at all.
 3. **Weeks and points are entered independently.** Neither derives the other.
 4. **Deliverables are planning units, not tasks.** Name + description + a `done`
    tick. No estimate, no assignee, no dates, no history. Charts may *draw* the
@@ -197,7 +200,10 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    intermediate state, push back — an enum is where this becomes the tracker the
    brief forbids.
 5. **Promotion is a write, never an inference.** An idea stays an idea until
-   someone presses the button.
+   someone presses the button. **So is finishing** *(2026-12-20, amendment 18)*: every
+   checkpoint reached reads "ready to finish", and a project is `done` only when
+   someone marks it finished, with a line on what was delivered, or closes it
+   without finishing, with a cause.
 
    **`kind` is a label of the same family as `tier`** *(added 2026-09-03)* —
    `research`, `new`, `enhancement`, `feature`, `fix`, `migration`, `''` are
@@ -366,6 +372,29 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    who moved a date stays on each line, the sum by person is refused;
    **nothing derives from a cause, a highlight or a tick**; a highlight is not a
    rule or a stage and cannot be dismissed.
+
+   **Changed 2026-12-20 — a project is finished by a person, and the Plan reads
+   for one person.**
+   - Every checkpoint reached now reads **`ready`** ("Ready to finish"), no
+     longer `done`.
+   - Only **Mark finished** (a required summary of what was delivered, at most
+     200 characters) or **Close without finishing** (amendment 17's cause plus
+     a sentence, at most 200 characters) stores `done`. How it ended is in
+     `project.end_*`, which travels in the export.
+   - A one-time migration keeps every project that read `done` before reading
+     `done`, as plain "Done" with no words.
+   - The year review's Delivered counts finished projects only.
+   - The Plan's **person filter** shows what one person owns and what they
+     have open sprint rows on, marked apart. This overturns amendment 10's "no
+     filter by owner".
+
+   PROMPT.md amendment 18. The lines:
+   - **The button reads no deliverable tick** (non-negotiable 4).
+   - **Nothing else derives from `end_*`.**
+   - **No per-person total and no saved person**: the person is in the link
+     only.
+   - **"Works on" is read from the sprint files each time**, and never
+     stored.
 
    **A readout is not a notification, and the difference is memory.** The overdue
    bell (`GET /api/late`) counts what is past its date, derived on read from the
