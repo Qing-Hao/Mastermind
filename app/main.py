@@ -118,6 +118,23 @@ from app.validation import (
     end_problem,
     end_on_write,
     end_writes,
+    carry_row,
+    deliverable_choices,
+    deliverable_groups,
+    due_soon,
+    link_split,
+    phase_due,
+    rows_into_table,
+    sprint_capacity,
+    sprint_day,
+    sprint_goal,
+    sprint_mode,
+    sprint_rows,
+    touched_phases,
+    SPRINT_PIC_COLUMNS,
+    SPRINT_POINTS_COLUMNS,
+    SPRINT_PRIORITY_COLUMNS,
+    SPRINT_TASK_COLUMNS,
 )
 
 # At import rather than in `lifespan`, so anything reading the environment during
@@ -1121,11 +1138,25 @@ class DependencyIn(BaseModel):
     successor_project_id: int
 
 
+class CarryIn(BaseModel):
+    # One unfinished row of the sprint being carried from, by where it sits and
+    # the task it believes is there -- a position alone would copy whatever row
+    # moved into that place since the dialog was drawn.
+    block: int
+    row: int
+    task: str = ""
+
+
 class SprintIn(BaseModel):
     # The fortnight the file is for. Its number is **not** here: the server
     # derives it from what is already on disk, so nothing a request says can
     # name a path. Empty means the fortnight containing today.
     start: str = ""
+    # PROMPT.md amendment 19: rows of an earlier sprint to copy into the new
+    # file. Both empty is the old behaviour exactly. The earlier file is read,
+    # never written.
+    carry_from: int | None = None
+    carry: list[CarryIn] = []
 
 
 class SprintSave(BaseModel):
@@ -2490,12 +2521,17 @@ def add_sprint(body: SprintIn):
             detail=f"No sprint template at {SPRINT_TEMPLATE}.",
         )
 
+    text = fill_sprint_heading(template, number, window)
+    carried = 0
+    if body.carry_from is not None and body.carry:
+        text, carried = carried_into(text, body.carry_from, body.carry)
+
     os.makedirs(SPRINTS_DIR, exist_ok=True)
     try:
         # "x" rather than a prior existence check: the guard and the write are
         # then the same operation, so nothing can slip in between them.
         with open(path, "x", encoding="utf-8", newline="") as handle:
-            handle.write(fill_sprint_heading(template, number, window))
+            handle.write(text)
     except FileExistsError:
         raise HTTPException(
             status_code=409,
@@ -2510,6 +2546,7 @@ def add_sprint(body: SprintIn):
         "name": name,
         "path": f"{os.path.basename(SPRINTS_DIR)}/{name}",
         "window": window,
+        "carried": carried,
     }
 
 
@@ -3784,6 +3821,180 @@ def read_sprint_links(number: int):
     """
     path = found_sprint(number)
     return resolved_links(read_sprint_file(path))
+
+
+# --- the Sprint page (PROMPT.md amendment 19) ----------------------------------
+#
+# The calm front end's Sprint page reads one file and the plan, and the rules it
+# draws are `validation.py`'s: which rows are linked, what is almost due, what is
+# at risk, whose days are free. This is assembly only. Nothing here is stored,
+# and the one write it adds -- copying unfinished rows into a new file -- reads
+# the earlier file and never writes to it.
+
+
+def sprint_page_tables(text):
+    """Every table of a sprint file, in the shape `validation.sprint_rows` reads.
+
+    Each row's deliverable references (`D` only: a checkpoint reference does not
+    make a row linked), its task cell with references taken out, and whether a
+    reference sits in the task cell at all -- a copy moves one parked elsewhere
+    into it.
+    """
+    tables = []
+    for one in review_tables(text):
+        table = one["table"]
+        task_at = next((at for at, name in enumerate(one["head"]) if name in SPRINT_TASK_COLUMNS), 0)
+        refs, labels, in_task = [], [], []
+        for row in table["rows"]:
+            ids = []
+            for (kind, one_id), _ in row_references(row):
+                if kind == "D" and one_id not in ids:
+                    ids.append(one_id)
+            refs.append(ids)
+            cell = row[task_at] if task_at < len(row) else ""
+            labels.append(" ".join(DELIVERABLE_REF.sub("", cell).split()))
+            in_task.append(any(_ref_key(found)[0] == "D" for found in DELIVERABLE_REF.finditer(cell)))
+        tables.append({"block": one["block"], "head": one["head"], "head_raw": list(table["head"]),
+                       "rows": table["rows"], "total": one["total"], "refs": refs,
+                       "labels": labels, "ref_in_task": in_task})
+    return tables
+
+
+def planned_deliverables():
+    """Every deliverable some row or line of some sprint file references."""
+    found = set()
+    for _, name in sprint_files(SPRINTS_DIR):
+        try:
+            text = read_sprint_file(os.path.join(SPRINTS_DIR, name))
+        except (OSError, UnicodeDecodeError):
+            continue
+        found.update(one["id"] for one in sprint_task_refs(text) if one["kind"] == "D")
+    return found
+
+
+def carried_into(text, number, picked):
+    """`text` with the picked unfinished rows of sprint `number` copied into it.
+
+    The rows land in the new file's first task table -- one with a task, PIC, SP
+    and Status column -- filling the template's blank rows first. Each picked row
+    must still be where the dialog saw it, with the same task, and not done; any
+    that is not refuses the whole create (409) rather than copying the wrong
+    row. **The earlier file is only read.**
+    """
+    source = read_sprint_file(found_sprint(number))
+    tables = sprint_page_tables(source)
+    rows = sprint_rows(tables)
+    by_place = {(row["block"], row["row"]): row for row in rows}
+    in_task = {(table["block"], at): flag for table in tables
+               for at, flag in enumerate(table["ref_in_task"])}
+    copies = []
+    for one in picked:
+        row = by_place.get((one.block, one.row))
+        if row is None or (one.task and row["task"] != one.task.strip()):
+            raise HTTPException(status_code=409, detail=(
+                f"Sprint {number} changed since its rows were listed. Nothing was created."))
+        if row["state"] == "done":
+            raise HTTPException(status_code=409, detail=(
+                f"“{row['task']}” is done in sprint {number} now. Nothing was created."))
+        copies.append(carry_row(row, in_task.get((one.block, one.row), False)))
+
+    blocks = split_blocks(text)
+    for one in review_tables(text):
+        head = one["head"]
+
+        def at(names):
+            return next((index for index, name in enumerate(head) if name in names), -1)
+
+        positions = {"task": at(SPRINT_TASK_COLUMNS), "pic": at(SPRINT_PIC_COLUMNS),
+                     "sp": at(SPRINT_POINTS_COLUMNS), "priority": at(SPRINT_PRIORITY_COLUMNS),
+                     "status": at(("status",))}
+        if min(positions["task"], positions["pic"], positions["sp"], positions["status"]) < 0:
+            continue
+        index = one["block"]
+        table = rows_into_table(one["table"], positions, copies)
+        spliced, _ = splice_blocks(text, index, [blocks[index]["raw"]],
+                                   [{"raw": serialise_table(table), "gap": blocks[index]["gap"]}])
+        return spliced, len(copies)
+
+    # A template with no task table: the rows go in one of their own at the end.
+    table = rows_into_table({"head": ["Task", "PIC", "SP", "Priority", "Status"], "align": [], "rows": []},
+                            {"task": 0, "pic": 1, "sp": 2, "priority": 3, "status": 4}, copies)
+    ending = "" if text.endswith("\n") else "\n"
+    return f"{text}{ending}\n{serialise_table(table)}\n", len(copies)
+
+
+@app.get("/api/sprints/{number}/page")
+def read_sprint_page(number: int):
+    """The Sprint page's whole read: one file's rows, and the plan around them.
+
+    Derived on read and stored nowhere, the `/api/late` genus. `mode` is today
+    against the file's own dates. `carry` is this file's unfinished rows, which
+    the New sprint dialog offers when this is the latest file.
+    """
+    path = found_sprint(number)
+    text = read_sprint_file(path)
+    today = date.today()
+    window = sprint_window_from_heading(text.partition("\n")[0])
+    tables = sprint_page_tables(text)
+    rows = sprint_rows(tables)
+
+    projects = {one["id"]: one for one in db.list_projects()}
+    live = {pid for pid, one in projects.items() if one.get("stage") not in (STAGE_IDEA, STAGE_DONE)}
+    phases = {}
+    for one in db.list_all_phases():
+        phases[one["id"]] = {
+            "id": one["id"], "name": one["name"], "project_id": one["project_id"],
+            "project_name": projects.get(one["project_id"], {}).get("name", ""),
+            "status": one.get("status", ""), "start": as_optional_date(one.get("start_date")),
+            "due": phase_due(one), "slip": phase_variance(one)["slip"],
+        }
+    deliverables = []
+    for one in deliverable_index().values():
+        phase = phases.get(one["phase_id"], {})
+        deliverables.append({**one, "done": bool(one["done"]), "phase_name": phase.get("name", ""),
+                             "project_name": phase.get("project_name", "")})
+    milestones = [{**one, "achieved": bool(one["achieved"]),
+                   "project_name": projects.get(one["project_id"], {}).get("name", "")}
+                  for rows_of in db.milestones_by_project().values() for one in rows_of
+                  if one["project_id"] in live]
+    planned = planned_deliverables()
+    by_id = {one["id"]: one for one in deliverables}
+    info = {one["id"]: {"name": one["name"], "phase_name": one["phase_name"],
+                        "project_id": one["project_id"],
+                        "due": phases.get(one["phase_id"], {}).get("due")}
+            for one in deliverables}
+    page = {
+        "number": number, "name": os.path.basename(path), "mtime": os.path.getmtime(path),
+        "window": window, "today": today.isoformat(),
+        "goal": sprint_goal([block["raw"] for block in split_blocks(text)]),
+        "tables": [{"block": one["block"], "head": one["head_raw"]} for one in tables],
+        "rows": rows,
+        "split": link_split(rows),
+        "capacity": sprint_capacity(tables, rows),
+        "choices": deliverable_choices(
+            [one for one in deliverables if one["project_id"] in live],
+            {pid: one["due"] for pid, one in phases.items()}, planned, today),
+        "carry": [row for row in rows if row["state"] != "done"],
+        "mode": None, "day": 0, "days": 0,
+        "due_soon": {"phases": [], "checkpoints": []}, "touches": [],
+        "groups": deliverable_groups(rows, info, window or {"end": today}),
+    }
+    for row in page["carry"]:
+        found = info.get(row["ref"]) if row["ref"] is not None else None
+        row["due"] = found["due"].isoformat() if found and found["due"] else ""
+    if window:
+        page["mode"] = sprint_mode(window, today)
+        page["day"], page["days"] = sprint_day(window, today)
+        live_phases = [one for one in phases.values() if one["project_id"] in live]
+        page["due_soon"] = due_soon(window, live_phases,
+                                    [one for one in deliverables if one["project_id"] in live],
+                                    milestones, planned, today)
+        linked_phases = {by_id[row["ref"]]["phase_id"] for row in rows
+                         if row["ref"] is not None and row["ref"] in by_id}
+        page["touches"] = touched_phases(
+            window, [one for one in phases.values()
+                     if one["project_id"] in live or one["id"] in linked_phases], linked_phases)
+    return page
 
 
 @app.put("/api/sprints/{number}")

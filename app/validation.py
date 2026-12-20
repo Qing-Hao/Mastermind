@@ -2686,3 +2686,428 @@ def days_moved(field, old, new):
     if before and after:
         return (after - before).days
     return None
+
+
+# --- the Sprint page (PROMPT.md amendment 19) ---------------------------------
+#
+# Two readouts over **one** sprint file and one user-triggered copy between
+# files. Everything here is pure: the route reads the file and the plan and
+# hands them in, already split into tables. Nothing reads a heading for meaning
+# -- only the first line of a sprint file does -- and nothing here writes a
+# date, a status or a tick. The deliverable tick is read only to leave finished
+# deliverables out of a picker and a reminder, never to decide "at risk".
+#
+# The linked/extra bar adds `SP` cells inside one file: the Total row's genus
+# (amendment 11) split in two. Never across files, never per person, and nothing
+# plans from it.
+
+SPRINT_PLANNING = "planning"
+SPRINT_DURING = "during"
+SPRINT_ENDED = "ended"
+# A checkpoint this close after a sprint ends is close enough to plan for in it.
+DUE_SOON_AFTER_DAYS = 7
+# What a copied row's Status cell is reset to: the template's own first state.
+CARRY_STATUS = "Not Started"
+NOT_STARTED_WORDS = ("", "not started", "to do", "todo")
+SPRINT_GOAL_LABEL = "sprint goal"
+SPRINT_TASK_COLUMNS = ("task", "work")
+SPRINT_PIC_COLUMNS = ("pic", "pics", "owner", "owners", "assignee", "assignees")
+SPRINT_POINTS_COLUMNS = ("sp", "points", "story points")
+SPRINT_PRIORITY_COLUMNS = ("priority", "commitment")
+CAPACITY_PERSON = "person"
+CAPACITY_DAYS = "available days"
+CAPACITY_LEAVE = ("leave / holiday", "leave", "holiday")
+
+
+def weekdays_between(first, last):
+    """Monday-to-Friday days from `first` to `last`, both counted. 0 if reversed."""
+    first, last = as_date(first), as_date(last)
+    count = 0
+    day = first
+    while day <= last:
+        if day.weekday() < 5:
+            count += 1
+        day += timedelta(days=1)
+    return count
+
+
+def sprint_mode(window, today):
+    """`planning` before the first day, `during` until the handover day, then `ended`.
+
+    The window's `end` is the day the next sprint begins (see `sprint_window`),
+    so on that day this one has ended and the next one is running.
+    """
+    start, end = as_date(window["start"]), as_date(window["end"])
+    today = as_date(today)
+    if today < start:
+        return SPRINT_PLANNING
+    if today < end:
+        return SPRINT_DURING
+    return SPRINT_ENDED
+
+
+def sprint_day(window, today):
+    """`(day, length)` in working days: which day of the sprint today is, of how many.
+
+    The handover day is the next sprint's first, so it is not counted here.
+    Before the sprint starts the day is 0; after it ends it is the length.
+    """
+    start, end = as_date(window["start"]), as_date(window["end"])
+    last = end - timedelta(days=1)
+    length = weekdays_between(start, last)
+    today = as_date(today)
+    if today < start:
+        return 0, length
+    return weekdays_between(start, min(today, last)), length
+
+
+def _column(head, names):
+    """Position of the first header in `names`, or -1. `head` is already matched."""
+    return next((at for at, name in enumerate(head) if name in names), -1)
+
+
+def _cell(row, at):
+    return row[at].strip() if 0 <= at < len(row) else ""
+
+
+def sprint_rows(tables):
+    """Every task row of one sprint file, read for the Sprint page.
+
+    `tables` is one entry per table in file order: `block`, `head` (matched with
+    `column_name`), `rows` (cells as written), `total` (the Total row's index or
+    None), `labels` (each row's task cell with references taken out) and `refs`
+    (each row's deliverable ids, reading order). A task table is one with a PIC
+    column, the year review's rule, so the capacity and carry-over tables stay
+    out. A row whose task cell is empty is a prompt nobody filled in.
+
+    **Linked** is a row naming a deliverable anywhere in it; every other row is
+    **extra**, in whichever table it sits.
+    """
+    found = []
+    for table in tables:
+        head = table["head"]
+        pic_at = _column(head, SPRINT_PIC_COLUMNS)
+        if pic_at < 0:
+            continue
+        task_at = _column(head, SPRINT_TASK_COLUMNS)
+        if task_at < 0:
+            task_at = 0
+        points_at = _column(head, SPRINT_POINTS_COLUMNS)
+        status_at = _column(head, ("status",))
+        priority_at = _column(head, SPRINT_PRIORITY_COLUMNS)
+        for number, row in enumerate(table["rows"]):
+            if number == table.get("total") or not _cell(row, task_at):
+                continue
+            refs = list(table["refs"][number]) if number < len(table["refs"]) else []
+            label = table["labels"][number] if number < len(table["labels"]) else _cell(row, task_at)
+            status = _cell(row, status_at)
+            found.append({
+                "block": table["block"], "row": number,
+                "task_at": task_at, "pic_at": pic_at, "points_at": points_at,
+                "status_at": status_at, "priority_at": priority_at,
+                "task": label or _cell(row, task_at), "task_raw": _cell(row, task_at),
+                "pic": _cell(row, pic_at),
+                "sp": parse_points(_cell(row, points_at)), "sp_raw": _cell(row, points_at),
+                "priority": _cell(row, priority_at), "status": status,
+                "state": task_state(status),
+                "not_started": normalised_status(status) in NOT_STARTED_WORDS,
+                "ref": refs[0] if refs else None, "refs": refs,
+                "linked": bool(refs),
+            })
+    return found
+
+
+def link_split(rows):
+    """SP toward deliverables against SP of extra work, inside one file. Not a capacity."""
+    linked = sum(row["sp"] or 0 for row in rows if row["linked"])
+    extra = sum(row["sp"] or 0 for row in rows if not row["linked"])
+    done = sum(row["sp"] or 0 for row in rows if row["state"] == TASK_DONE)
+    return {
+        "linked_sp": _tidy(linked), "extra_sp": _tidy(extra),
+        "linked_rows": sum(1 for row in rows if row["linked"]),
+        "extra_rows": sum(1 for row in rows if not row["linked"]),
+        "sp": _tidy(linked + extra), "sp_done": _tidy(done),
+    }
+
+
+def _tidy(number):
+    """3.0 reads 3; 2.5 stays 2.5."""
+    return int(number) if float(number).is_integer() else round(number, 2)
+
+
+def _due_key(due):
+    return (due is None, due or date.max)
+
+
+def deliverable_choices(deliverables, phase_due, planned_ids, today):
+    """The link-first picker: deliverables not ticked done, soonest phase end first.
+
+    `deliverables` carry `id`, `name`, `done`, `phase_id`, `sort_order` and the
+    names to show; `phase_due` maps a phase id to the day it is due (None while
+    undated, which sorts last); `planned_ids` is every deliverable some sprint
+    row references, in any file. Each choice says how far off its phase ends and
+    whether it is planned yet -- the due note the requester asked for.
+    """
+    today = as_date(today)
+    out = []
+    for one in deliverables:
+        if one.get("done"):
+            continue
+        due = phase_due.get(one["phase_id"])
+        out.append({
+            "id": one["id"], "name": one["name"],
+            "phase_id": one["phase_id"], "phase_name": one.get("phase_name", ""),
+            "project_id": one.get("project_id"), "project_name": one.get("project_name", ""),
+            "due": due.isoformat() if due else "",
+            "days": (due - today).days if due else None,
+            "planned": one["id"] in planned_ids,
+            "_key": (_due_key(due), one["phase_id"], one.get("sort_order", 0), one["id"]),
+        })
+    out.sort(key=lambda one: one["_key"])
+    for one in out:
+        del one["_key"]
+    return out
+
+
+def due_soon(window, phases, deliverables, milestones, planned_ids, today):
+    """What is almost up, beside a sprint that has not started. A reminder, no more.
+
+    Phases not done whose due day falls on or before the sprint's end -- one
+    already past is the most urgent of them, so it stays -- each with its
+    deliverables that are not ticked and that no sprint row references. And the
+    checkpoints not reached that fall due from the sprint's first day to a week
+    after its end. `phases` carry `due` as a date; the caller has left out ideas
+    and finished projects. Raises no priority and adds nothing by itself.
+    """
+    start, end = as_date(window["start"]), as_date(window["end"])
+    today = as_date(today)
+    found = []
+    for phase in phases:
+        due = phase.get("due")
+        if phase.get("status") == "done" or due is None or due > end:
+            continue
+        mine = [one for one in deliverables
+                if one["phase_id"] == phase["id"] and not one.get("done")]
+        found.append({
+            "id": phase["id"], "name": phase["name"],
+            "project_id": phase.get("project_id"), "project_name": phase.get("project_name", ""),
+            "due": due.isoformat(), "days": (due - today).days,
+            "open": len(mine),
+            "unplanned": [{"id": one["id"], "name": one["name"]}
+                          for one in mine if one["id"] not in planned_ids],
+        })
+    found.sort(key=lambda one: (one["due"], one["id"]))
+    last = end + timedelta(days=DUE_SOON_AFTER_DAYS)
+    checkpoints = []
+    for one in milestones:
+        target = as_optional_date(one.get("target_date"))
+        if one.get("achieved") or target is None or not (start <= target <= last):
+            continue
+        checkpoints.append({
+            "id": one["id"], "name": one["name"],
+            "project_id": one.get("project_id"), "project_name": one.get("project_name", ""),
+            "target": target.isoformat(), "after_end": (target - end).days,
+        })
+    checkpoints.sort(key=lambda one: (one["target"], one["id"]))
+    return {"phases": found, "checkpoints": checkpoints}
+
+
+def touched_phases(window, phases, referenced_phase_ids):
+    """The phases a sprint touches: those its rows link to, and those running in it.
+
+    `phases` carry `start` and `due` as dates (either may be None) and `slip`,
+    the days the plan has moved past its first promise (None when there is
+    none). A phase finished and not linked from the file is left out.
+    """
+    start, end = as_date(window["start"]), as_date(window["end"])
+    out = []
+    for phase in phases:
+        linked = phase["id"] in referenced_phase_ids
+        running = (phase.get("status") != "done" and phase.get("start") is not None
+                   and phase.get("due") is not None
+                   and phase["start"] < end and phase["due"] >= start)
+        if not linked and not running:
+            continue
+        out.append({
+            "id": phase["id"], "name": phase["name"],
+            "project_id": phase.get("project_id"), "project_name": phase.get("project_name", ""),
+            "start": phase["start"].isoformat() if phase.get("start") else "",
+            "due": phase["due"].isoformat() if phase.get("due") else "",
+            "slip": phase.get("slip"), "linked": linked, "status": phase.get("status", ""),
+        })
+    out.sort(key=lambda one: (_due_key(as_optional_date(one["due"])), one["id"]))
+    return out
+
+
+def deliverable_groups(rows, deliverables, window):
+    """Rows grouped under the deliverable they reference, then the extra ones.
+
+    `deliverables` maps an id to `name`, `phase_name` and `due` (the phase's due
+    day, a date or None). A deliverable is **at risk** when its phase is due on
+    or before the sprint's end and one of its rows here is not done -- row
+    statuses and a date, never the deliverable's tick. A readout: it moves no
+    date and writes no status. A reference to nothing is grouped and named so,
+    never at risk.
+    """
+    end = as_date(window["end"])
+    groups, order = {}, []
+    extra = []
+    for at, row in enumerate(rows):
+        if not row["linked"]:
+            extra.append(at)
+            continue
+        if row["ref"] not in groups:
+            order.append(row["ref"])
+            groups[row["ref"]] = []
+        groups[row["ref"]].append(at)
+    out = []
+    for ref in order:
+        info = deliverables.get(ref)
+        ats = groups[ref]
+        open_rows = [at for at in ats if rows[at]["state"] != TASK_DONE]
+        due = info.get("due") if info else None
+        out.append({
+            "id": ref, "name": info["name"] if info else "",
+            "missing": info is None,
+            "phase_name": info.get("phase_name", "") if info else "",
+            "project_id": info.get("project_id") if info else None,
+            "due": due.isoformat() if due else "",
+            "rows": ats, "open": len(open_rows),
+            "not_started": sum(1 for at in open_rows if rows[at]["not_started"]),
+            "at_risk": bool(info and due and due <= end and open_rows),
+        })
+    return {"groups": out, "extra": extra,
+            "at_risk": sum(1 for one in out if one["at_risk"])}
+
+
+def _bare_name(text):
+    return " ".join(re.sub(r"[*_`@]", " ", str(text or "")).split()).lower()
+
+
+def names_person(cell, person):
+    """Whether a PIC cell names `person` -- `@Song Le`, `song le, @sam` -- as a whole name."""
+    name = _bare_name(person)
+    if not name:
+        return False
+    return re.search(r"(?<![\w])" + re.escape(name) + r"(?![\w])", _bare_name(cell)) is not None
+
+
+def sprint_capacity(tables, rows):
+    """Each person's available days, read from the file, beside their open rows' names.
+
+    The capacity table is the one with a `Person` and an `Available Days` column.
+    **No points per person**: the open rows are listed by name, and nothing is
+    summed or ranked.
+    """
+    found = []
+    for table in tables:
+        head = table["head"]
+        person_at, days_at = _column(head, (CAPACITY_PERSON,)), _column(head, (CAPACITY_DAYS,))
+        if person_at < 0 or days_at < 0:
+            continue
+        leave_at = _column(head, CAPACITY_LEAVE)
+        for row in table["rows"]:
+            person = _cell(row, person_at)
+            if not person or person.lower() == "total":
+                continue
+            found.append({
+                "person": person, "available": _cell(row, days_at), "leave": _cell(row, leave_at),
+                "open": [one["task"] for one in rows
+                         if one["state"] != TASK_DONE and names_person(one["pic"], person)],
+            })
+    return found
+
+
+def _bare_line(line):
+    text = re.sub(r"^\s*(?:>\s*)*(?:#+\s*|[-*+]\s+|\d+[.)]\s+)?", "", str(line or ""))
+    return " ".join(re.sub(r"[*_`]", "", text).split())
+
+
+def _is_label(bare):
+    return bool(bare) and bare.endswith(":")
+
+
+def sprint_goal(blocks):
+    """The sprint goal a file states, or ''. `blocks` is each block's raw text.
+
+    Read the way the editor reads a templated label: `**Sprint Goal:** text`
+    answers on its own line, and `**Sprint Goal:**` alone is answered by the
+    block under it -- unless that block is another label nobody filled in, or a
+    heading, in which case nobody wrote a goal.
+    """
+    for at, raw in enumerate(blocks):
+        lines = str(raw).splitlines()
+        for number, line in enumerate(lines):
+            found = re.match(r"^sprint goal\s*:\s*(.*)$", _bare_line(line), re.I)
+            if not found:
+                continue
+            if found.group(1).strip():
+                return found.group(1).strip()
+            nxt = next((one for one in lines[number + 1:] if one.strip()), None)
+            if nxt is None:
+                nxt_block = next((one for one in blocks[at + 1:] if str(one).strip()), "")
+                if str(nxt_block).lstrip().startswith(("#", "|")):
+                    return ""
+                filled = [one for one in str(nxt_block).splitlines() if one.strip()]
+                nxt = filled[0] if filled else ""
+            answer = _bare_line(nxt)
+            return "" if _is_label(answer) else answer
+    return ""
+
+
+def carry_row(row, ref_in_task):
+    """One unfinished row as it is copied in: task, PIC, SP, Priority and its link.
+
+    Status is reset to `Not Started`; every other cell starts empty. A reference
+    written outside the task cell is moved into it, so the copy keeps its link.
+    """
+    task = row["task_raw"]
+    if row.get("ref") is not None and not ref_in_task:
+        task = f"{task} [#D-{row['ref']}]"
+    return {"task": task, "pic": row["pic"], "sp": row["sp_raw"],
+            "priority": row["priority"], "status": CARRY_STATUS}
+
+
+def rows_into_table(table, positions, new_rows):
+    """`table` with `new_rows` written into it: blank rows first, then above the Total.
+
+    `positions` names the columns: `task`, `pic`, `sp`, `priority`, `status`
+    (-1 where the table has none). A blank row is one whose task, PIC and SP
+    cells are all empty -- the template's prompts -- and it keeps whatever else
+    it says, except that an empty value never overwrites a placeholder. Returns
+    a new table; the one passed in is not changed.
+    """
+    head = list(table.get("head", []))
+    rows = [list(row) for row in table.get("rows", [])]
+    width = max([len(head)] + [len(row) for row in rows])
+    total = None
+    if rows and rows[-1] and str(rows[-1][0]).strip().strip("*").strip().lower() == "total":
+        total = len(rows) - 1
+
+    def blank(row):
+        return all(not _cell(row, positions.get(key, -1))
+                   for key in ("task", "pic", "sp") if positions.get(key, -1) >= 0)
+
+    free = [at for at, row in enumerate(rows) if at != total and blank(row)]
+    for one in new_rows:
+        if free:
+            at = free.pop(0)
+            target = rows[at] + [""] * (width - len(rows[at]))
+        else:
+            at = None
+            target = [""] * width
+        for key in ("task", "pic", "sp", "priority", "status"):
+            column = positions.get(key, -1)
+            if column < 0:
+                continue
+            value = one.get(key, "")
+            if value or key in ("task", "pic", "sp"):
+                target[column] = value
+        if at is not None:
+            rows[at] = target
+        elif total is not None:
+            rows.insert(total, target)
+            total += 1
+        else:
+            rows.append(target)
+    return {**table, "head": head, "rows": rows}

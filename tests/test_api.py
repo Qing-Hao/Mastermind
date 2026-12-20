@@ -7820,3 +7820,113 @@ def test_the_calm_front_end_is_gated_like_the_shell(client, realm):
     page = client.get("/calm", follow_redirects=False)
     assert page.status_code == 303
     assert page.headers["location"].startswith("/auth/signin")
+
+
+# --- the Sprint page (PROMPT.md amendment 19) ----------------------------------
+
+TEMPLATE_BLANK_ROW = ("|           |     |          |     | HIGH / MEDIUM / LOW "
+                      "| Not Started |                      |        |\n")
+
+
+def sprint_page_plan(client):
+    """A committed project with a phase due inside the sprint below, two deliverables."""
+    today = date.today()
+    project = make_project(client, "Search", (today - timedelta(days=30)).isoformat())
+    client.put(f"/api/projects/{project['id']}", json={"stage": "planned"})
+    phase = make_phase(client, project["id"], "Index", (today - timedelta(days=14)).isoformat(), 3, 5)
+    backfill = client.post(f"/api/phases/{phase['id']}/deliverables", json={"name": "Backfill"}).json()
+    reindex = client.post(f"/api/phases/{phase['id']}/deliverables", json={"name": "Reindex"}).json()
+    return project, phase, backfill, reindex
+
+
+def write_rows(client, number, rows, goal=None):
+    found = client.get(f"/api/sprints/{number}").json()
+    text = found["text"]
+    for row in rows:
+        text = text.replace(TEMPLATE_BLANK_ROW, row + "\n", 1)
+    if goal:
+        text = text.replace("**Sprint Goal:**", f"**Sprint Goal:** {goal}", 1)
+    text = text.replace("| @QingHao  |                |", "| @sam      | 6              |")
+    response = client.put(f"/api/sprints/{number}", json={"text": text, "mtime": found["mtime"]})
+    assert response.status_code == 200, response.text
+
+
+def test_the_sprint_page_reads_links_risk_goal_and_capacity_from_one_file(client, sprints):
+    _, _, backfill, reindex = sprint_page_plan(client)
+    sprint = start_sprint(client, (date.today() - timedelta(days=2)).isoformat())
+    write_rows(client, sprint["number"], [
+        f"| Backfill [#D-{backfill['id']}] | @sam | | 3 | HIGH | Development | | |",
+        "| Flaky test | @sam | | 2 | LOW | Done | | |",
+    ], goal="Search beta in ten teams")
+    page = client.get(f"/api/sprints/{sprint['number']}/page").json()
+    assert page["mode"] == "during" and page["goal"] == "Search beta in ten teams"
+    assert page["split"]["linked_sp"] == 3 and page["split"]["extra_sp"] == 2
+    assert [(row["task"], row["linked"]) for row in page["rows"]] == [("Backfill", True), ("Flaky test", False)]
+    group = page["groups"]["groups"][0]
+    assert group["id"] == backfill["id"] and group["at_risk"]
+    assert page["capacity"][0] == {"person": "@sam", "available": "6", "leave": "", "open": ["Backfill"]}
+    # The picker: open deliverables, the unplanned one says so.
+    assert {(one["id"], one["planned"]) for one in page["choices"]} == {(backfill["id"], True), (reindex["id"], False)}
+    assert [row["task"] for row in page["carry"]] == ["Backfill"]
+
+
+def test_due_soon_names_the_unplanned_deliverable_of_a_phase_ending_in_the_sprint(client, sprints):
+    _, phase, backfill, reindex = sprint_page_plan(client)
+    sprint = start_sprint(client, (date.today() + timedelta(days=1)).isoformat())
+    write_rows(client, sprint["number"], [f"| Backfill D-{backfill['id']} | @sam | | 3 | | | | |"])
+    page = client.get(f"/api/sprints/{sprint['number']}/page").json()
+    assert page["mode"] == "planning"
+    found = page["due_soon"]["phases"]
+    assert [one["id"] for one in found] == [phase["id"]]
+    assert found[0]["unplanned"] == [{"id": reindex["id"], "name": "Reindex"}]
+
+
+def test_the_sprint_page_writes_nothing(client, sprints):
+    sprint_page_plan(client)
+    sprint = start_sprint(client)
+    path = sprints / sprint["name"]
+    before = path.read_bytes()
+    assert client.get(f"/api/sprints/{sprint['number']}/page").status_code == 200
+    assert path.read_bytes() == before
+
+
+def test_a_new_sprint_copies_the_ticked_unfinished_rows_and_leaves_the_old_file_alone(client, sprints):
+    _, _, backfill, reindex = sprint_page_plan(client)
+    old = start_sprint(client, "2026-08-03")
+    write_rows(client, old["number"], [
+        f"| Verify counts | @sam | | 3 | HIGH | Development | D-{backfill['id']} | |",
+        f"| Reindex [#D-{reindex['id']}] | @avery | | 1 | LOW | Not Started | | |",
+        "| Upgrade CI | @riley | | 4 | | Testing | | |",
+    ])
+    before = (sprints / old["name"]).read_bytes()
+    page = client.get(f"/api/sprints/{old['number']}/page").json()
+    picked = [{"block": row["block"], "row": row["row"], "task": row["task"]}
+              for row in page["carry"] if row["linked"]]
+    response = client.post("/api/sprints", json={"start": "2026-08-17", "carry_from": old["number"],
+                                                 "carry": picked})
+    assert response.status_code == 201, response.text
+    assert response.json()["carried"] == 2
+    assert (sprints / old["name"]).read_bytes() == before
+    new = client.get(f"/api/sprints/{response.json()['number']}/page").json()
+    assert [(row["task"], row["pic"], row["sp_raw"], row["priority"], row["status"], row["ref"])
+            for row in new["rows"]] == [
+        ("Verify counts", "@sam", "3", "HIGH", "Not Started", backfill["id"]),
+        ("Reindex", "@avery", "1", "LOW", "Not Started", reindex["id"]),
+    ]
+
+
+def test_carrying_a_row_that_moved_refuses_and_creates_nothing(client, sprints):
+    old = start_sprint(client, "2026-08-03")
+    write_rows(client, old["number"], ["| Verify counts | @sam | | 3 | | Development | | |"])
+    row = client.get(f"/api/sprints/{old['number']}/page").json()["carry"][0]
+    response = client.post("/api/sprints", json={
+        "start": "2026-08-17", "carry_from": old["number"],
+        "carry": [{"block": row["block"], "row": row["row"], "task": "Something else"}]})
+    assert response.status_code == 409
+    assert sorted(path.name for path in sprints.iterdir() if path.suffix == ".md") == [old["name"]]
+
+
+def test_a_new_sprint_without_carry_is_the_template_as_before(client, sprints):
+    created = start_sprint(client)
+    assert created["carried"] == 0
+    assert (sprints / created["name"]).read_text(encoding="utf-8").partition("\n")[2] == template_body()

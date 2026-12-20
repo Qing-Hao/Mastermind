@@ -2410,3 +2410,192 @@ def test_the_day_a_project_ended_is_written_by_ending_it_and_cleared_by_reopenin
     # Reopening clears it; a write that never touches done says nothing.
     assert end_on_write(done, {"stage": "active"}, today) == {"end_on": ""}
     assert end_on_write(RUNNING, {"name": "x"}, today) == {}
+
+
+# --- the Sprint page (PROMPT.md amendment 19) ----------------------------------
+
+from app.validation import (  # noqa: E402
+    deliverable_choices,
+    deliverable_groups,
+    due_soon,
+    link_split,
+    names_person,
+    rows_into_table,
+    sprint_capacity,
+    sprint_day,
+    sprint_goal,
+    sprint_mode,
+    sprint_rows,
+    touched_phases,
+    carry_row,
+)
+
+SPRINT_WINDOW = {"start": "2027-01-04", "end": "2027-01-18"}
+TASK_HEAD = ["task", "pic", "reviewer", "sp", "priority", "status"]
+
+
+def task_table(rows, refs=None, block=3, head=TASK_HEAD, total=None):
+    refs = refs or [[] for _ in rows]
+    return {"block": block, "head": head, "rows": rows, "total": total, "refs": refs,
+            "labels": [row[0] for row in rows]}
+
+
+def test_sprint_mode_is_today_against_the_files_own_dates():
+    assert sprint_mode(SPRINT_WINDOW, date(2027, 1, 3)) == "planning"
+    assert sprint_mode(SPRINT_WINDOW, date(2027, 1, 4)) == "during"
+    assert sprint_mode(SPRINT_WINDOW, date(2027, 1, 17)) == "during"
+    # The handover day is the next sprint's first.
+    assert sprint_mode(SPRINT_WINDOW, date(2027, 1, 18)) == "ended"
+
+
+def test_sprint_day_counts_working_days_and_not_the_handover():
+    assert sprint_day(SPRINT_WINDOW, date(2027, 1, 1)) == (0, 10)
+    assert sprint_day(SPRINT_WINDOW, date(2027, 1, 4)) == (1, 10)
+    assert sprint_day(SPRINT_WINDOW, date(2027, 1, 11)) == (6, 10)
+    assert sprint_day(SPRINT_WINDOW, date(2027, 2, 1)) == (10, 10)
+
+
+def test_a_row_naming_a_deliverable_is_linked_any_other_is_extra_in_any_table():
+    product = task_table([["Backfill", "@sam", "", "5", "HIGH", "Development"],
+                          ["Flaky test", "@sam", "", "3", "", "Done"]],
+                         refs=[[41], []])
+    # A second table, whatever its heading says: a link is what makes a row linked.
+    platform = task_table([["CI runners", "@riley", "", "4", "", "Testing"],
+                           ["Export", "@avery", "", "2", "", "Not Started"]],
+                          refs=[[], [52]], block=7, head=["work", "pic", "reviewer", "sp", "commitment", "status"])
+    rows = sprint_rows([product, platform])
+    assert [(row["task"], row["linked"]) for row in rows] == [
+        ("Backfill", True), ("Flaky test", False), ("CI runners", False), ("Export", True)]
+    assert link_split(rows) == {"linked_sp": 7, "extra_sp": 7, "linked_rows": 2,
+                                "extra_rows": 2, "sp": 14, "sp_done": 3}
+
+
+def test_sprint_rows_skip_prompts_totals_and_tables_with_no_pic():
+    table = task_table([["", "", "", "", "HIGH / MEDIUM / LOW", "Not Started"],
+                        ["Real", "@sam", "", "2", "", ""],
+                        ["**Total**", "", "", "2", "", ""]], total=2)
+    capacity = task_table([["@sam", "6"]], head=["person", "available days"])
+    rows = sprint_rows([table, capacity])
+    assert [row["task"] for row in rows] == ["Real"]
+    assert rows[0]["not_started"] and rows[0]["state"] == "open"
+
+
+def test_choices_list_open_deliverables_by_their_phase_end_soonest_first():
+    today = date(2027, 1, 1)
+    deliverables = [
+        {"id": 1, "name": "Later", "done": False, "phase_id": 20, "sort_order": 0},
+        {"id": 2, "name": "Undated", "done": False, "phase_id": 30, "sort_order": 0},
+        {"id": 3, "name": "Soon", "done": False, "phase_id": 10, "sort_order": 1},
+        {"id": 4, "name": "Finished", "done": True, "phase_id": 10, "sort_order": 0},
+        {"id": 5, "name": "Soon first", "done": False, "phase_id": 10, "sort_order": 0},
+    ]
+    due = {10: date(2027, 1, 8), 20: date(2027, 1, 22), 30: None}
+    found = deliverable_choices(deliverables, due, {3}, today)
+    assert [one["name"] for one in found] == ["Soon first", "Soon", "Later", "Undated"]
+    assert found[0]["days"] == 7 and not found[0]["planned"]
+    assert found[1]["planned"]
+    assert found[3]["due"] == "" and found[3]["days"] is None
+
+
+def test_due_soon_lists_phases_ending_before_the_sprint_and_checkpoints_a_week_after():
+    phases = [
+        {"id": 1, "name": "Index", "status": "in_progress", "due": date(2027, 1, 8)},
+        {"id": 2, "name": "Late one", "status": "planned", "due": date(2026, 12, 20)},
+        {"id": 3, "name": "After", "status": "planned", "due": date(2027, 1, 29)},
+        {"id": 4, "name": "Closed", "status": "done", "due": date(2027, 1, 8)},
+        {"id": 5, "name": "Undated", "status": "planned", "due": None},
+    ]
+    deliverables = [
+        {"id": 41, "name": "Planned", "phase_id": 1, "done": False},
+        {"id": 44, "name": "Reindex", "phase_id": 1, "done": False},
+        {"id": 45, "name": "Ticked", "phase_id": 1, "done": True},
+    ]
+    milestones = [
+        {"id": 7, "name": "Beta", "target_date": "2027-01-22", "achieved": False},
+        {"id": 8, "name": "Too far", "target_date": "2027-01-27", "achieved": False},
+        {"id": 9, "name": "Reached", "target_date": "2027-01-10", "achieved": True},
+        {"id": 10, "name": "Before", "target_date": "2027-01-02", "achieved": False},
+    ]
+    found = due_soon(SPRINT_WINDOW, phases, deliverables, milestones, {41}, date(2027, 1, 1))
+    assert [one["name"] for one in found["phases"]] == ["Late one", "Index"]
+    index = found["phases"][1]
+    assert index["unplanned"] == [{"id": 44, "name": "Reindex"}] and index["open"] == 2
+    assert [(one["name"], one["after_end"]) for one in found["checkpoints"]] == [("Beta", 4)]
+
+
+def test_a_deliverable_is_at_risk_when_its_phase_ends_in_the_sprint_and_a_row_is_open():
+    rows = sprint_rows([task_table(
+        [["Backfill", "@jordan", "", "5", "", "Development"],
+         ["Verify", "@sam", "", "3", "", "Not Started"],
+         ["Golden", "@sam", "", "3", "", "Done"],
+         ["Later", "@avery", "", "1", "", "Not Started"],
+         ["Extra", "@riley", "", "4", "", "Testing"]],
+        refs=[[44], [44], [52], [61], []])])
+    info = {44: {"name": "Reindex", "due": date(2027, 1, 8)},
+            52: {"name": "Golden set", "due": date(2027, 1, 8)},
+            61: {"name": "UI copy", "due": date(2027, 1, 29)}}
+    found = deliverable_groups(rows, info, SPRINT_WINDOW)
+    assert [(one["id"], one["at_risk"]) for one in found["groups"]] == [(44, True), (52, False), (61, False)]
+    assert found["groups"][0]["rows"] == [0, 1] and found["groups"][0]["not_started"] == 1
+    assert found["extra"] == [4] and found["at_risk"] == 1
+
+
+def test_a_reference_to_nothing_is_grouped_and_never_at_risk():
+    rows = sprint_rows([task_table([["Ghost", "@sam", "", "1", "", ""]], refs=[[99]])])
+    found = deliverable_groups(rows, {}, SPRINT_WINDOW)
+    assert found["groups"][0]["missing"] and not found["groups"][0]["at_risk"]
+
+
+def test_capacity_lists_open_row_names_beside_each_person_and_sums_nothing():
+    rows = sprint_rows([task_table([["Backfill", "@sam", "", "5", "", "Development"],
+                                    ["Done one", "@sam", "", "3", "", "Done"],
+                                    ["Pair", "@song le, @sam", "", "2", "", ""]])])
+    capacity = {"block": 2, "head": ["person", "available days", "leave / holiday", "notes"],
+                "rows": [["@sam", "6", "3", ""], ["@Song Le", "9", "", ""], ["@avery", "10", "", ""]],
+                "total": None, "refs": [], "labels": []}
+    found = sprint_capacity([capacity], rows)
+    assert found == [
+        {"person": "@sam", "available": "6", "leave": "3", "open": ["Backfill", "Pair"]},
+        {"person": "@Song Le", "available": "9", "leave": "", "open": ["Pair"]},
+        {"person": "@avery", "available": "10", "leave": "", "open": []},
+    ]
+
+
+def test_names_person_matches_whole_names_only():
+    assert names_person("@sam, @riley", "@sam")
+    assert not names_person("@samantha", "@sam")
+
+
+def test_the_sprint_goal_is_read_like_a_templated_label():
+    assert sprint_goal(["# Sprint 8", "**Sprint Goal:** Search beta in ten teams"]) == "Search beta in ten teams"
+    assert sprint_goal(["**Sprint Goal:**", "Ship the beta", "**Why now:**"]) == "Ship the beta"
+    # The template as copied: the label is followed by another label, so no goal.
+    assert sprint_goal(["## 1. Sprint Goal", "What outcome?", "**Sprint Goal:**", "**Why now:**"]) == ""
+    assert sprint_goal(["**Sprint Goal:**", "## 2. Capacity"]) == ""
+
+
+def test_carried_rows_fill_blank_rows_first_then_go_above_the_total():
+    table = {"head": ["Task", "PIC", "SP", "Priority", "Status"], "align": [],
+             "rows": [["", "", "", "HIGH / MEDIUM / LOW", "Not Started"],
+                      ["**Total**", "", "0", "", ""]]}
+    positions = {"task": 0, "pic": 1, "sp": 2, "priority": 3, "status": 4}
+    row = {"task_raw": "Verify", "pic": "@sam", "sp_raw": "3", "priority": "", "ref": 44}
+    copies = [carry_row(row, False), carry_row({**row, "task_raw": "Export [#D-33]", "ref": 33}, True)]
+    found = rows_into_table(table, positions, copies)
+    assert found["rows"] == [
+        ["Verify [#D-44]", "@sam", "3", "HIGH / MEDIUM / LOW", "Not Started"],
+        ["Export [#D-33]", "@sam", "3", "", "Not Started"],
+        ["**Total**", "", "0", "", ""],
+    ]
+    assert table["rows"][0][0] == ""  # the table passed in is not changed
+
+
+def test_touched_phases_are_the_linked_ones_and_the_ones_running_in_the_sprint():
+    phases = [
+        {"id": 1, "name": "Linked", "status": "done", "start": date(2026, 12, 1), "due": date(2026, 12, 20), "slip": 20},
+        {"id": 2, "name": "Running", "status": "planned", "start": date(2027, 1, 11), "due": date(2027, 2, 1), "slip": None},
+        {"id": 3, "name": "Elsewhere", "status": "planned", "start": date(2027, 3, 1), "due": date(2027, 3, 20), "slip": None},
+    ]
+    found = touched_phases(SPRINT_WINDOW, phases, {1})
+    assert [(one["name"], one["linked"]) for one in found] == [("Linked", True), ("Running", False)]
+    assert found[0]["slip"] == 20
