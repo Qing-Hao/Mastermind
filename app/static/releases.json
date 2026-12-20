@@ -19,6 +19,10 @@
         {
           "title": "One Ctrl+Z, one edit",
           "text": "Editing a paragraph and then typing in a table cell are two edits to take back, one Ctrl+Z each. Before, a single Ctrl+Z could take back both."
+        },
+        {
+          "title": "Project details save when you move quickly between them",
+          "text": "Typing in one project field and clicking straight into the next could lose one of the edits, usually Owner, Velocity or Notes. Every field you leave now saves, and the page catches up once you click outside the fields."
         }
       ]
     },
