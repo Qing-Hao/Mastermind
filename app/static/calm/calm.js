@@ -1,0 +1,1603 @@
+/* Mastermind, calm front end: Home, Plan and Project, on the real API.
+ *
+ * A second front end beside the old one (app.js), built from the agreed
+ * decisions mockup in .design/redesign/. Sprint is not redesigned: the sidebar
+ * links to the old page. Every page action is one call to one route with one
+ * field changed (operations-and-tests.md), so a future MCP can do the same
+ * without this page.
+ *
+ * Glance first: counts, colour and the owner say where things stand; the why
+ * sits in a hover tip, and instructions are `?` tips.
+ *
+ * Rules held here (CLAUDE.md):
+ * - nothing reschedules by itself: a move lists every date it would write;
+ * - no count per person anywhere, and the person filter saves nothing;
+ * - nothing sums points across sprint files: Home reads the current file only;
+ * - nothing derives from a deliverable tick except drawing it;
+ * - a live refresh never writes into the field that has focus (see `render`).
+ */
+(() => {
+'use strict';
+
+/* ---------- small helpers ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const MONTHS_LONG = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const DOW = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const d = s => { if (!s) return null; const [y, m, x] = String(s).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, x); };
+const pad = n => String(n).padStart(2, '0');
+const iso = t => t ? `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}` : '';
+const add = (t, n) => new Date(t.getFullYear(), t.getMonth(), t.getDate() + n);
+const days = (a, b) => Math.round((b - a) / 864e5);
+const fmt = t => t ? `${t.getDate()} ${MON[t.getMonth()]}` : '';
+const fmtY = t => t ? `${t.getDate()} ${MON[t.getMonth()]} ${t.getFullYear()}` : '';
+const sign = n => (n > 0 ? '+' : '') + n;
+let TODAY = new Date(); TODAY = new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate());
+const plural = (n, w, ws) => `${n} ${n === 1 ? w : (ws || w + 's')}`;
+
+/* ---------- icons (the mockup's set) ---------- */
+const I = {
+  home:'<path d="M4 11.5 12 5l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/>',
+  road:'<path d="M4 7h9M7 12h11M11 17h9"/>',
+  sprint:'<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+  idea:'<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+  find:'<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/>',
+  chev:'<path d="m9 6 6 6-6 6"/>',
+  more:'<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  drag:'<circle cx="9" cy="6" r="1.2"/><circle cx="15" cy="6" r="1.2"/><circle cx="9" cy="12" r="1.2"/><circle cx="15" cy="12" r="1.2"/><circle cx="9" cy="18" r="1.2"/><circle cx="15" cy="18" r="1.2"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon:'<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  flag:'<path d="M5 21V4h12l-2 4 2 4H5"/>',
+  warn:'<path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17.2v.1"/>',
+  x:'<path d="M6 6l12 12M18 6 6 18"/>',
+  check:'<path d="m5 12.5 4.5 4.5L19 7"/>',
+  folder:'<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
+  link:'<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  grid:'<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>',
+  old:'<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'
+};
+const ic = (k, s = 18, w = 1.7) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[k]}</svg>`;
+
+/* ---------- state ---------- */
+const st = {
+  view: 'home', pid: 0, pmode: 'time', win: 'quarter', off: 0,
+  f: {track: new Set(), status: new Set(['dated', 'active', 'overdue', 'ready']), tier: new Set(), kind: new Set(), person: ''},
+  as: '',                  // Home's "show for @handle", from the link only, never stored
+  open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, shot: false, arch: false, showIdeas: true, showDone: false,
+  mode: 'light'
+};
+/* What the server last said. Thrown away on reload; nothing about who looks is kept. */
+const S = {
+  me: '', armed: false, people: [], projects: [], late: {groups: [], ready: []}, portfolio: null, graph: null,
+  plan: null, planId: 0, blame: {}, versions: {}, mine: null, sprint: null, sprints: [], deliverables: [],
+  personRows: {}, settings: null, causesFromServer: null, loaded: false, error: ''
+};
+try { const m = localStorage.getItem('mm-calm-mode'); st.mode = m === 'dark' || m === 'light' ? m : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (e) {}
+
+/* The cause list (amendment 17). The team may add a word; the server's list wins once it sends one. */
+const BASE_CAUSES = ['Scope grew', 'Estimate was off', 'Waiting on another team', 'People away', 'Priority changed', 'Other'];
+const causes = () => {
+  const s = S.settings || {}, raw = S.causesFromServer || s.causes || s.cause_list;
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' && raw.trim() ? raw.split(/\n|,/).map(x => x.trim()).filter(Boolean) : [];
+  return list.length ? list : BASE_CAUSES;
+};
+const repeatThreshold = () => +((S.settings || {}).repeat_cause_threshold) || 2;
+const NOTE_MAX = 200;   // amendment 18: what was delivered, and the close sentence
+
+/* ---------- the API (the contract app.js uses) ---------- */
+class ApiError extends Error {
+  constructor(status, detail) {
+    super(typeof detail === 'string' ? detail : (detail && (detail.message || detail.error)) || `Request failed (${status})`);
+    this.status = status; this.detail = detail;
+  }
+}
+let revision = 0;
+async function api(path, opt = {}) {
+  const method = (opt.method || 'GET').toUpperCase();
+  const res = await fetch(path, {method, headers: {'Content-Type': 'application/json'}, body: opt.body !== undefined ? JSON.stringify(opt.body) : undefined});
+  if (res.status === 401) { location.href = '/auth/signin?next=' + encodeURIComponent(location.pathname + location.hash); throw new ApiError(401, 'Signed out'); }
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { detail = (await res.json()).detail ?? detail; } catch (e) {}
+    /* Amendment 15/17: a committed date moves only with a reason and a cause. The
+       server says so with `needs_reason`; ask once, resend the same write with
+       both. Cancelling reads as "not saved", and the caller re-reads the truth. */
+    if (res.status === 422 && detail && detail.needs_reason && opt.body !== undefined && !opt.asked) {
+      const r = await askWhy({fields: detail.fields || [], ...(opt.why || {})});
+      if (r) return api(path, {...opt, asked: true, body: {...opt.body, reason: r.why, cause: r.cause}});
+      throw new ApiError(499, 'Not saved: a committed date moves only with a reason.');
+    }
+    throw new ApiError(res.status, detail);
+  }
+  if (method !== 'GET') revision++;
+  return res.status === 204 ? null : res.json();
+}
+
+/* ---------- render loop: never write into a field that has focus ----------
+ * A live refresh (somebody else's write, or our own save coming back) re-reads
+ * and redraws. Redrawing replaces elements, and setting `.value` on the field
+ * someone is in resets the browser's change tracking, so their edit would be
+ * lost silently. So: while an editable element in the page has focus, or a
+ * picker is open, the redraw waits. It is re-checked when focus leaves, after
+ * the next field has taken it, and after every async reload resolves. */
+const EDITABLE = 'input:not([type=checkbox]):not([type=radio]):not([type=button]), textarea, select, [contenteditable="true"]';
+function editingNow() {
+  const a = document.activeElement;
+  if (a && a !== document.body && a.matches && a.matches(EDITABLE) && a.closest('#view, #side')) return true;
+  const pk = $('#pk'); return !!(pk && pk.innerHTML);
+}
+let renderWanted = false;
+function render(force) {
+  if (!force && editingNow()) { renderWanted = true; return false; }
+  renderWanted = false;
+  const a = document.activeElement, key = a && a.dataset ? a.dataset.k : null;
+  document.documentElement.dataset.mode = st.mode;
+  side();
+  const v = $('#view');
+  v.innerHTML = !S.loaded ? `<div class="page"><p class="lede">${S.error ? esc(S.error) : 'Loading…'}</p></div>` : VIEWS[st.view]();
+  after[st.view] && S.loaded && after[st.view]();
+  drawBlame();
+  if (key) { const back = $(`[data-k="${CSS.escape(key)}"]`); if (back && !back.matches(EDITABLE)) back.focus({preventScroll: true}); }
+  return true;
+}
+document.addEventListener('focusout', () => setTimeout(() => { if (renderWanted && !editingNow()) render(); }, 0));
+
+/* ---------- loading ---------- */
+let loadSeq = 0;
+async function load() {
+  const seq = ++loadSeq;
+  TODAY = new Date(); TODAY = new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate());
+  const want = [api('/api/projects'), api('/api/late')];
+  const v = st.view;
+  if (v === 'home') want.push(api('/api/portfolio'), loadMine(st.as || S.me), loadSprint());
+  if (v === 'plan') want.push(api('/api/portfolio'), api('/api/graph'), st.f.person ? loadPerson(st.f.person).catch(() => null) : null, api('/api/milestones').then(r => { S.allMs = r.map(m => ({...m, achieved: m.achieved ?? (m.done ? 1 : 0)})); }).catch(() => null));
+  if (v === 'project' && st.pid) want.push(api('/api/portfolio'), loadProject(st.pid));
+  try {
+    const [projects, late, portfolio, graph] = await Promise.all(want);
+    if (seq !== loadSeq) return false;
+    S.projects = projects; S.late = late;
+    S.portfolio = portfolio || S.portfolio;
+    if (v === 'plan') S.graph = graph;
+    if (!S.settings && projects.length && !(v === 'project')) loadSettings(projects[0].id);
+    S.loaded = true; S.error = '';
+  } catch (e) {
+    if (seq !== loadSeq) return false;
+    S.error = e.status === 404 ? 'Not found.' : `Could not load: ${e.message}`;
+    S.loaded = v === 'project' ? false : S.loaded;
+    if (v === 'project' && e.status === 404) { S.loaded = true; S.plan = null; }
+  }
+  if (v === 'home') loadRepeats();
+  return true;
+}
+async function refresh() { if (await load()) render(); }
+async function loadSettings(pid) {
+  try { const p = await api(`/api/projects/${pid}`); S.settings = p.settings; } catch (e) {}
+}
+async function loadProject(id) {
+  const plan = await api(`/api/projects/${id}`);
+  S.plan = plan; S.planId = id; S.settings = plan.settings;
+  if (!S.people.length) api('/api/people').then(p => { S.people = p; }).catch(() => {});
+  loadBlame(plan); loadVersions(plan);
+  return plan;
+}
+async function loadMine(h) {
+  if (!h) { S.mine = null; return; }
+  try { S.mine = await api('/api/mine?handle=' + encodeURIComponent(h)); } catch (e) { S.mine = null; }
+}
+/* The current sprint file, and only it: nothing sums across files (NN 8). */
+async function loadSprint() {
+  try {
+    const list = await api('/api/sprints'); S.sprints = list;
+    const today = iso(TODAY);
+    const cur = list.find(s => s.window && s.window.start <= today && today <= s.window.end) || null;
+    S.sprint = cur ? await api(`/api/sprints/${cur.number}`) : null;
+    if (S.sprint) S.sprint.window = cur.window;
+  } catch (e) { S.sprint = null; }
+}
+/* "Works on": open sprint rows naming the person, with a D- link, read through
+   /api/mine and the deliverable list. Read each time; nothing is stored. */
+async function loadPerson(h) {
+  const [mine, dl] = await Promise.all([api('/api/mine?handle=' + encodeURIComponent(h)), S.deliverables.length ? S.deliverables : api('/api/deliverables')]);
+  S.deliverables = dl;
+  const byId = Object.fromEntries(dl.map(x => [x.id, x.project_id]));
+  const ids = new Set();
+  (mine.rows || []).filter(r => r.state !== 'done').forEach(r => { (String(r.task || '').match(/\bD-(\d+)\b/gi) || []).forEach(m => { const p = byId[+m.slice(2)]; if (p) ids.add(p); }); });
+  S.personRows[h.toLowerCase()] = ids;
+}
+async function loadPeople() { if (!S.people.length) { try { S.people = await api('/api/people'); } catch (e) {} } return S.people; }
+
+/* ---------- live updates ---------- */
+let sock = null, sockTries = 0, sockTimer = 0;
+function connect() {
+  try { sock = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws'); } catch (e) { return; }
+  sock.onopen = () => { if (sockTries) refresh(); sockTries = 0; sendHere(); };
+  sock.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch (x) { return; }
+    if (m.type === 'changed') { clearTimeout(sockTimer); sockTimer = setTimeout(refresh, 120); }
+  };
+  sock.onclose = ev => { if (ev.code === 4401) { location.href = '/auth/signin?next=' + encodeURIComponent(location.pathname + location.hash); return; } sockTries++; setTimeout(connect, Math.min(10000, 500 * 2 ** sockTries)); };
+}
+function sendHere() { try { if (sock && sock.readyState === 1) sock.send(JSON.stringify({type: 'here', view: st.view === 'project' ? 'project' : st.view, key: st.view === 'project' ? st.pid : null, field: ''})); } catch (e) {} }
+
+/* ---------- toast, tip, dialogs ---------- */
+function toast(msg, undo, kind = '') {
+  $$('.toast').forEach(t => t.remove());
+  const el = document.createElement('div'); el.className = 'toast ' + kind; el.setAttribute('role', 'status');
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Undo</button>' : ''}`;
+  document.body.appendChild(el);
+  if (undo) el.querySelector('button').onclick = async () => { el.remove(); try { await undo(); } catch (e) { fail(e); } refresh(); };
+  setTimeout(() => el.remove(), undo ? 8000 : 4500);
+}
+function fail(e) {
+  if (!e) return;
+  if (e.status === 499) { toast(e.message); refresh(); return; }
+  if (e.status === 409 && e.detail && e.detail.fields) { conflict(e.detail); return; }
+  toast(e.message || 'Something went wrong.', null, 'bad'); refresh();
+}
+/* Somebody else changed this field: name what and, from the blame, who. Never overwrite. */
+async function conflict(detail) {
+  const cur = detail.current || {}, fields = detail.fields || [];
+  const ent = 'stage' in cur || 'owner' in cur ? 'project' : 'effort_points' in cur ? 'phase' : 'target_date' in cur ? 'milestone' : 'phase_id' in cur ? 'deliverable' : '';
+  let who = {};
+  if (ent && cur.id) { try { who = ((await api(`/api/blame/${ent}?ids=${cur.id}`)).blame || {})[cur.id] || {}; } catch (e) {} }
+  $('#layer').innerHTML = `<div class="veil" data-close></div><div class="rdlg" role="dialog" aria-modal="true" aria-label="Changed by someone else"><button class="x" data-close aria-label="Close">${ic('x', 18)}</button>
+    <h2>Somebody else changed this first</h2><p class="sub">Nothing was saved, so nothing of theirs was overwritten.</p>
+    <div class="knock" style="margin-top:16px">${fields.map(f => `<div class="kr" style="background:var(--warn-soft)"><span style="color:var(--warn)">${ic('warn', 16)}</span><span><b>${esc(FIELD_NAME[f] || f)}</b> is now “${esc(histVal(f, cur[f]))}”<small>${who[f] ? `${esc(who[f].author || 'Somebody')} changed it ${esc(when(who[f].at))}` : 'Changed since you loaded the page'}</small></span></div>`).join('')}</div>
+    <p class="fine">The page now shows their value. Type yours again if it should still change.</p>
+    <div class="foot"><button class="btn" data-close>OK</button></div></div>`;
+  focusFirst();
+  refresh();
+}
+const FIELD_NAME = {name: 'Name', owner: 'Owner', goal: 'Goal', notes: 'Notes', track: 'Track', kind: 'Kind', tier: 'Tier', challenge: 'Challenge', goal_text: 'Goal', effort_points: 'Points', duration_weeks: 'Weeks', start_date: 'Start', target_date: 'Target', velocity_override: 'Velocity', status: 'Status', stage: 'Stage', project_template: 'Goal template'};
+function close() { $('#layer').innerHTML = ''; if (renderWanted) setTimeout(() => render(), 0); }
+function focusFirst() { const l = $('#layer'); (l.querySelector('[autofocus]') || l.querySelector('textarea, input:not([type=hidden]), .btn, button:not(.x)'))?.focus(); }
+function trapTab(e) {
+  const box = $('#layer [role=dialog]'); if (!box || e.key !== 'Tab') return;
+  const f = $$('button:not([disabled]), input:not([type=hidden]), textarea, select, [tabindex="0"]', box).filter(x => x.offsetParent);
+  if (!f.length) return; const i = f.indexOf(document.activeElement);
+  if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+}
+
+const tipx = document.createElement('div'); tipx.id = 'tipx'; tipx.setAttribute('role', 'tooltip'); tipx.hidden = true; document.body.appendChild(tipx);
+let tipT = 0;
+function showTip(t) {
+  const body = t.getAttribute('data-tip-body'), meta = t.getAttribute('data-tip-meta');
+  tipx.innerHTML = `<b>${esc(t.dataset.tip)}</b>${body ? `<span>${esc(body)}</span>` : ''}${meta ? `<small>${esc(meta)}</small>` : ''}`;
+  tipx.className = body ? 'rich' : '';
+  tipx.hidden = false;
+  const r = t.getBoundingClientRect(), w = tipx.offsetWidth, h = tipx.offsetHeight; let top = r.top - h - 8; if (top < 8) top = r.bottom + 8;
+  tipx.style.top = top + 'px'; tipx.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + 'px';
+}
+document.addEventListener('mouseover', e => { const t = e.target.closest && e.target.closest('[data-tip]'); clearTimeout(tipT); if (!t) { tipx.hidden = true; return; } tipT = setTimeout(() => showTip(t), 280); });
+document.addEventListener('focusin', e => { const t = e.target.closest && e.target.closest('[data-tip]'); clearTimeout(tipT); if (t && e.target.matches(':focus-visible')) tipT = setTimeout(() => showTip(t), 400); else tipx.hidden = true; });
+document.addEventListener('scroll', () => { tipx.hidden = true; }, true);
+
+function menu(btn, items) {
+  const r = btn.getBoundingClientRect();
+  $('#layer').innerHTML = `<div class="veil" data-close style="background:transparent"></div><div class="menu" role="menu" style="top:${r.bottom + 6}px;left:${Math.min(r.left, innerWidth - 240)}px">${items.map(i => i === '-' ? '<hr>' : `<button type="button" role="menuitem" data-close ${i[1] ? `data-act="${i[1]}"` : ''} ${i[2] || ''}>${esc(i[0])}</button>`).join('')}</div>`;
+  const mm = $('#layer .menu'), h = mm.offsetHeight; if (r.bottom + 6 + h > innerHeight - 8) mm.style.top = Math.max(8, r.top - 6 - h) + 'px';
+  mm.querySelector('button')?.focus();
+  mm.addEventListener('keydown', e => { const b = $$('button', mm), i = b.indexOf(document.activeElement); if (e.key === 'ArrowDown') { e.preventDefault(); b[(i + 1) % b.length].focus(); } if (e.key === 'ArrowUp') { e.preventDefault(); b[(i - 1 + b.length) % b.length].focus(); } });
+}
+function pop(btn, html, w = 600) {
+  const r = btn.getBoundingClientRect(), left = Math.max(12, Math.min(r.left, innerWidth - w - 12));
+  $('#layer').innerHTML = `<div class="veil" data-close style="background:transparent"></div><div class="popc" role="dialog" aria-label="Details" style="top:${Math.min(r.bottom + 8, innerHeight - 360)}px;left:${left}px;width:min(${w}px,calc(100vw - 24px))">${html}</div>`;
+}
+
+/* A form dialog. `onOk(values)` returns an error string to stay open, or a promise. */
+function form({title, sub = '', fields, ok = 'Save', onOk, danger = false, wide = false}) {
+  $('#layer').innerHTML = `<div class="veil" data-close></div><form class="rdlg ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}" id="fm" novalidate><button type="button" class="x" data-close aria-label="Close">${ic('x', 18)}</button>
+    <h2>${esc(title)}</h2>${sub ? `<p class="sub">${sub}</p>` : ''}
+    <div class="fgrid">${fields.map(f => `<label class="${f.full ? 'full' : ''}"><div class="lbl">${esc(f.label)}</div>${f.type === 'select'
+      ? `<button type="button" class="ffb" data-ff="${f.k}"><span class="v">${esc(f.show ? f.show(f.value) : (f.value ?? ''))}</span>${ic('chev', 14, 2)}</button><input type="hidden" name="${f.k}" value="${esc(f.value ?? '')}">`
+      : f.type === 'date' ? `<button type="button" class="ffb" data-fd="${f.k}"><span class="v">${f.value ? fmtY(d(f.value)) : 'No date'}</span>${ic('sprint', 15)}</button><input type="hidden" name="${f.k}" value="${esc(f.value || '')}">`
+      : f.type === 'textarea' ? `<textarea name="${f.k}" placeholder="${esc(f.ph || '')}">${esc(f.value ?? '')}</textarea>`
+      : `<input name="${f.k}" type="${f.type || 'text'}" value="${esc(f.value ?? '')}" placeholder="${esc(f.ph || '')}" ${f.min != null ? `min="${f.min}"` : ''} ${f.step ? `step="${f.step}"` : ''}>`}</label>`).join('')}</div>
+    <p class="err" id="ferr" role="alert"></p>
+    <div class="foot"><button type="button" class="ghost" data-close>Cancel</button><button class="btn" type="submit" ${danger ? 'style="background:var(--late)"' : ''}>${esc(ok)}</button></div></form>`;
+  const fm = $('#fm'); (fm.querySelector('input:not([type=hidden]),textarea,.ffb') || fm.querySelector('.btn'))?.focus();
+  fm.querySelectorAll('[data-ff]').forEach(b => b.onclick = () => { const f = fields.find(x => x.k === b.dataset.ff), h = fm.querySelector(`input[name="${f.k}"]`);
+    pick(b, {opts: f.opts, cur: h.value, free: !!f.free, ph: f.free ? 'Pick, or type a new one' : 'Type to filter', onPick: v => { h.value = v; b.querySelector('.v').textContent = f.show ? f.show(v) : v; }}); });
+  fm.querySelectorAll('[data-fd]').forEach(b => b.onclick = () => { const f = fields.find(x => x.k === b.dataset.fd), h = fm.querySelector(`input[name="${f.k}"]`);
+    pickDate(b, {cur: h.value, clear: !f.req, onPick: v => { h.value = v; b.querySelector('.v').textContent = v ? fmtY(d(v)) : 'No date'; }}); });
+  fm.onsubmit = async ev => { ev.preventDefault(); const v = Object.fromEntries(new FormData(fm).entries());
+    const miss = fields.find(f => f.req && !String(v[f.k] || '').trim()); if (miss) { $('#ferr').textContent = `${miss.label} is needed.`; return; }
+    const sb = fm.querySelector('[type=submit]'); sb.disabled = true;
+    try { const msg = await onOk(v); if (msg) { $('#ferr').textContent = msg; sb.disabled = false; return; } close(); }
+    catch (e) { if (e.status === 409 && e.detail && e.detail.fields) { close(); conflict(e.detail); return; } $('#ferr').textContent = e.message; sb.disabled = false; } };
+}
+
+/* A short sentence with a live counter: "84 / 200", red near the limit. */
+const counterHTML = (id, max = NOTE_MAX, ph = '') => `<textarea id="${id}" maxlength="${max}" placeholder="${esc(ph)}" aria-describedby="${id}-n"></textarea><div class="counter" id="${id}-n" aria-live="polite">0 / ${max}</div>`;
+function wireCounter(id, max, onInput) {
+  const ta = $('#' + id), n = $('#' + id + '-n');
+  const upd = () => { const L = ta.value.length; n.textContent = `${L} / ${max}`; n.classList.toggle('near', L >= max * 0.9); onInput && onInput(ta.value); };
+  ta.addEventListener('input', upd); upd(); return ta;
+}
+const causeButtons = cur => `<div class="causes" role="radiogroup" aria-label="Cause">${causes().map(c => `<button type="button" role="radio" data-cause="${esc(c)}" aria-checked="${c === cur}" aria-pressed="${c === cur}">${esc(c)}</button>`).join('')}</div>`;
+function wireCauses(onPick) {
+  $$('#layer [data-cause]').forEach(b => b.onclick = () => { $$('#layer [data-cause]').forEach(x => { x.setAttribute('aria-pressed', x === b); x.setAttribute('aria-checked', x === b); }); onPick(b.dataset.cause); });
+}
+
+/* The generic "why" for any 422 needs_reason the page did not foresee. */
+const REASON_WHAT = {start_date: 'the start date', duration_weeks: 'the weeks (and so the end date)', target_date: 'the target date', stage: 'taking a committed project back to an idea', shift: 'moving the later dates', baseline: 'resetting the first promise', delivered_on: 'the day it was delivered', achieved_on: 'the day it was reached'};
+let whyPending = null;
+function askWhy({fields = [], title = 'Why is this changing?', sub = ''} = {}) {
+  if (whyPending) return whyPending;
+  whyPending = new Promise(resolve => {
+    let cause = '';
+    const named = fields.map(f => REASON_WHAT[f] || f);
+    $('#layer').innerHTML = `<div class="veil" data-cancel></div><div class="rdlg" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2>
+      <p class="sub">${esc(sub || (named.length ? `This project is committed. You are changing ${named.join(' and ')}.` : 'This project is committed.'))}</p>
+      <div class="lbl">Cause</div>${causeButtons('')}
+      <div class="lbl">In one sentence</div><textarea id="why" maxlength="500" placeholder="What happened, so the team can learn from it"></textarea>
+      <div class="foot"><button type="button" class="ghost" data-cancel>Cancel</button><button type="button" class="btn" id="whyok" disabled>Save with reason</button></div></div>`;
+    const ok = $('#whyok'), ta = $('#why'), upd = () => { ok.disabled = !(cause && ta.value.trim()); };
+    ta.oninput = upd; wireCauses(c => { cause = c; upd(); });
+    const done = v => { whyPending = null; close(); resolve(v); };
+    $$('#layer [data-cancel]').forEach(b => b.onclick = () => done(null));
+    $('#layer [role=dialog]').dataset.escape = 'cancel';
+    ok.onclick = () => done({why: ta.value.trim(), cause});
+    ta.focus();
+  });
+  return whyPending;
+}
+
+/* ---------- themed pickers: one dropdown, one calendar (from the mockup) ---------- */
+function pk() { let el = $('#pk'); if (!el) { el = document.createElement('div'); el.id = 'pk'; document.body.appendChild(el); } return el; }
+function pkClose() { const el = $('#pk'); if (el && el.innerHTML) { el.innerHTML = ''; if (renderWanted) setTimeout(() => { if (!editingNow()) render(); }, 0); } }
+function place(btn, el) { const r = btn.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight; let top = r.bottom + 6; if (top + h > innerHeight - 8) top = Math.max(8, r.top - 6 - h); el.style.top = top + 'px'; el.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px'; }
+function pick(btn, {opts, cur, onPick, free = false, ph = 'Type to filter'}) {
+  const box = pk(); let q = '', sel = 0, hits = [];
+  box.innerHTML = `<div class="pkveil"></div><div class="dd" role="listbox" aria-label="${esc(ph)}"><input class="ddq" placeholder="${esc(ph)}" aria-label="${esc(ph)}"><div class="ddl"></div></div>`;
+  const dd = box.querySelector('.dd'), inp = box.querySelector('.ddq'), list = box.querySelector('.ddl'), typed = free || opts.length > 6;
+  if (!typed) inp.remove();
+  const choose = o => { box.innerHTML = ''; btn.focus && btn.focus(); onPick(o.v, o); if (renderWanted) setTimeout(() => { if (!editingNow()) render(); }, 0); };
+  const draw = () => { const ql = q.trim().replace(/^@/, '').toLowerCase();
+    hits = opts.filter(o => !ql || (o.label + ' ' + (o.sub || '')).toLowerCase().includes(ql));
+    if (free && ql && !opts.some(o => String(o.label).toLowerCase() === ql)) hits.push({v: q.trim().replace(/^@/, ''), label: q.trim().replace(/^@/, ''), isNew: 1});
+    sel = Math.min(sel, Math.max(0, hits.length - 1));
+    list.innerHTML = hits.map((o, i) => `<button type="button" role="option" data-i="${i}" aria-selected="${i === sel}" class="${String(o.v) === String(cur) ? 'cur' : ''}">${o.isNew ? `${ic('plus', 14, 2)}Use “${esc(o.label)}”` : (o.html || esc(o.label))}${String(o.v) === String(cur) && !o.isNew ? `<span class="tick">${ic('check', 15, 2.2)}</span>` : ''}${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</button>`).join('') || '<p class="none">Nothing matches</p>';
+    list.querySelectorAll('[data-i]').forEach(b => b.onclick = () => choose(hits[+b.dataset.i])); };
+  dd.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, Math.min(hits.length - 1, sel + (e.key === 'ArrowDown' ? 1 : -1))); draw(); if (!typed) list.querySelectorAll('button')[sel]?.focus(); }
+    else if (e.key === 'Enter' && typed) { e.preventDefault(); if (hits[sel]) choose(hits[sel]); }
+    else if (e.key === 'Escape') { e.stopPropagation(); pkClose(); btn.focus && btn.focus(); }
+  });
+  box.querySelector('.pkveil').onclick = pkClose;
+  if (typed) inp.oninput = () => { q = inp.value; sel = 0; draw(); };
+  draw(); place(btn, dd); typed ? inp.focus() : (list.querySelector('.cur') || list.querySelector('button'))?.focus();
+}
+function pickDate(btn, {cur, onPick, clear}) {
+  const box = pk(); let view = cur ? d(cur) : TODAY; view = new Date(view.getFullYear(), view.getMonth(), 1);
+  const draw = () => {
+    const y = view.getFullYear(), m = view.getMonth(), first = (new Date(y, m, 1).getDay() + 6) % 7, n = new Date(y, m + 1, 0).getDate(), cells = [];
+    for (let i = 0; i < first; i++) cells.push('<span></span>');
+    for (let i = 1; i <= n; i++) { const t = new Date(y, m, i), k = iso(t); cells.push(`<button type="button" data-day="${k}" class="${k === cur ? 'cur' : ''} ${k === iso(TODAY) ? 'today' : ''}" aria-label="${fmtY(t)}">${i}</button>`); }
+    box.innerHTML = `<div class="pkveil"></div><div class="cal" role="dialog" aria-label="Pick a date"><div class="calh"><button type="button" data-cm="-1" aria-label="Previous month">‹</button><b>${MONTHS_LONG[m]} ${y}</b><button type="button" data-cm="1" aria-label="Next month">›</button></div>
+      <div class="calg">${['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(x => `<i>${x}</i>`).join('')}${cells.join('')}</div>
+      <div class="calf"><button type="button" data-cq="today">Today</button>${clear ? '<button type="button" data-cq="clear">No date</button>' : ''}</div></div>`;
+    const cal = box.querySelector('.cal'); place(btn, cal);
+    box.querySelector('.pkveil').onclick = pkClose;
+    cal.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.stopPropagation(); pkClose(); btn.focus && btn.focus(); return; }
+      const a = document.activeElement; if (!a || !a.dataset.day) return;
+      const step = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7}[e.key]; if (!step) return;
+      e.preventDefault(); const t = add(d(a.dataset.day), step); view = new Date(t.getFullYear(), t.getMonth(), 1); draw(); box.querySelector(`[data-day="${iso(t)}"]`)?.focus();
+    });
+    cal.querySelectorAll('[data-cm]').forEach(b => b.onclick = () => { view = new Date(y, m + +b.dataset.cm, 1); draw(); box.querySelector(`[data-cm="${b.dataset.cm}"]`)?.focus(); });
+    const pickIt = v => { box.innerHTML = ''; btn.focus && btn.focus(); onPick(v); if (renderWanted) setTimeout(() => { if (!editingNow()) render(); }, 0); };
+    cal.querySelectorAll('[data-day]').forEach(b => b.onclick = () => pickIt(b.dataset.day));
+    cal.querySelector('[data-cq=today]').onclick = () => pickIt(iso(TODAY));
+    cal.querySelector('[data-cq=clear]')?.addEventListener('click', () => pickIt(''));
+    (cal.querySelector('.cur') || cal.querySelector('.today') || cal.querySelector('[data-day]'))?.focus();
+  };
+  draw();
+}
+
+/* ---------- who changed this (mirrors app.js drawBlame) ----------
+ * A hint on the field, and nothing drawn. Changes only: a field nobody has
+ * changed since its row was made has no tip. Never written over a hint the
+ * field already carries; a late read's answer is dropped. */
+const BLAME_ENTITIES = ['project', 'phase', 'deliverable', 'milestone'];
+let blameSeq = 0;
+async function loadBlame(plan) {
+  const seq = ++blameSeq, want = {project: [plan.project.id], phase: plan.phases.map(q => q.id), deliverable: plan.phases.flatMap(q => q.deliverables.map(x => x.id)), milestone: plan.milestones.map(m => m.id)};
+  const found = {};
+  await Promise.all(Object.entries(want).filter(([, ids]) => ids.length).map(async ([ent, ids]) => {
+    try { const r = await api(`/api/blame/${ent}?ids=${ids.join(',')}`); for (const [id, fields] of Object.entries(r.blame || {})) found[`${ent}:${id}`] = fields; }
+    catch (e) { ids.forEach(id => { const k = `${ent}:${id}`; if (S.blame[k]) found[k] = S.blame[k]; }); }
+  }));
+  if (seq !== blameSeq) return;
+  S.blame = found; drawBlame();
+}
+function drawBlame() {
+  for (const node of $$('[data-blame-at]')) {
+    const [ent, id, field] = node.dataset.blameAt.split(':');
+    if (!BLAME_ENTITIES.includes(ent)) continue;
+    const row = (S.blame[`${ent}:${id}`] || {})[field];
+    if (!row || !row.field) { if (node.dataset.blame === '1') { delete node.dataset.blame; node.removeAttribute('data-tip'); node.removeAttribute('data-tip-body'); node.removeAttribute('data-tip-meta'); } continue; }
+    if (node.dataset.blame !== '1' && node.getAttribute('data-tip')) continue;
+    node.dataset.blame = '1';
+    node.setAttribute('data-tip', `${row.author || 'Somebody'} changed this`);
+    const change = `${histVal(row.field, row.old_value)} → ${histVal(row.field, row.new_value)}`;
+    node.setAttribute('data-tip-body', row.reason ? `${change} — why: ${row.reason}${row.cause ? ` (${row.cause})` : ''}` : change);
+    const earlier = Math.max(0, (row.changes || 1) - 1);
+    node.setAttribute('data-tip-meta', `${when(row.at)} · ${earlier ? plural(earlier, 'earlier change') : 'no earlier change'}`);
+  }
+}
+const STATUS_LABEL = {planned: 'Planned', in_progress: 'In progress', done: 'Done'};
+function histVal(field, v) {
+  if (v === undefined || v === null || v === '') return '(empty)';
+  const t = String(v);
+  if (/(^|_)date$|_on$|^target_date$/.test(field) && /^\d{4}-\d{2}-\d{2}$/.test(t)) return fmtY(d(t));
+  if (field === 'tier') return t === '0' ? 'unranked' : `tier ${t}`;
+  if (field === 'status' && STATUS_LABEL[t]) return STATUS_LABEL[t];
+  if (field === 'done') return t === '1' || t === 'true' ? 'done' : 'not done';
+  if (field === 'achieved') return t === '1' || t === 'true' ? 'reached' : 'not reached';
+  if (['duration_weeks', 'effort_points', 'velocity_override'].includes(field) && Number.isFinite(+t)) return String(+t);
+  return t.length > 80 ? t.slice(0, 79) + '…' : t;
+}
+function when(at) {
+  const w = new Date(at); if (isNaN(w)) return 'at some point';
+  const n = days(new Date(w.getFullYear(), w.getMonth(), w.getDate()), TODAY);
+  return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n < 60 ? `${n} days ago` : `on ${fmtY(w)}`;
+}
+const blameAt = (ent, id, field) => `data-blame-at="${ent}:${id}:${field}"`;
+
+/* ---------- reading the payloads ---------- */
+const people = () => new Set(S.people.map(p => p.handle.toLowerCase()));
+const isHandle = h => !!h && people().has(String(h).toLowerCase());
+const HUES = 4;
+const trackPath = raw => String(raw || '').split('/').map(x => x.trim()).filter(Boolean);
+const rootTrack = p => trackPath(p.track)[0] || '';
+const allTracks = () => [...new Set(S.projects.map(rootTrack).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+const tcol = name => { const i = allTracks().indexOf(name); return i < 0 ? 0 : (i % HUES) + 1; };
+const tk = p => tcol(rootTrack(p)) || 1;
+const avatar = h => { const n = (([...String(h)].reduce((a, c) => a + c.charCodeAt(0), 0)) % 4) + 1; return `<i style="background:var(--b${n});color:var(--i${n})">${esc(String(h)[0] || '?').toUpperCase()}</i>`; };
+const who = h => !h ? '<span class="muted">—</span>' : `<span class="who">${avatar(h)}${isHandle(h) ? '@' : ''}${esc(h)}</span>`;
+const ownerChip = p => !p.owner ? '<span class="noown" data-tip="Nobody answers for this project yet">no owner</span>' : `<span class="oc">${avatar(p.owner)}${isHandle(p.owner) || /^[a-z0-9._-]+$/i.test(p.owner) ? '@' : ''}${esc(p.owner)}</span>`;
+const ownerTxt = p => p.owner ? (/^[\w.-]+$/.test(p.owner) ? '@' + p.owner : p.owner) : 'no owner';
+/* The status a project reads as. `ready` and the end_* fields are amendment 18's;
+   without them in the payload the page reads as before. */
+const stageOf = p => p.derived_stage || p.stage || 'planning';
+const LABEL = {idea: 'Idea', planning: 'Planning', planned: 'Planned', dated: 'Dated', active: 'Active', overdue: 'Overdue', ready: 'Ready to finish', done: 'Done'};
+const TAG = {idea: 'plain', planning: 'plain', planned: 'plain', dated: 'date', active: 'ok', overdue: 'late', ready: 'ok', done: 'plain'};
+function doneLabel(p) {
+  if (stageOf(p) !== 'done') return LABEL[stageOf(p)] || stageOf(p);
+  return p.end_kind === 'finished' ? 'Done · Finished' : p.end_kind === 'closed' ? 'Done · Closed, not finished' : 'Done';
+}
+const committed = p => (p.stage || '') !== 'idea';
+const projectById = id => S.projects.find(p => p.id === +id) || (S.plan && S.plan.project.id === +id ? S.plan.project : null);
+const phaseEnd = q => q.end_date ? d(q.end_date) : (q.start_date ? add(d(q.start_date), Math.round((q.duration_weeks || 0) * 7)) : null);
+/* Days a phase has run past its planned end, still open. */
+const overDays = q => { const e = phaseEnd(q); return q.start_date && q.status !== 'done' && e && e <= TODAY ? days(e, TODAY) : 0; };
+const msLate = m => !!m.target_date && !m.achieved && d(m.target_date) < TODAY;
+const pct = p => { let c = p.completion; if (c == null && S.portfolio) c = (S.portfolio.projects.find(x => x.id === p.id) || {}).completion; if (c == null && S.plan && S.plan.project.id === p.id) c = S.plan.project.completion; return c == null ? 0 : Math.round(c * 100); };
+function pie(p, s = 16) {
+  const stg = stageOf(p), f = pct(p) / 100, r = s / 2 - 1.5, c = s / 2, col = stg === 'overdue' ? 'var(--late)' : stg === 'idea' ? 'var(--faint)' : stg === 'done' || stg === 'ready' ? 'var(--ok)' : `var(--i${tk(p)})`;
+  if (stg === 'idea') return `<svg width="${s}" height="${s}" aria-hidden="true"><circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="${col}" stroke-width="1.5" stroke-dasharray="2.5 2.5"/></svg>`;
+  const a = f * 2 * Math.PI - Math.PI / 2, ri = r - 2.4, x = c + ri * Math.cos(a), y = c + ri * Math.sin(a);
+  const wedge = f >= .999 ? `<circle cx="${c}" cy="${c}" r="${ri}" fill="${col}"/>` : f > 0 ? `<path d="M${c},${c} L${c},${c - ri} A${ri},${ri} 0 ${f > .5 ? 1 : 0} 1 ${x},${y} Z" fill="${col}"/>` : '';
+  return `<svg width="${s}" height="${s}" aria-hidden="true"><circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="${col}" stroke-width="1.5"/>${wedge}</svg>`;
+}
+function phaseIcon(q, late) {
+  const st2 = q.status, done = st2 === 'done', col = late ? 'var(--late)' : done ? 'var(--ok)' : st2 === 'in_progress' ? 'var(--accent)' : 'var(--faint)';
+  return `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="${done ? col : 'none'}" stroke="${col}" stroke-width="1.6"/>${done ? '<path d="m6.5 10.2 2.3 2.3 4.7-4.8" fill="none" stroke="var(--bg)" stroke-width="1.8" stroke-linecap="round"/>' : st2 === 'in_progress' ? `<path d="M10 4a6 6 0 0 1 0 12z" fill="${col}"/>` : ''}</svg>`;
+}
+/* Finished against the first promise: positive late, negative early. No buffer is computed. */
+function vsPromise(late, first, actual) {
+  if (late == null) return '';
+  return late === 0 ? '<span class="px ok" data-tip="Finished on the date first promised">on the first promise</span>'
+    : late < 0 ? `<span class="px ok" data-tip="First promised ${fmt(first)}, finished ${fmt(actual)}">${-late} d early</span>`
+    : `<span class="px late" data-tip="First promised ${fmt(first)}, finished ${fmt(actual)}">${late} d late vs first promise</span>`;
+}
+
+/* ---------- moved deadlines: read off item_version, derived on read (amendments 15, 17) ---------- */
+const MOVE_FIELDS = {phase: ['start_date', 'duration_weeks'], milestone: ['target_date']};
+function movesFrom(ent, row, rows, name) {
+  const out = [];
+  for (const v of rows) {
+    if (!MOVE_FIELDS[ent].includes(v.field) || v.old_value === '' || v.old_value == null || !String(v.reason || '').trim()) continue;
+    let n = 0;
+    if (v.field === 'duration_weeks') n = Math.round((+v.new_value - +v.old_value) * 7);
+    else if (v.new_value && v.old_value) n = days(d(v.old_value), d(v.new_value));
+    if (!n) continue;
+    out.push({ent, id: row.id, item: name, at: v.at, who: v.author || '', reason: String(v.reason).replace(/^\u2192\s*/, ''), cause: v.cause || '', days: n});
+  }
+  return out;
+}
+async function versionsOf(ent, id) { try { return (await api(`/api/versions/${ent}/${id}`)).rows || []; } catch (e) { return []; } }
+let versionSeq = 0;
+async function loadVersions(plan) {
+  const seq = ++versionSeq, pid = plan.project.id;
+  const [proj, ...lists] = await Promise.all([versionsOf('project', pid), ...plan.phases.map(q => versionsOf('phase', q.id)), ...plan.milestones.map(m => versionsOf('milestone', m.id))]);
+  if (seq !== versionSeq) return;
+  const reset = proj.filter(v => v.field === 'baseline').map(v => v.at).sort().pop() || '';
+  let moves = [];
+  plan.phases.forEach((q, i) => { moves = moves.concat(movesFrom('phase', q, lists[i], q.name)); });
+  plan.milestones.forEach((m, i) => { moves = moves.concat(movesFrom('milestone', m, lists[plan.phases.length + i], m.name)); });
+  moves.sort((a, b) => a.at < b.at ? -1 : 1);
+  S.versions[pid] = {moves, reset, counted: moves.filter(m => !reset || m.at > reset)};
+  if (st.view === 'project' && st.pid === pid) render();
+}
+const causeCount = list => { const c = {}; list.filter(m => m.cause).forEach(m => c[m.cause] = (c[m.cause] || 0) + 1); return Object.entries(c).sort((a, b) => b[1] - a[1]); };
+const repeatOf = pid => { const v = S.versions[pid]; if (!v) return null; const top = causeCount(v.counted)[0]; return top && top[1] >= repeatThreshold() ? {cause: top[0], n: top[1]} : null; };
+/* Home: which committed projects keep slipping for one cause. One read per dated row, after the first paint. */
+let repeatsRev = -1;
+async function loadRepeats() {
+  if (!S.portfolio || repeatsRev === revision) return; repeatsRev = revision;
+  const pf = S.portfolio, live = pf.projects.filter(p => !['done', 'idea'].includes(stageOf(p)));
+  await Promise.all(live.map(async p => {
+    const phases = pf.phases.filter(q => q.project_id === p.id), ms = pf.milestones.filter(m => m.project_id === p.id);
+    const [proj, ...lists] = await Promise.all([versionsOf('project', p.id), ...phases.map(q => versionsOf('phase', q.id)), ...ms.map(m => versionsOf('milestone', m.id))]);
+    const reset = proj.filter(v => v.field === 'baseline').map(v => v.at).sort().pop() || '';
+    let moves = []; phases.forEach((q, i) => { moves = moves.concat(movesFrom('phase', q, lists[i], q.name)); }); ms.forEach((m, i) => { moves = moves.concat(movesFrom('milestone', m, lists[phases.length + i], m.name)); });
+    if (!(S.plan && S.plan.project.id === p.id)) S.versions[p.id] = {moves, reset, counted: moves.filter(m => !reset || m.at > reset)};
+  }));
+  if (st.view === 'home') render();
+}
+
+/* ---------- sidebar ---------- */
+function attention() {
+  const late = (S.late.groups || []).reduce((a, g) => a + g.items.length, 0), ready = (S.late.ready || []).reduce((a, g) => a + g.items.length, 0);
+  const fin = S.projects.filter(p => stageOf(p) === 'ready').length;
+  const ch = S.projects.filter(p => !['done', 'idea'].includes(stageOf(p))).reduce((a, p) => a + ((S.portfolio && (S.portfolio.projects.find(x => x.id === p.id) || {}).challenges) || []).length, 0);
+  const rp = S.projects.filter(p => repeatOf(p.id)).length;
+  return late + ready + fin + ch + rp;
+}
+function side() {
+  const n = S.loaded ? attention() : 0;
+  const nav = [['home', 'Home', 'home', n], ['plan', 'Plan', 'road']];
+  const recent = (() => { try { return +localStorage.getItem('mm-calm-recent'); } catch (e) { return 0; } })();
+  const last = st.view !== 'project' && projectById(recent);
+  $('#side').innerHTML = `
+    <button type="button" class="item find" data-act="search" data-k="side-search">${ic('find', 17)}Search<kbd>Ctrl K</kbd></button>
+    ${nav.map(([k, l, i, c]) => `<a class="item" href="#/${k}" data-k="nav-${k}" ${st.view === k ? 'aria-current="page"' : ''}>${ic(i)}${l}${c ? `<span class="n hot" data-tip="Late, challenged, repeating or ready to close">${c}</span>` : ''}</a>`).join('')}
+    <a class="item" href="${projectHref()}" data-k="nav-projects" ${st.view === 'project' ? 'aria-current="page"' : ''}>${ic('grid')}Projects</a>
+    <a class="item" href="/#/sprint" data-k="nav-sprint" data-tip="Opens the Sprint page of the current app">${ic('sprint')}Sprint</a>
+    ${last ? `<div class="label">Last opened</div><a class="item proj" href="#/project/${last.id}">${stageOf(last) === 'idea' ? ic('idea', 16) : pie(last)}<span class="ell">${esc(last.name)}</span></a>` : ''}
+    <div class="bottom">
+      <button type="button" class="item" data-act="mode" data-k="side-mode">${ic(st.mode === 'dark' ? 'sun' : 'moon', 16)}${st.mode === 'dark' ? 'Light' : 'Dark'}</button>
+      <button type="button" class="item" data-act="settings" data-k="side-settings">${ic('gear', 16)}Settings</button>
+      <a class="item" href="/" data-tip="The current app, unchanged">${ic('old', 16)}Classic view</a>
+    </div>`;
+}
+function projectHref() { let r = 0; try { r = +localStorage.getItem('mm-calm-recent'); } catch (e) {} const p = projectById(r) || S.projects.find(x => !['idea', 'done'].includes(stageOf(x))) || S.projects[0]; return p ? `#/project/${p.id}` : '#/plan'; }
+
+/* ---------- Home: glance first (decision 16, Signal band) ---------- */
+function sprintRows() {
+  const sp = S.sprint; if (!sp) return [];
+  const out = [];
+  for (const b of sp.blocks || []) {
+    const T = b.table; if (!T) continue;
+    const head = T.head.map(h => h.replace(/\*/g, '').trim().toLowerCase());
+    const spAt = head.findIndex(h => h === 'sp' || h === 'points' || h === 'story points'), stAt = head.indexOf('status');
+    if (spAt < 0 || stAt < 0) continue;
+    T.rows.forEach(r => { const name = (r[0] || '').replace(/\*/g, '').trim(); if (!name || /^total$/i.test(name)) return;
+      const n = parseFloat(r[spAt]); out.push({sp: Number.isFinite(n) ? n : 0, done: /^(done|complete|completed|closed|shipped|finished)$/i.test((r[stAt] || '').replace(/\s+/g, ' ').trim())}); });
+  }
+  return out;
+}
+const wd = (a, b) => { let n = 0; for (let t = a; t <= b; t = add(t, 1)) if (t.getDay() % 6) n++; return n; };
+function home() {
+  const pf = S.portfolio || {projects: [], milestones: []}, byId = id => projectById(id) || pf.projects.find(p => p.id === id) || {};
+  const row = (cls, href, name, sub, right, tip, k) => `<a class="r1 ${cls}" href="${href}" data-k="${k}" ${tip ? `data-tip="${esc(tip)}"` : ''}><span class="k"></span><span class="t"><b>${esc(name)}</b>${sub ? `<span class="pn">${sub}</span>` : ''}</span>${right}</a>`;
+  const late = [];
+  (S.late.groups || []).forEach(g => g.items.forEach(it => {
+    const p = byId(g.project_id), m = /^'(.+?)'/.exec(it.message || ''), nm = m ? m[1] : it.message;
+    late.push({p, name: nm, n: it.days_late || 0, why: it.message, k: `late-${it.rule}-${it.phase_id || it.milestone_id}`});
+  }));
+  late.sort((a, b) => b.n - a.n);
+  const rp = S.projects.map(p => ({p, x: repeatOf(p.id)})).filter(z => z.x && !['done', 'idea'].includes(stageOf(z.p)));
+  const ch = pf.projects.filter(p => !['done', 'idea'].includes(stageOf(p))).flatMap(p => (p.challenges || []).map(c => ({p: byId(p.id).id ? byId(p.id) : p, c})));
+  const ready = (S.late.ready || []).flatMap(g => g.items.map(it => ({p: byId(g.project_id), it})));
+  const fin = S.projects.filter(p => stageOf(p) === 'ready');
+  const attn = late.length + rp.length + ch.length + ready.length + fin.length;
+  const bits = [[late.length, 'late'], [ch.length, 'challenge'], [rp.length, 'repeating'], [ready.length + fin.length, 'to close']].filter(b => b[0]).map(b => `${b[0]} ${b[1]}`).join(' · ');
+  const attnRows = late.map(x => row('late', `#/project/${x.p.id}`, x.name, esc(x.p.name || ''), ownerChip(x.p) + `<span class="px late">${x.n} d late</span>`, x.why, x.k)).join('')
+    + rp.map(({p, x}) => row('late', `#/project/${p.id}`, p.name, 'keeps slipping', ownerChip(p) + `<span class="px late">same cause ×${x.n}</span>`, `${x.n} moves for “${x.cause}”: solve the cause, not only the date`, `rep-${p.id}`)).join('')
+    + ch.map(({p, c}) => row('warn', `#/project/${p.id}?phase=${c.phase_id}`, c.name, esc(p.name), ownerChip(p) + '<span class="px warn">challenge</span>', c.challenge, `ch-${c.phase_id}`)).join('')
+    + fin.map(p => row('ok', `#/project/${p.id}`, p.name, 'every checkpoint reached', ownerChip(p) + '<span class="px ok">ready to finish</span>', 'Mark it finished on the project, with what was delivered', `fin-${p.id}`)).join('')
+    + ready.map(({p, it}) => row('ok', `#/project/${p.id}?phase=${it.phase_id}`, it.name || it.phase_name || 'Phase', esc(p.name || ''), ownerChip(p) + '<span class="px ok">ready to close</span>', `${p.name}: every deliverable ticked, the phase is not marked done`, `rdy-${it.phase_id}`)).join('');
+  const me = st.as || S.me, mine = S.mine && S.mine.known ? S.mine.rows.filter(r => r.state !== 'done') : [];
+  const mineSp = mine.reduce((a, r) => a + (parseFloat(r.points) || 0), 0), notStarted = mine.filter(r => /not\s*started|to\s*do/i.test(r.status || '')).length;
+  const plate = mine.map((r, i) => row('blue', '/#/sprint/' + r.sprint, r.task.replace(/\*\*/g, ''), `${r.role === 'pic' ? 'PIC' : 'Review'}${r.points ? ` · ${esc(r.points)} SP` : ''}`, `<span></span><span class="px ${/block|wait|hold/i.test(r.status) ? 'late' : /progress|review|pr\b|test/i.test(r.status) ? 'date' : 'plain'}">${esc(r.status || 'No status')}</span>`, `${r.role === 'pic' ? 'You are PIC' : 'You review'} · sprint ${r.sprint}`, `mine-${i}`)).join('');
+  const up = pf.milestones.filter(m => !m.achieved && m.target_date && d(m.target_date) >= TODAY && d(m.target_date) <= add(TODAY, 60)).sort((a, b) => a.target_date < b.target_date ? -1 : 1);
+  const coming = up.map(m => { const p = byId(m.project_id); return row('', `#/project/${p.id}`, m.name, esc(p.name || ''), ownerChip(p) + `<span class="px plain">in ${days(TODAY, d(m.target_date))} d</span>`, `${p.name}: due ${fmtY(d(m.target_date))}`, `up-${m.id}`); }).join('');
+  const SR = sprintRows(), sp = SR.reduce((a, l) => a + l.sp, 0), spDone = SR.filter(l => l.done).reduce((a, l) => a + l.sp, 0);
+  const W = S.sprint && S.sprint.window, sprDay = W ? Math.max(0, wd(d(W.start), TODAY < d(W.end) ? TODAY : d(W.end))) : 0, sprLen = W ? wd(d(W.start), add(d(W.end), -1)) : 0;
+  const col = (id, title, n, body, empty, tools = '') => `<section class="col3" ${id ? `id="${id}"` : ''}><div class="sec-h"><h2>${title}</h2>${tools}<span class="n">${n}</span></div><div class="list">${body || `<p class="empty1">${empty}</p>`}</div></section>`;
+  const plateEmpty = !me ? `Sign-in is off, so the page does not know you. <button type="button" class="linkb" data-act="pickme">Show for…</button>` : S.mine && !S.mine.known ? `No @${esc(me)} in the directory yet.` : 'Nothing open with your name on it.';
+  return `<div class="page wide">
+    <div class="crumb">${DOW[TODAY.getDay()]}, ${fmtY(TODAY)}</div>
+    <h1 class="title">Home</h1>
+    <div class="sigband">
+      <a class="sig ${attn ? 'red' : 'calm'}" href="#attn" data-act="jumpattn" data-k="sig-attn"><span class="big">${attn}</span><span><b>need attention</b><small>${bits || 'Nothing late, nothing blocked'}</small></span></a>
+      <a class="sig blue" href="/#/sprint" data-k="sig-mine"><span class="big">${me ? mine.length : '–'}</span><span><b>on your plate${st.as ? ` · @${esc(st.as)}` : ''}</b><small>${me ? `${mineSp} SP · ${notStarted} not started` : 'Sign in to see yours'}</small></span></a>
+      <a class="sig" href="/#/sprint${S.sprint ? '/' + S.sprint.number : ''}" data-k="sig-sprint" data-tip="Read from the current sprint file only">${S.sprint ? `<span class="big">${sprDay}<small>/${sprLen}</small></span><span><b>Sprint ${S.sprint.number}, day ${sprDay}</b><small>${spDone} of ${sp} SP done</small><span class="mtr"><i style="width:${sp ? spDone / sp * 100 : 0}%"></i></span></span>` : '<span class="big">–</span><span><b>No sprint running</b><small>Start one on the Sprint page</small></span>'}</a>
+    </div>
+    <div class="cols3b">
+      ${col('attn', 'Needs attention', attn, attnRows, 'Nothing late, nothing challenged.')}
+      ${col('', 'On your plate', me ? mine.length : 0, plate, plateEmpty, me ? `<button type="button" class="qbtn" data-act="pickme" aria-label="Show for someone else" data-tip="Show another person's plate. Kept in the link only.">@</button>` : '')}
+      ${col('', 'Coming up', up.length, coming, 'No checkpoint in the next 60 days.')}
+    </div>
+  </div>`;
+}
+
+/* ---------- Projects: a list beside the page ---------- */
+function plist() {
+  const qStart = new Date(TODAY.getFullYear(), Math.floor(TODAY.getMonth() / 3) * 3, 1);
+  const pf = S.portfolio ? Object.fromEntries(S.portfolio.projects.map(p => [p.id, p])) : {};
+  const endOf = p => (pf[p.id] && pf[p.id].span_end) || p.updated_at || '';
+  const archived = p => stageOf(p) === 'done' && endOf(p) && d(endOf(p)) < qStart;
+  const live = S.projects.filter(p => !['idea', 'done'].includes(stageOf(p))).sort((a, b) => (stageOf(b) === 'overdue') - (stageOf(a) === 'overdue') || (a.tier || 9) - (b.tier || 9));
+  const ideas = S.projects.filter(p => stageOf(p) === 'idea'), done = S.projects.filter(p => stageOf(p) === 'done' && !archived(p)), arch = S.projects.filter(archived);
+  const showArch = st.arch || arch.some(p => p.id === st.pid);
+  const it = p => `<a class="pli" href="#/project/${p.id}" ${p.id === st.pid ? 'aria-current="page"' : ''}>${stageOf(p) === 'idea' ? ic('idea', 15) : pie(p, 15)}<span>${esc(p.name)}</span></a>`;
+  const grp = (t, list) => list.length ? `<div class="plg">${t}</div>${list.map(it).join('')}` : '';
+  return `<nav class="plist" aria-label="Projects"><div class="plh"><b>Projects</b><button type="button" class="lblplus" data-act="newproj" aria-label="New project" data-tip="New project">${ic('plus', 15, 2)}</button></div>
+    ${grp('In flight', live)}${grp('Ideas', ideas)}${grp('Completed this quarter', done)}
+    ${arch.length ? `<button type="button" class="pli arch" data-act="arch" aria-expanded="${showArch}" data-tip="Finished before this quarter began">${ic('folder', 15)}<span>Archive</span><span class="n">${arch.length}</span></button>${showArch ? arch.map(it).join('') : ''}` : ''}</nav>`;
+}
+const projectView = () => `<div class="pwrap">${plist()}${S.plan && S.plan.project.id === st.pid ? project() : `<div class="page"><p class="lede">${S.error || (S.plan === null ? 'That project is not there any more.' : 'Loading…')}</p></div>`}</div>`;
+
+const STEP_WHY = {
+  idea: 'Nobody has committed to it yet. It needs a checkpoint before it can be promoted.',
+  planning: 'Committed, but its work or its checkpoint is not named yet.',
+  planned: 'Work and a checkpoint are named. It is waiting only for dates.',
+  dated: 'Every phase has a date. It has not started yet.',
+  active: 'Every phase has a date and today falls inside its runway.',
+  overdue: 'Its runway has run out with phases still open, or a checkpoint passed without being reached.',
+  ready: 'Every checkpoint is reached. It is done once somebody marks it finished, with what was delivered.',
+  done: 'Somebody marked it finished, or closed it without finishing.'
+};
+const STEPS = [['idea', 'Idea'], ['planning', 'Planning'], ['planned', 'Planned'], ['dated', 'Dated'], ['active', 'Active'], ['ready', 'Ready'], ['done', 'Done']];
+function ladderSvg(cur) {
+  const x = i => 40 + i * 80, Y = 34, ov = cur === 'overdue';
+  const node = (i, k, l) => { const on = k === cur; return `<g><circle cx="${x(i)}" cy="${Y}" r="${on ? 11 : 7}" fill="${on ? 'var(--accent)' : 'var(--bg)'}" stroke="${on ? 'var(--accent)' : 'var(--faint)'}" stroke-width="2"/><text x="${x(i)}" y="${Y + 30}" text-anchor="middle" font-size="12.5" font-weight="${on ? 700 : 500}" fill="${on ? 'var(--ink)' : 'var(--muted)'}">${l}</text></g>`; };
+  return `<svg viewBox="0 0 560 128" width="100%" role="img" aria-label="Status steps: ${STEPS.map(s => s[1]).join(', ')}, and Overdue">
+    <line x1="${x(0)}" y1="${Y}" x2="${x(6)}" y2="${Y}" stroke="var(--hair)" stroke-width="2"/>
+    <line x1="${x(0)}" y1="${Y}" x2="${x(1)}" y2="${Y}" stroke="var(--faint)" stroke-width="2" stroke-dasharray="4 4"/>
+    <text x="${(x(0) + x(1)) / 2}" y="${Y - 12}" text-anchor="middle" font-size="11" fill="var(--faint)">promote</text>
+    <text x="${(x(5) + x(6)) / 2}" y="${Y - 12}" text-anchor="middle" font-size="11" fill="var(--faint)">finish</text>
+    <path d="M${x(3)},${Y + 8} C${x(3)},${Y + 70} ${x(4) - 30},${Y + 70} ${x(4) - 6},${Y + 70} M${x(4)},${Y + 8} L${x(4)},${Y + 60}" fill="none" stroke="var(--late)" stroke-opacity=".45" stroke-width="1.6" stroke-dasharray="3 4"/>
+    ${STEPS.map(([k, l], i) => node(i, k, l)).join('')}
+    <circle cx="${x(4)}" cy="${Y + 70}" r="${ov ? 11 : 7}" fill="${ov ? 'var(--late)' : 'var(--bg)'}" stroke="var(--late)" stroke-width="2"/>
+    <text x="${x(4) + 18}" y="${Y + 75}" font-size="12.5" font-weight="${ov ? 700 : 500}" fill="var(--late)">Overdue</text></svg>`;
+}
+
+/* The plan's geometry: weeks while nothing is dated (decision 11), else a calendar. */
+function planAxis(plan) {
+  const ph = plan.phases, ms = plan.milestones;
+  const anyDated = ph.some(q => q.start_date) || ms.some(m => m.target_date);
+  const weeks = !anyDated;
+  if (weeks) {
+    const tot = ph.reduce((a, q) => a + (q.duration_weeks || 0), 0) + 1, x = w => w / tot * 100;
+    let acc = 0; const w0 = {}; ph.forEach(q => { w0[q.id] = acc; acc += q.duration_weeks || 0; });
+    const axis = Array.from({length: Math.ceil(tot)}, (_, i) => i).filter(i => tot <= 14 || i % 2 === 0).map(i => `<span class="m" style="left:${x(i)}%">Wk ${i + 1}</span>`).join('');
+    return {weeks, x, tot, w0, axis, tl: '', wks: acc};
+  }
+  const starts = ph.filter(q => q.start_date).map(q => d(q.start_date)).concat(ms.filter(m => m.target_date).map(m => d(m.target_date)));
+  const ends = ph.filter(q => q.start_date).map(phaseEnd).concat(ms.filter(m => m.target_date).map(m => d(m.target_date)));
+  const s = starts.reduce((a, b) => a < b ? a : b), e = ends.reduce((a, b) => a > b ? a : b);
+  const w0 = add(s, -5), w1 = add(e, 12), tot = days(w0, w1), x = t => days(w0, t) / tot * 100;
+  const months = []; for (let t = new Date(w0.getFullYear(), w0.getMonth() + 1, 1); t < w1; t = new Date(t.getFullYear(), t.getMonth() + 1, 1)) months.push(t);
+  const showToday = TODAY > w0 && TODAY < w1;
+  return {weeks, x, tot, s, e, showToday, tl: showToday ? `<div class="todayline" style="left:${x(TODAY)}%"></div>` : '',
+    axis: months.map(t => `<span class="m" style="left:${x(t)}%">${MON[t.getMonth()]}</span>`).join('') + (showToday ? `<span class="todaytag" style="left:${x(TODAY)}%">Today</span>` : '')};
+}
+const sortedPhases = plan => plan.phases.slice().sort((a, b) => (a.sort_order - b.sort_order) || a.id - b.id);
+const sortedMs = plan => plan.milestones.slice().sort((a, b) => (a.sort_order - b.sort_order) || a.id - b.id);
+function slipBtn(p, plan) {
+  const v = S.versions[p.id], x = repeatOf(p.id), counted = v ? v.counted : [];
+  const slip = [...plan.phases.map(q => (q.variance && q.variance.slip) || 0), ...plan.milestones.map(m => (m.variance && m.variance.slip) || 0)].reduce((a, b) => a + Math.max(0, b), 0);
+  if (!counted.length && !slip) return '<span style="color:var(--faint)">Never moved</span> <button type="button" class="linkb small2" data-act="slips">History</button>';
+  return `<button type="button" class="slipbtn ${x ? 'hot' : ''}" data-act="slips" data-k="slips">${x ? ic('flag', 13, 2.2) + `Same cause ×${x.n} · ` : ''}${counted.length ? plural(counted.length, 'move') + ' · ' : ''}+${slip} d ›</button>`;
+}
+function project() {
+  const plan = S.plan, p = plan.project, stg = stageOf(p);
+  try { localStorage.setItem('mm-calm-recent', p.id); } catch (e) {}
+  const A = planAxis(plan), phs = sortedPhases(plan), mss = sortedMs(plan);
+  const pts = phs.reduce((a, q) => a + (q.effort_points || 0), 0), wks = phs.reduce((a, q) => a + (q.duration_weeks || 0), 0);
+  const own = ownerTxt(p);
+  const phRow = q => {
+    const dl = q.deliverables || [], done = dl.filter(z => z.done).length, o = !st.shot && st.open.has(q.id), ov = A.weeks ? 0 : overDays(q);
+    const stc = 'st-' + ({planned: 'plan', in_progress: 'prog', done: 'done'}[q.status] || 'plan'), fill = q.status === 'done' ? 100 : dl.length ? done / dl.length * 100 : 0;
+    const e = phaseEnd(q), actual = q.delivered_on ? d(q.delivered_on) : null;
+    const vs = q.status === 'done' && q.baseline_end && actual ? ' · ' + vsPromise(q.variance && q.variance.late, d(q.baseline_end), actual) : '';
+    const tip = `${q.name}: ${STATUS_LABEL[q.status] || q.status} · ${done} of ${dl.length} deliverables${q.challenge ? ' · challenge: ' + q.challenge : ''}`;
+    const flag = q.challenge ? `<span class="chalflag">${ic('flag', 13, 2.2)}</span>` : '';
+    let lane;
+    if (A.weeks) lane = `<div class="bar ${stc}" style="left:${A.x(A.w0[q.id])}%;width:${A.x(q.duration_weeks)}%" data-tip="${esc(tip)}"><i style="width:${fill}%"></i>${flag}</div>`;
+    else if (q.start_date) lane = `<div class="bar ${stc} ${ov ? 'warnout' : ''}" style="left:${A.x(d(q.start_date))}%;width:${(q.duration_weeks * 7) / A.tot * 100}%" data-tip="${esc(tip)}"><i style="width:${fill}%"></i>${flag}</div>${ov ? `<div class="over" style="left:${A.x(e)}%;width:${A.x(TODAY) - A.x(e)}%" data-tip="${ov} days past its planned end"></div><span class="overtxt" style="left:${A.x(TODAY)}%">${ov} d over · ${esc(own)}</span>` : ''}`;
+    else lane = `<div class="undated" style="background:var(--bg);z-index:1">${q.duration_weeks} weeks, not placed yet</div>`;
+    const ix = A.weeks ? A.w0[q.id] : 0;
+    return `<div class="p-row" data-row="phase:${q.id}">
+      <span class="grip"><button type="button" class="drag" data-drag="phase:${q.id}" data-k="drag-phase-${q.id}" aria-label="Move ${esc(q.name)}: Alt+Up or Alt+Down" data-tip="Drag, or Alt+↑ / Alt+↓">${ic('drag', 14)}</button>${phaseIcon(q, ov > 0)}</span>
+      <button type="button" class="nm" data-tw="${q.id}" data-k="tw-${q.id}" aria-expanded="${o}" aria-label="${o ? 'Hide' : 'Show'} what is in ${esc(q.name)}"><span class="nmt"><span class="chev2">${ic('chev', 14, 2.2)}</span><span class="ell">${esc(q.name)}</span><span class="dlpill">${dl.length ? `${done}/${dl.length} deliverable${dl.length > 1 ? 's' : ''}` : 'No deliverables yet'}</span></span><small>${A.weeks ? `Week ${ix + 1}–${ix + q.duration_weeks} · ` : q.start_date ? `${fmt(d(q.start_date))} – ${fmt(add(e, -1))} · ` : 'Not dated yet · '}${+q.duration_weeks} wk · ${q.effort_points} pts${ov ? ` · <span style="color:var(--late);font-weight:600">${ov} days over</span>` : ''}${vs}${q.challenge ? ' · <span style="color:var(--warn);font-weight:600">challenge</span>' : ''}</small></button>
+      <div class="lane">${A.tl}${lane}</div>
+      <span class="ct"><button type="button" class="rmx" data-act="rmphase" data-q="${q.id}" aria-label="Remove ${esc(q.name)}">${ic('x', 14, 2)}</button></span></div>
+      ${o ? `<div class="dls"><div class="pedit">
+          <label>Name<input class="w-name" data-pf="name" data-q="${q.id}" data-k="pf-name-${q.id}" data-was="${esc(q.name)}" value="${esc(q.name)}" ${blameAt('phase', q.id, 'name')}></label>
+          <label>Status<button type="button" class="ffb" data-act="pkphst" data-q="${q.id}" data-k="pkphst-${q.id}" ${blameAt('phase', q.id, 'status')}><span class="v">${STATUS_LABEL[q.status] || q.status}</span>${ic('chev', 14, 2)}</button></label>
+          <label>Starts<button type="button" class="ffb" data-act="pkphstart" data-q="${q.id}" data-k="pkphstart-${q.id}" ${blameAt('phase', q.id, 'start_date')}><span class="v">${q.start_date ? fmtY(d(q.start_date)) : 'Not dated'}</span>${ic('sprint', 15)}</button></label>
+          <label>Weeks<input class="w-num" type="number" min="0.2" step="any" data-pf="duration_weeks" data-q="${q.id}" data-k="pf-wk-${q.id}" value="${+q.duration_weeks}" ${blameAt('phase', q.id, 'duration_weeks')}></label>
+          <label>Points<input class="w-num" type="number" min="0" data-pf="effort_points" data-q="${q.id}" data-k="pf-pts-${q.id}" value="${q.effort_points}" ${blameAt('phase', q.id, 'effort_points')}></label>
+          <label style="flex:1;min-width:260px">Challenge<input style="width:100%" data-pf="challenge" data-q="${q.id}" data-k="pf-chal-${q.id}" data-was="${esc(q.challenge || '')}" value="${esc(q.challenge || '')}" placeholder="A blocker to raise, or empty" ${blameAt('phase', q.id, 'challenge')}></label>
+          ${committed(p) && q.start_date ? '<button type="button" class="qbtn" aria-label="About moving dates" data-tip="This project is committed: changing the start or the weeks asks why, with a cause.">?</button>' : ''}
+          ${q.status === 'done' && q.delivered_on ? `<span class="hintx">Done ${fmtY(d(q.delivered_on))}${q.baseline_end ? `, first promised ${fmtY(add(d(q.baseline_end), 0))}` : ''}.</span>` : ''}</div>
+        <div class="dlist" data-list="deliverable:${q.id}">${(q.deliverables || []).slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id).map(z => `<div class="dlrow" data-row="deliverable:${z.id}"><button type="button" class="drag" data-drag="deliverable:${z.id}" data-k="drag-dl-${z.id}" aria-label="Move ${esc(z.name)}: Alt+Up or Alt+Down" data-tip="Drag, or Alt+↑ / Alt+↓">${ic('drag', 13)}</button><label class="chk"><input type="checkbox" data-dl="${z.id}" data-k="dl-${z.id}" ${z.done ? 'checked' : ''} aria-label="${esc(z.name)} done"></label><input class="dlname ${z.done ? 'on' : ''}" data-dlname="${z.id}" data-k="dlname-${z.id}" data-was="${esc(z.name)}" value="${esc(z.name)}" aria-label="Deliverable name" ${blameAt('deliverable', z.id, 'name')}><span class="dref" data-tip="Write D-${z.id} in a sprint row to link it">D-${z.id}</span><button type="button" class="rmx" data-act="rmdl" data-d="${z.id}" aria-label="Remove ${esc(z.name)}">${ic('x', 14, 2)}</button></div>`).join('')}</div>
+        ${st.adding === q.id ? `<div class="dlin"><input id="new-dl" data-q="${q.id}" placeholder="Deliverable name, then Enter" aria-label="New deliverable"><button type="button" class="ghost" data-act="dlcancel">Cancel</button></div>` : `<button type="button" class="addline" data-act="adddl" data-q="${q.id}" data-k="adddl-${q.id}" style="max-width:520px">${ic('plus', 16)}Add a deliverable</button>`}</div>` : ''}`;
+  };
+  const datedPh = phs.filter(q => A.weeks || q.start_date), loose = A.weeks ? [] : phs.filter(q => !q.start_date);
+  const ph = datedPh.map(phRow).join('') + (loose.length ? `<div class="vsp">Not placed yet · ${loose.reduce((a, q) => a + q.duration_weeks, 0)} weeks</div>` + loose.map(phRow).join('') : '');
+  const ms = mss.map(m => { const l = !A.weeks && msLate(m), at = m.achieved_on ? d(m.achieved_on) : null, tg = m.target_date ? d(m.target_date) : null;
+    return `<div class="p-row" data-row="milestone:${m.id}"><span class="grip"><button type="button" class="drag" data-drag="milestone:${m.id}" data-k="drag-ms-${m.id}" aria-label="Move ${esc(m.name)}: Alt+Up or Alt+Down" data-tip="Drag, or Alt+↑ / Alt+↓">${ic('drag', 14)}</button></span>
+      <button type="button" class="nm" data-act="msopen" data-m="${m.id}" data-k="msopen-${m.id}" aria-expanded="${st.msOpen.has(m.id)}">${esc(m.name)}<small>${!tg ? 'Checkpoint · no date yet' : m.achieved ? `Reached ${fmt(at || tg)}${m.baseline_target && at ? ' · ' + vsPromise(m.variance && m.variance.late, d(m.baseline_target), at) : ''}` : l ? `<span style="color:var(--late);font-weight:600">${days(tg, TODAY)} days late · was due ${fmt(tg)} · ${esc(own)}</span>` : `Checkpoint · ${fmt(tg)}`}</small></button>
+      <div class="lane">${A.tl}${tg && !A.weeks ? `${l ? `<div class="lateline" style="left:${A.x(tg)}%;width:${A.x(TODAY) - A.x(tg)}%"></div><span class="overtxt" style="left:${A.x(TODAY)}%">${days(tg, TODAY)} d late · ${esc(own)}</span>` : ''}<div class="dia ${m.achieved ? 'hit' : l ? 'late' : ''}" style="left:${A.x(tg)}%"></div>` : A.weeks ? `<div class="dia" style="left:${A.x(A.wks)}%" data-tip="After the last phase, once it is dated"></div>` : '<div class="undated" style="background:var(--bg);z-index:1">No date yet</div>'}</div>
+      <span class="ct" style="display:flex;gap:2px;justify-content:flex-end;align-items:center"><button type="button" class="ms-act" data-act="reach" data-m="${m.id}" data-k="reach-${m.id}" ${blameAt('milestone', m.id, 'achieved')}>${m.achieved ? 'Undo' : 'Reach'}</button><button type="button" class="rmx" data-act="rmms" data-m="${m.id}" aria-label="Remove ${esc(m.name)}">${ic('x', 14, 2)}</button></span></div>
+      ${!st.shot && st.msOpen.has(m.id) ? `<div class="dls"><div class="pedit"><label>Name<input class="w-name" data-mf="name" data-m="${m.id}" data-k="mf-name-${m.id}" data-was="${esc(m.name)}" value="${esc(m.name)}" ${blameAt('milestone', m.id, 'name')}></label><label>Target<button type="button" class="ffb" data-act="pkmsdate" data-m="${m.id}" data-k="pkmsdate-${m.id}" ${blameAt('milestone', m.id, 'target_date')}><span class="v">${tg ? fmtY(tg) : 'No date'}</span>${ic('sprint', 15)}</button></label>${committed(p) && tg ? '<button type="button" class="qbtn" aria-label="About moving the target" data-tip="Committed: changing the target asks why, with a cause.">?</button>' : ''}</div></div>` : ''}`; }).join('');
+  const deps = plan.dependencies || [], waits = deps.filter(x => x.successor_project_id === p.id), blocks = deps.filter(x => x.predecessor_project_id === p.id);
+  const chip = (x, other, verb) => { const o = projectById(other) || {id: other, name: verb === 'Waits on' ? x.predecessor_name : x.successor_name}; return `<span class="lchip"><span>${verb}</span><a class="chip" href="#/project/${o.id}">${o.derived_stage ? pie(o, 14) : ''}${esc(o.name)}</a><button type="button" class="rmx unlink" data-act="unlink" data-dep="${x.id}" data-k="unlink-${x.id}" aria-label="Unlink ${esc(o.name)}" data-tip="Unlink">${ic('x', 13, 2)}</button></span>`; };
+  const warns = plan.warnings || [];
+  const isDone = stg === 'done', finished = isDone && p.end_kind === 'finished', closed = isDone && p.end_kind === 'closed';
+  const lastMs = mss.filter(m => m.achieved).sort((a, b) => (a.achieved_on || a.target_date) < (b.achieved_on || b.target_date) ? 1 : -1)[0];
+  const finRow = isDone && !closed && lastMs && lastMs.achieved_on ? `${fmtY(d(lastMs.achieved_on))} ${lastMs.baseline_target ? vsPromise(lastMs.variance && lastMs.variance.late, d(lastMs.baseline_target), d(lastMs.achieved_on)) : ''}` : '';
+  const stTag = closed ? '<span class="tag warn">Done · Closed, not finished</span>' : `<span class="tag ${TAG[stg] || 'plain'}">${esc(doneLabel(p))}${st.shot ? '' : ' · why?'}</span>`;
+  const sp = A.weeks ? null : [A.s, A.e];
+  const nUndated = phs.filter(q => !q.start_date).length;
+  return `<div class="page ${st.shot ? 'shot' : ''}">
+    <div class="crumb"><a href="#/plan">Plan${stg === 'idea' ? ' · Ideas' : ''}</a><span>/</span><span>${esc(p.track || 'No track')}</span></div>
+    <h1 class="title" contenteditable="true" spellcheck="false" data-pname="${p.id}" data-k="p-name" data-was="${esc(p.name)}" aria-label="Project name" role="textbox" ${blameAt('project', p.id, 'name')}>${esc(p.name)}</h1>
+    <dl class="props">
+      <div class="prop"><dt>Status</dt><dd><button type="button" class="statusbtn" data-act="ladder" data-k="ladder" aria-label="Why ${esc(doneLabel(p))}" ${blameAt('project', p.id, 'stage')}>${stTag}</button></dd></div>
+      <div class="prop"><dt>Owner</dt><dd><button type="button" class="propbtn" data-act="pkowner" data-k="pkowner" ${blameAt('project', p.id, 'owner')}>${p.owner ? who(p.owner) : '<span style="color:var(--late);font-weight:600">No owner</span>'}${ic('chev', 13, 2)}</button></dd></div>
+      <div class="prop"><dt>Track</dt><dd><button type="button" class="propbtn" data-act="pktrack" data-k="pktrack" ${blameAt('project', p.id, 'track')}>${p.track ? `<i class="tdot" style="background:var(--i${tk(p)})"></i>${esc(p.track)}` : '<span style="color:var(--faint)">No track</span>'}${ic('chev', 13, 2)}</button></dd></div>
+      <div class="prop"><dt>Kind</dt><dd><button type="button" class="propbtn" data-act="pkkind" data-k="pkkind" ${blameAt('project', p.id, 'kind')}>${p.kind ? esc(p.kind) : '<span style="color:var(--faint)">Empty</span>'}${ic('chev', 13, 2)}</button></dd></div>
+      <div class="prop"><dt>Dates</dt><dd>${sp ? `<button type="button" class="propbtn" data-act="pkdates" data-k="pkdates" data-tip="Pick a new start. You choose which dates move with it.">${fmt(sp[0])} → ${fmtY(add(sp[1], -1))}${ic('chev', 13, 2)}</button>` : `<span style="color:var(--faint)" data-tip="Give a phase a start, or lay out the undated ones">${A.weeks ? `${wks} weeks, not dated yet` : 'Not dated yet'}</span>`}</dd></div>
+      <div class="prop"><dt>Tier</dt><dd><button type="button" class="propbtn" data-act="pktier" data-k="pktier" ${blameAt('project', p.id, 'tier')}>${p.tier ? 'Tier ' + p.tier : 'Unranked'}${ic('chev', 13, 2)}</button></dd></div>
+      <div class="prop"><dt>Effort</dt><dd>${+wks.toFixed(1)} weeks · ${pts} pts</dd></div>
+      <div class="prop"><dt>Progress</dt><dd style="display:flex;gap:8px;align-items:center">${pie(p, 16)}${pct(p)}%</dd></div>
+      ${finRow ? `<div class="prop"><dt>Finished</dt><dd style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${finRow}</dd></div>` : ''}
+      ${st.shot || stg === 'idea' ? '' : `<div class="prop"><dt>Dates moved</dt><dd>${slipBtn(p, plan)}</dd></div>`}
+    </dl>
+    ${stg === 'ready' && !st.shot ? `<div class="promo finish">${ic('check', 20, 2)}<span style="flex:1;min-width:240px"><b>Every checkpoint is reached.</b> Confirm the work is done, then mark it finished with a line on what was delivered.</span><button type="button" class="btn" data-act="finish" data-k="finish">Mark finished</button></div>` : ''}
+    ${finished ? `<div class="finban">${ic('check', 20, 2)}<span><b>Finished</b><small>${esc(p.end_note || '')}</small></span></div>` : ''}
+    ${closed ? `<div class="closedban">${ic('flag', 20)}<span><b>Closed without finishing${p.end_cause ? ' · ' + esc(p.end_cause) : ''}</b><small>${p.end_note ? `“${esc(p.end_note)}”` : ''}</small></span></div>` : ''}
+    <div class="goal" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Goal" data-pgoal="${p.id}" data-k="p-goal" data-was="${esc(p.goal || '')}" data-ph="What does done look like?" ${blameAt('project', p.id, 'goal')}>${esc(p.goal || '')}</div>
+    ${warns.length && !st.shot ? `<details class="attn"><summary>${ic('warn', 18)}${plural(warns.length, 'thing')} to look at<span class="chev">${ic('chev', 16)}</span></summary><ul>${warns.map(w => `<li><code>${esc(w.rule)}</code>${esc(w.message)}</li>`).join('')}</ul></details>` : ''}
+    ${stg === 'idea' ? `<div class="promo">${ic('idea', 20)}<span style="flex:1;min-width:240px"><b>This is still an idea.</b> Dates move freely until it is promoted; from then on, a moved date asks why.</span><button type="button" class="btn" data-act="promote" data-k="promote" ${mss.length ? '' : 'disabled aria-disabled="true" data-tip="Add a checkpoint first"'}>Promote to the roadmap</button></div>` : ''}
+    <section class="sec"><div class="sec-h"><h2>Plan</h2><button type="button" class="qbtn" data-act="anatomy" aria-label="How to read the plan" data-tip="Blue planned, green in progress, grey done. A red outline is late; the stripes are the days over.">?</button><span class="aside">${A.weeks ? 'In weeks, one after another, until a phase is dated' : `${mss.filter(m => m.achieved).length} of ${plural(mss.length, 'checkpoint')} reached`}</span>
+      ${nUndated && !st.shot ? `<button type="button" class="ghost" data-act="layout" data-k="layout" style="margin-left:auto;color:var(--accent)">Lay out ${nUndated} undated</button>` : ''}<div class="tools"><button type="button" class="ghost" data-act="addphase" data-k="addphase">${ic('plus', 16)}Phase</button><button type="button" class="ghost" data-act="addms" data-k="addms">${ic('plus', 16)}Checkpoint</button><button type="button" class="ghost" data-act="pmenu" data-k="pmenu" aria-label="More">${ic('more', 18)}</button></div></div>
+      <div class="scroll"><div class="plan" style="min-width:560px">
+        <div class="p-axis"><span></span><span></span><div class="lane">${A.axis}</div><span></span></div>
+        <div data-list="phase:${p.id}">${ph}</div><div data-list="milestone:${p.id}">${ms}</div>
+      </div></div>
+      ${st.shot ? '' : `<button type="button" class="addline" data-act="addpc" data-k="addpc">${ic('plus', 16)}Add a phase or checkpoint</button>`}
+    </section>
+    <section class="sec"><div class="sec-h"><h2>Linked work</h2></div>
+      <div class="links">${waits.map(x => chip(x, x.predecessor_project_id, 'Waits on')).join('')}${blocks.map(x => chip(x, x.successor_project_id, 'Blocks')).join('')}
+      ${!waits.length && !blocks.length ? '<span>Nothing linked.</span>' : ''}${st.shot ? '' : `<button type="button" class="ghost" data-act="link" data-k="link">${ic('plus', 16)}Link</button>`}</div></section>
+    <section class="sec notesec"><div class="sec-h"><h2>Notes</h2><button type="button" class="qbtn" aria-label="About notes" data-tip="Ideas and context anyone on the team can add">?</button></div>
+      <textarea class="notes" data-pnotes="${p.id}" data-k="p-notes" data-was="${esc(p.notes || '')}" aria-label="Notes" placeholder="A new idea, a link, something the next person should know" ${blameAt('project', p.id, 'notes')}>${esc(p.notes || '')}</textarea></section>
+  </div>${st.shot ? '<button type="button" class="btn soft shotexit" data-act="shot">Exit screenshot mode</button>' : ''}`;
+}
+
+/* ---------- a moved date: the item, the later dates if wanted, then why ----------
+ * Nothing moves by itself (NN 1): the dialog lists every date it would write,
+ * and nothing is written until Move. On a committed project a move asks for a
+ * cause and a sentence (amendments 15, 17), once, for all of it. `Put it back`
+ * writes nothing.
+ *
+ * spec: {p, kind:'phase'|'milestone'|'project', row, field, value, old, from, to, name, slip}
+ *   from/to are the dates that move (a phase's end, a checkpoint's target, a project's start). */
+async function moveFlow(spec) {
+  const {p, kind, row, field, value, old, from, to, name} = spec;
+  const n = days(from, to), pid = p.id;
+  if (!n && kind !== 'project') return writeField(kind, row.id, field, value, old, {msg: `${name} saved.`});
+  const needWhy = committed(p) && (kind === 'project' || !!old);
+  let later = [];
+  try {
+    const after = kind === 'phase' ? iso(spec.oldEnd || from) : kind === 'project' ? iso(from) : iso(from);
+    const r = await api(`/api/projects/${pid}/shift?phase=${kind === 'phase' ? row.id : 0}&after=${after}&days=${n}`);
+    later = (r.move || []).filter(x => !(kind === 'milestone' && x.kind === 'milestone' && x.id === row.id));
+  } catch (e) {}
+  if (kind === 'project') {
+    if (!later.length) { toast('No open dated phase or checkpoint to move.'); return; }
+  } else if (!needWhy && !later.length) {
+    return writeField(kind, row.id, field, value, old, {msg: `${name} moved to ${fmt(d(kind === 'phase' ? iso(to) : value))}.`});
+  }
+  const on = new Set(kind === 'project' ? later.map((_, i) => i) : []);
+  let cause = '';
+  const v = S.versions[pid], prior = v ? v.counted.filter(m => m.ent === kind && m.id === (row && row.id)) : [];
+  const since = (spec.slip || 0) + n;
+  let pf = S.portfolio;
+  if (!pf) { try { pf = S.portfolio = await api('/api/portfolio'); } catch (e) { pf = {projects: [], phases: [], milestones: []}; } }
+  const plan = S.plan && S.plan.project.id === pid ? S.plan : null;
+  const knock = () => {
+    const out = []; if (n <= 0) return out;
+    const carried = new Set(later.filter((_, i) => on.has(i)).map(x => x.kind + x.id));
+    const phs = plan ? plan.phases : pf.phases.filter(q => q.project_id === pid), mss = plan ? plan.milestones : pf.milestones.filter(m => m.project_id === pid);
+    if (kind !== 'project') {
+      phs.forEach(q => { if ((kind === 'phase' && q.id === row.id) || carried.has('phase' + q.id) || !q.start_date || q.status === 'done') return; const s0 = d(q.start_date); if (s0 >= from && s0 < to) out.push([`${q.name} starts ${fmt(s0)}`, 'now before this ends: the two overlap']); });
+      mss.forEach(m => { if ((kind === 'milestone' && m.id === row.id) || carried.has('milestone' + m.id) || !m.target_date || m.achieved) return; const t = d(m.target_date); if (t >= from && t < to) out.push([`${m.name} is due ${fmt(t)}`, 'now falls before this ends']); });
+    }
+    const deps = plan ? plan.dependencies : pf.dependencies || [];
+    const end = kind === 'project' ? add(d((pf.projects.find(x => x.id === pid) || {}).span_end || iso(to)), n) : to;
+    deps.filter(x => x.predecessor_project_id === pid).forEach(x => { const o = pf.projects.find(z => z.id === x.successor_project_id) || projectById(x.successor_project_id); if (!o || !o.span_start) return; const s0 = d(o.span_start); if (s0 < end) out.push([`${o.name} waits on this and starts ${fmt(s0)}`, `owner ${ownerTxt(o)}`]); });
+    return out;
+  };
+  const draw = () => {
+    const ko = knock(), picked = later.filter((_, i) => on.has(i)), why = $('#why') ? $('#why').value : '';
+    const count = (kind === 'project' ? 0 : 1) + picked.length;
+    const would = cause && v ? v.counted.filter(m => m.cause === cause).length + 1 : 0;
+    $('#layer').innerHTML = `<div class="veil" data-cancel></div><div class="rdlg wide2" role="dialog" aria-modal="true" aria-label="Move ${esc(name)}">
+      <h2>${kind === 'project' ? `Move ${esc(p.name)}?` : needWhy ? `Why is ${esc(name)} moving?` : `Move ${esc(name)}?`}</h2>
+      <p class="sub">${esc(kind === 'project' ? 'Its start' : name)} · ${fmt(from)} → ${fmt(to)} · ${sign(n)} days</p>
+      ${kind !== 'project' ? `<div class="slipline"><span><b class="${n > 0 ? 'l' : ''}">${sign(n)} d</b>this move</span><span><b class="${since > 0 ? 'l' : ''}">${sign(since)} d</b>since first promised</span><span><b>${prior.length + 1}</b>${prior.length ? 'moves, this one included' : 'first move'}</span>${picked.length ? `<span><b>${picked.length}</b>later date${picked.length > 1 ? 's' : ''} carried along</span>` : ''}</div>` : ''}
+      ${later.length ? `<div class="lbl">${kind === 'project' ? 'Every open date on the project' : `Dated after ${esc(name)}: move them too?`}</div>${later.map((x, i) => `<label class="chk rip"><input type="checkbox" data-rip="${i}" ${on.has(i) ? 'checked' : ''}><span>${esc(x.name)}<small>${x.kind === 'phase' ? 'Phase starts' : 'Checkpoint'} ${fmt(d(x.from))} → ${fmt(d(x.to))}</small></span></label>`).join('')}` : ''}
+      <div class="lbl">What it knocks on</div>
+      <div class="knock">${ko.length ? ko.map(([a, b]) => `<div class="kr"><span>${ic('warn', 16)}</span><span>${esc(a)}<small>${esc(b)}</small></span></div>`).join('') : '<p class="none">Nothing else on the plan is pushed by this.</p>'}</div>
+      ${needWhy ? `<div class="lbl">Cause</div>${causeButtons(cause)}
+      ${cause && would >= repeatThreshold() ? `<div class="repeat">${ic('warn', 17)}<span>This would be move <b>${would}</b> on ${esc(p.name)} for “${esc(cause)}”. The project is highlighted for the team so the cause gets solved, not only the date.</span></div>` : ''}
+      <div class="lbl">In one sentence</div><textarea id="why" maxlength="500" placeholder="What happened, so the team can learn from it">${esc(why)}</textarea>` : ''}
+      <p class="fine">Each date above is written only when you press Move.${needWhy ? ' Nothing is blocked and nobody approves this; it goes into the slip history with your name on the line.' : ''}</p>
+      <div class="foot"><button type="button" class="ghost" data-cancel data-k="putback">Put it back</button><button type="button" class="btn" id="mv">Move ${plural(count, 'date')}</button></div></div>`;
+    const ok = () => { const b = $('#mv'); b.disabled = !count || (needWhy && !(cause && $('#why').value.trim())); };
+    $$('[data-rip]').forEach(c => c.onchange = () => { c.checked ? on.add(+c.dataset.rip) : on.delete(+c.dataset.rip); draw(); });
+    if (needWhy) { $('#why').oninput = ok; wireCauses(c => { cause = c; draw(); }); }
+    $$('#layer [data-cancel]').forEach(b => b.onclick = () => { close(); refresh(); });
+    $('#mv').onclick = go;
+    ok();
+    (needWhy ? $('#why') : $('#mv')).focus();
+  };
+  const go = async () => {
+    const why = needWhy ? $('#why').value.trim() : '', picked = later.filter((_, i) => on.has(i));
+    close();
+    const extra = needWhy ? {reason: why, cause} : {};
+    try {
+      if (kind !== 'project') await api(`/api/${kind === 'phase' ? 'phases' : 'milestones'}/${row.id}`, {method: 'PUT', body: {[field]: value, ...extra}});
+      let shifted = null;
+      if (picked.length) shifted = await api(`/api/projects/${pid}/shift`, {method: 'POST', body: {days: n, items: picked.map(x => ({kind: x.kind, id: x.id, expect: x.from})), ...(kind === 'phase' && needWhy ? {follows: row.id} : {}), ...extra}});
+      const what = kind === 'project' ? `${p.name} moved ${sign(n)} days` : `${name} moved${picked.length ? `, ${plural(picked.length, 'later date')} with it` : ''}`;
+      toast(`${what}.${needWhy ? ' Recorded with its cause.' : ''}`, async () => {
+        const back = needWhy ? {reason: `Undone straight after: ${why}`, cause} : {};
+        if (picked.length) await api(`/api/projects/${pid}/shift`, {method: 'POST', body: {days: -n, items: picked.map(x => ({kind: x.kind, id: x.id, expect: x.to})), ...back}});
+        if (kind !== 'project') await api(`/api/${kind === 'phase' ? 'phases' : 'milestones'}/${row.id}`, {method: 'PUT', body: {[field]: old, ...back}});
+      });
+      void shifted;
+    } catch (e) { fail(e); }
+    refresh();
+  };
+  draw();
+}
+/* One field, one call, with Undo. `expect` guards text a person typed. */
+async function writeField(kind, id, field, value, old, {msg, expect, undo = true} = {}) {
+  const path = `/api/${{project: 'projects', phase: 'phases', milestone: 'milestones', deliverable: 'deliverables'}[kind]}/${id}`;
+  const body = {[field]: value}; if (expect !== undefined) body.expect = {[field]: expect};
+  try {
+    await api(path, {method: 'PUT', body});
+    toast(msg || 'Saved.', undo ? () => api(path, {method: 'PUT', body: {[field]: old}}) : null);
+  } catch (e) { fail(e); }
+  refresh();
+}
+
+/* ---------- how a project ends (amendment 18) ---------- */
+function finishDlg(p) {
+  $('#layer').innerHTML = `<div class="veil" data-cancel></div><div class="rdlg" role="dialog" aria-modal="true" aria-label="Mark finished"><button class="x" data-cancel aria-label="Close">${ic('x', 18)}</button>
+    <h2>Mark ${esc(p.name)} finished</h2><p class="sub">Every checkpoint is reached. Confirm the work is done.</p>
+    <div class="lbl"><label for="endnote">What was delivered?</label></div>${counterHTML('endnote', NOTE_MAX, 'A short summary, not a paragraph')}
+    <p class="err" id="enderr" role="alert"></p>
+    <div class="foot"><button type="button" class="ghost" data-cancel>Cancel</button><button type="button" class="btn" id="endok" disabled>Finish</button></div></div>`;
+  const ok = $('#endok');
+  wireCounter('endnote', NOTE_MAX, v => { ok.disabled = !v.trim(); });
+  $$('#layer [data-cancel]').forEach(b => b.onclick = close);
+  $('#endnote').focus();
+  ok.onclick = () => endWrite(p, {stage: 'done', end_kind: 'finished', end_note: $('#endnote').value.trim()}, `${p.name} finished.`);
+}
+function closeDlg(p) {
+  let cause = '';
+  $('#layer').innerHTML = `<div class="veil" data-cancel></div><div class="rdlg" role="dialog" aria-modal="true" aria-label="Close without finishing"><button class="x" data-cancel aria-label="Close">${ic('x', 18)}</button>
+    <h2>Close ${esc(p.name)} without finishing?</h2><p class="sub">It reads “Closed, not finished”, so it is never counted as delivered.</p>
+    <div class="lbl">Cause</div>${causeButtons('')}
+    <div class="lbl"><label for="endnote">In one sentence</label></div>${counterHTML('endnote', NOTE_MAX, 'Why it stops here')}
+    <p class="err" id="enderr" role="alert"></p>
+    <div class="foot"><button type="button" class="ghost" data-cancel>Cancel</button><button type="button" class="btn" id="endok" style="background:var(--late)" disabled>Close project</button></div></div>`;
+  const ok = $('#endok'), upd = () => { ok.disabled = !(cause && $('#endnote').value.trim()); };
+  wireCounter('endnote', NOTE_MAX, upd); wireCauses(c => { cause = c; upd(); });
+  $$('#layer [data-cancel]').forEach(b => b.onclick = close);
+  $('#endnote').focus();
+  ok.onclick = () => endWrite(p, {stage: 'done', end_kind: 'closed', end_cause: cause, end_note: $('#endnote').value.trim()}, `${p.name} closed, not finished.`);
+}
+async function endWrite(p, body, msg) {
+  const ok = $('#endok'); ok.disabled = true;
+  try {
+    const was = p.stage;
+    const r = await api(`/api/projects/${p.id}`, {method: 'PUT', body});
+    /* A server without amendment 18 would take the stage and drop the rest: put it back, say so. */
+    if (r && typeof r === 'object' && !('end_kind' in r)) {
+      await api(`/api/projects/${p.id}`, {method: 'PUT', body: {stage: was}});
+      $('#enderr').textContent = 'This server does not record how a project ends yet, so nothing was changed.'; ok.disabled = false; refresh(); return;
+    }
+    close();
+    toast(msg, () => api(`/api/projects/${p.id}`, {method: 'PUT', body: {stage: was, end_kind: ''}}));
+    refresh();
+  } catch (e) {
+    const det = e.detail || {};
+    $('#enderr').textContent = det.code === 'needs_end_note' ? det.message : e.message;
+    ok.disabled = false;
+  }
+}
+
+/* ---------- slip history, with the reasoned baseline reset inside it (P15, P32) ---------- */
+function slipsPop() {
+  const plan = S.plan, p = plan.project, v = S.versions[p.id] || {moves: [], counted: []}, rp = repeatOf(p.id);
+  const items = [...plan.phases.filter(q => q.baseline_end && q.end_date).map(q => ({name: q.name, kind: 'Phase end', first: d(q.baseline_end), now: add(phaseEnd(q), -1), slip: (q.variance && q.variance.slip) || 0, ent: 'phase', id: q.id})),
+    ...plan.milestones.filter(m => m.baseline_target && m.target_date).map(m => ({name: m.name, kind: 'Checkpoint', first: d(m.baseline_target), now: d(m.target_date), slip: (m.variance && m.variance.slip) || 0, ent: 'milestone', id: m.id}))].filter(i => i.slip || v.moves.some(m => m.ent === i.ent && m.id === i.id));
+  let body = '';
+  if (items.length) {
+    const lo = add(items.map(i => i.first < i.now ? i.first : i.now).reduce((a, b) => a < b ? a : b), -7), hi = add(items.map(i => i.first > i.now ? i.first : i.now).reduce((a, b) => a > b ? a : b), 7), N = Math.max(1, days(lo, hi)), x = t => days(lo, t) / N * 100;
+    const ticks = []; for (let t = new Date(lo.getFullYear(), lo.getMonth() + 1, 1); t < hi; t = new Date(t.getFullYear(), t.getMonth() + 1, 1)) ticks.push(t);
+    const total = items.reduce((a, i) => a + Math.max(0, i.slip), 0), top = causeCount(v.counted)[0];
+    body = `<div class="slipsum"><span><b>${v.counted.length}</b>moves</span><span><b class="l">+${total} d</b>across ${plural(items.length, 'deadline')}</span><span><b>${top ? esc(top[0]) : '—'}</b>${top ? `most common cause · ${top[1]}×` : 'no cause recorded'}</span></div>
+      <div class="saxis">${ticks.map(t => `<span style="left:${x(t)}%">${MON[t.getMonth()]}</span>`).join('')}</div>
+      ${items.map(i => { const own = v.moves.filter(m => m.ent === i.ent && m.id === i.id); let t = i.first; const pts = [t]; own.forEach(m => { t = add(t, m.days); pts.push(t); }); if (iso(pts[pts.length - 1]) !== iso(i.now)) pts.push(i.now);
+        return `<div class="srow"><span class="nm">${esc(i.name)}<small>${i.kind} · promised ${fmt(i.first)}</small></span><div class="ln" role="img" aria-label="${esc(i.name)}: promised ${fmt(i.first)}, now ${fmt(i.now)}"><div class="rail" style="left:${Math.min(x(i.first), x(i.now))}%;width:${Math.abs(x(i.now) - x(i.first))}%"></div>${pts.map((t2, k) => `<span class="pt ${k === 0 ? 'first' : k === pts.length - 1 ? 'now' : ''}" style="left:${x(t2)}%" data-tip="${k === 0 ? 'Promised' : 'Moved to'} ${fmt(t2)}${k && own[k - 1] ? ' · ' + esc(own[k - 1].cause || 'no cause recorded') : ''}"></span>`).join('')}</div><span class="d">${sign(i.slip)} d</span></div>`; }).join('')}
+      <p style="color:var(--faint);font-size:12.5px;margin:6px 0 14px">Dashed ring: first promise. Filled: the date now. Point at a dot for its cause.</p>`;
+  }
+  const list = v.moves.slice().reverse().map(m => `<div class="mv"><span class="when">${fmt(new Date(m.at))}</span><span><b style="font-weight:550">${esc(m.item)}</b> moved <span class="mvd">${sign(m.days)} d</span><br><q>${esc(m.reason)}</q><span class="meta"><span class="tag ${rp && rp.cause === m.cause ? 'late' : 'plain'}">${esc(m.cause || 'no cause recorded')}</span>${m.who ? who(m.who) : ''}${v.reset && m.at <= v.reset ? '<span class="tag plain">before the reset</span>' : ''}</span></span></div>`).join('');
+  $('#layer').innerHTML = `<div class="veil" data-close></div><div class="rdlg wide" role="dialog" aria-modal="true" aria-label="Slip history"><button class="x" data-close aria-label="Close">${ic('x', 18)}</button>
+    <h2>${esc(p.name)}: dates moved</h2><p class="sub">Every moved deadline since it was committed, with who, cause and why.</p>
+    ${rp ? `<div class="banner">${ic('flag', 22)}<span><b>Keeps slipping for the same reason: “${esc(rp.cause)}”, ${rp.n} times</b><small>Worth one action on the cause at the next sprint review, not just a new date.</small></span><span></span></div>` : ''}
+    <section style="margin-top:22px">${body || '<p class="none" style="color:var(--faint)">No date has moved since it was promised.</p>'}${list}</section>
+    ${committed(p) ? `<div class="resetbox"><button type="button" class="ghost" data-act="rebaseline" data-k="rebaseline">${ic('flag', 15)}Reset the first promise…</button><span class="muted small2">Every phase and checkpoint takes its date now as its promise. Needs a reason.</span></div>` : ''}</div>`;
+  $('#layer .x').focus();
+}
+function rebaselineDlg(p) {
+  let cause = '';
+  $('#layer').innerHTML = `<div class="veil" data-cancel></div><div class="rdlg" role="dialog" aria-modal="true" aria-label="Reset the first promise"><button class="x" data-cancel aria-label="Close">${ic('x', 18)}</button>
+    <h2>Reset the first promise?</h2><p class="sub">${esc(p.name)} · every phase and checkpoint takes its current date as what was promised. The moves stay on record; the repeat count starts again.</p>
+    <div class="lbl">Cause</div>${causeButtons('')}
+    <div class="lbl"><label for="why">In one sentence</label></div><textarea id="why" maxlength="500" placeholder="The agreed replan, and who agreed it"></textarea>
+    <p class="err" id="enderr" role="alert"></p>
+    <div class="foot"><button type="button" class="ghost" data-cancel>Cancel</button><button type="button" class="btn" id="endok" disabled>Reset the promise</button></div></div>`;
+  const ok = $('#endok'), upd = () => { ok.disabled = !(cause && $('#why').value.trim()); };
+  $('#why').oninput = upd; wireCauses(c => { cause = c; upd(); });
+  $$('#layer [data-cancel]').forEach(b => b.onclick = close);
+  $('#why').focus();
+  ok.onclick = async () => { ok.disabled = true;
+    try { await api(`/api/projects/${p.id}/baseline`, {method: 'POST', body: {reason: $('#why').value.trim(), cause}}); close(); toast('The first promise now reads as the plan does.'); refresh(); }
+    catch (e) { $('#enderr').textContent = e.message; ok.disabled = false; } };
+}
+
+/* ---------- Plan: filters (decision 8), in the link (L6) ---------- */
+const FSTAT = [['planning', 'Planning'], ['planned', 'Planned'], ['dated', 'Dated'], ['active', 'Active'], ['overdue', 'Overdue'], ['ready', 'Ready'], ['done', 'Done'], ['idea', 'Idea']];
+const KINDS = ['research', 'new', 'enhancement', 'feature', 'fix', 'migration'];
+const DEFAULT_STATUS = ['dated', 'active', 'overdue', 'ready'];
+const fval = (g, p) => g === 'track' ? (rootTrack(p) || '') : g === 'status' ? stageOf(p) : g === 'tier' ? String(p.tier || 0) : p.kind || '';
+const owns = (p, h) => !!h && String(p.owner || '').toLowerCase() === h.toLowerCase();
+const worksOn = (p, h) => !!h && !!(S.personRows[h.toLowerCase()] || new Set()).has(p.id);
+function passF(p, ign) {
+  const f = st.f;
+  for (const g of ['track', 'status', 'tier', 'kind']) if (g !== ign && f[g].size && !f[g].has(fval(g, p))) return false;
+  if (ign !== 'person' && f.person && !(owns(p, f.person) || worksOn(p, f.person))) return false;
+  return true;
+}
+/* The chips count what the current view would show. There is no per-person count anywhere. */
+const fcount = (g, v) => S.projects.filter(p => passF(p, g) && fval(g, p) === v).length;
+const fchip = (g, v, l, dot = '') => `<button type="button" class="fchip" data-fc="${g}|${esc(v)}" data-k="fc-${g}-${esc(v)}" aria-pressed="${st.f[g].has(v)}">${dot}${esc(l)}<span class="c">${fcount(g, v)}</span></button>`;
+function fqs() {
+  const f = st.f, q = [];
+  if (st.pmode !== 'time') q.push('view=' + st.pmode);
+  if (st.win !== 'quarter') q.push('win=' + st.win);
+  if (st.off) q.push('off=' + st.off);
+  ['track', 'tier', 'kind'].forEach(g => f[g].size && q.push(g + '=' + [...f[g]].map(encodeURIComponent).join(',')));
+  const sd = [...f.status].sort().join(','), dd = DEFAULT_STATUS.slice().sort().join(',');
+  if (sd !== dd) q.push('status=' + (f.status.size ? [...f.status].map(encodeURIComponent).join(',') : '-'));
+  if (f.person) q.push('person=' + encodeURIComponent(f.person));
+  return q.join('&');
+}
+function fload(qs) {
+  const f = st.f = {track: new Set(), status: new Set(DEFAULT_STATUS), tier: new Set(), kind: new Set(), person: ''};
+  st.pmode = 'time'; st.win = 'quarter'; st.off = 0;
+  new URLSearchParams(qs || '').forEach((v, k) => {
+    if (k === 'person') f.person = v.replace(/^@/, '');
+    else if (k === 'view' && ['time', 'board', 'map'].includes(v)) st.pmode = v;
+    else if (k === 'win' && ['quarter', 'half', 'year'].includes(v)) st.win = v;
+    else if (k === 'off') st.off = +v || 0;
+    else if (f[k]) f[k] = new Set(v === '-' ? [] : v.split(',').map(decodeURIComponent));
+  });
+}
+function setPlanHash(replace = true) { const h = '#/plan' + (fqs() ? '?' + fqs() : ''); if (location.hash !== h) { if (replace) history.replaceState(null, '', h); else history.pushState(null, '', h); } }
+function fbar() {
+  const f = st.f, more = f.tier.size + f.kind.size;
+  const sums = [...f.tier].map(v => ['tier', v, v === '0' ? 'Unranked' : 'Tier ' + v]).concat([...f.kind].map(v => ['kind', v, v || 'No kind']));
+  const tracks = allTracks(), hasNone = S.projects.some(p => !rootTrack(p));
+  return `<div class="fbar" role="group" aria-label="Filters">
+    <div class="fgrp"><span class="fl">Track</span>${tracks.map(t => fchip('track', t, t, `<i class="tdot" style="background:var(--i${tcol(t)})"></i>`)).join('')}${hasNone ? fchip('track', '', 'No track') : ''}</div><span class="fsep"></span>
+    <div class="fgrp"><span class="fl">Status</span>${FSTAT.filter(([k]) => fcount('status', k) || f.status.has(k)).map(([k, l]) => fchip('status', k, l)).join('')}</div><span class="fsep"></span>
+    <button type="button" class="fchip" data-act="fmore" data-k="fmore" aria-pressed="${more > 0}">More filters${more ? ` · ${more}` : ''}</button>
+    <button type="button" class="fchip" data-act="fperson" data-k="fperson" aria-pressed="${!!f.person}">${f.person ? `<span class="who">${avatar(f.person)}@${esc(f.person)}</span>` : 'Person'}</button>
+    ${sums.length || f.person ? `<span class="fsum">${sums.map(([g, v, l]) => `<button type="button" class="sc" data-act="frm" data-g3="${g}|${esc(v)}" aria-label="Remove ${esc(l)}">${esc(l)} ×</button>`).join('')}${f.person ? `<button type="button" class="sc" data-act="frm" data-g3="person|" aria-label="Remove person">@${esc(f.person)} ×</button>` : ''}</span>` : ''}
+    <button type="button" class="ghost" data-act="fclear" data-k="fclear">Clear all</button><button type="button" class="ghost" data-act="flink" data-k="flink" data-tip="The filter is in the link, so you can share this view">${ic('link', 15)}Copy link</button>
+  </div>${f.person ? `<p class="flegend"><span class="pm own"></span> @${esc(f.person)} owns it &nbsp; <span class="pm work"></span> @${esc(f.person)} has open sprint rows on it, through a D- link</p>` : ''}`;
+}
+function fmorePop(btn) {
+  pop(btn, `<h3>More filters</h3><div class="lbl" style="font-size:12.5px;color:var(--faint);font-weight:650">Tier</div><div class="fgrp">${[['1', 'Tier 1'], ['2', 'Tier 2'], ['3', 'Tier 3'], ['0', 'Unranked']].map(([v, l]) => fchip('tier', v, l)).join('')}</div>
+    <div class="lbl" style="font-size:12.5px;color:var(--faint);font-weight:650">Kind <span style="font-weight:400">· the counts are the work mix</span></div><div class="fgrp">${[...new Set([...KINDS, ...S.projects.map(p => p.kind || '').filter(Boolean)]), ''].map(k => fchip('kind', k, k || 'No kind')).join('')}</div>`, 480);
+}
+const pmark = p => { const h = st.f.person; if (!h) return ''; if (owns(p, h)) return `<span class="pm own" data-tip="@${esc(h)} owns this"></span>`; if (worksOn(p, h)) return `<span class="pm work" data-tip="@${esc(h)} has open sprint rows on this"></span>`; return ''; };
+
+/* ---------- Plan: timeline (L1, L2) ---------- */
+function periodAt(win, off) {
+  const m = {quarter: 3, half: 6, year: 12}[win], y = TODAY.getFullYear(), k = Math.floor(TODAY.getMonth() / m) + off;
+  const s = new Date(y, k * m, 1), e = new Date(y, (k + 1) * m, 1), idx = ((k % (12 / m)) + 12 / m) % (12 / m), yy = s.getFullYear();
+  const label = win === 'quarter' ? `Q${idx + 1} ${yy}` : win === 'half' ? `H${idx + 1} ${yy}` : String(yy);
+  return {s, e, n: days(s, e), label, now: s <= TODAY && TODAY < e};
+}
+function laneSub(p, ms) {
+  const stg = stageOf(p), lm = ms.filter(msLate).sort((a, b) => a.target_date < b.target_date ? -1 : 1)[0];
+  const pill = `<span class="px ${TAG[stg] || 'plain'}">${esc(stg === 'done' ? doneLabel(p).replace('Done · ', '') : LABEL[stg] || stg)}</span>`;
+  if (lm && stg !== 'done') return `${pill}<span class="px late" data-tip="${esc(lm.name)} was due ${fmt(d(lm.target_date))}">${esc(lm.name)} · ${days(d(lm.target_date), TODAY)} d late</span>`;
+  const m = ms.filter(z => !z.achieved && z.target_date).sort((a, b) => a.target_date < b.target_date ? -1 : 1)[0];
+  return `${pill}<span>${pct(p)}%${m ? ` · next ${esc(m.name)}, ${fmt(d(m.target_date))}` : ''}</span>`;
+}
+function timeline() {
+  const pf = S.portfolio, W = periodAt(st.win, st.off), N = W.n, x = t => days(W.s, t) / N * 100;
+  const pfp = Object.fromEntries(pf.projects.map(p => [p.id, p]));
+  const live = S.projects.filter(p => stageOf(p) !== 'idea' && passF(p)).map(p => ({...p, ...(pfp[p.id] || {})}));
+  const tiers = [1, 2, 3, 0].map(t => [t, live.filter(p => (p.tier || 0) === t).sort((a, b) => (stageOf(a) === 'done') - (stageOf(b) === 'done'))]).filter(t => t[1].length);
+  const ticks = []; for (let t = new Date(W.s); t < W.e; t = new Date(t.getFullYear(), t.getMonth() + 1, 1)) ticks.push(t);
+  const clip = (l, w) => { const a = Math.max(0, l), b = Math.min(100, l + w); return b > a ? [a, b - a] : null; };
+  const lane = p => {
+    const open = !st.fold.has(p.id), phs = pf.phases.filter(q => q.project_id === p.id).sort((a, b) => a.sort_order - b.sort_order), ms = pf.milestones.filter(m => m.project_id === p.id);
+    let body;
+    const overBar = q => { const ov = overDays(q); if (!ov) return ''; const c = clip(x(phaseEnd(q)), ov / N * 100); return c ? `<div class="rm-over" style="left:${c[0]}%;width:${c[1]}%" data-tip="${ov} days past its planned end"></div>` : ''; };
+    if (!open) body = `<div class="rm-row">${phs.map(q => { const c = clip(x(d(q.start_date)), q.duration_weeks * 7 / N * 100); return c ? `<div class="rm-seg" style="left:${c[0]}%;width:calc(${c[1]}% - 2px);background:var(--b${tk(p)});${q.status === 'done' ? 'opacity:.5' : ''}"></div>` : ''; }).join('')}${phs.map(overBar).join('')}</div>`;
+    else body = phs.map(q => { const c = clip(x(d(q.start_date)), q.duration_weeks * 7 / N * 100); if (!c) return ''; const e = phaseEnd(q);
+        return `<div class="rm-row">${overBar(q)}<div class="rm-bar drag ${q.status === 'done' ? 'done' : ''} ${c[1] < 9 ? 'out' : ''}" data-bar="${p.id}:${q.id}" data-k="bar-${q.id}" tabindex="0" role="button" aria-label="${esc(q.name)}, ${fmt(d(q.start_date))} to ${fmt(add(e, -1))}. Arrow keys move it a week." style="left:${c[0]}%;width:${c[1]}%;background:var(--b${tk(p)});color:var(--i${tk(p)})" data-tip="${esc(q.name)} · ${fmt(d(q.start_date))} – ${fmt(add(e, -1))}"><span>${esc(q.name)}</span></div></div>`; }).join('')
+      + ms.map(m => { const l = x(d(m.target_date)); return l < 0 || l > 100 ? '' : `<div class="rm-row"><div class="rm-ms ${msLate(m) ? 'late' : ''} ${m.achieved ? 'hit' : ''}" style="left:calc(${l}% - 5px)"><i></i>${esc(m.name)}</div></div>`; }).join('');
+    if (!body) body = `<div class="rm-row"><span class="rm-none">${phs.length ? 'Nothing in this window' : 'No dated phase yet'}</span></div>`;
+    return `<div class="rm-lane"><div class="rm-name"><button type="button" class="tw" data-fold="${p.id}" data-k="fold-${p.id}" aria-expanded="${open}" aria-label="${open ? 'Fold' : 'Open'} ${esc(p.name)}">${ic('chev', 14, 2)}</button>
+      <div class="nmw"><div class="l1"><a href="#/project/${p.id}" class="pnm"><b>${esc(p.name)}</b></a>${ownerChip(p)}${pmark(p)}</div><div class="l2">${laneSub(p, ms)}</div></div></div>
+      <div class="rm-body">${body}</div></div>`;
+  };
+  const tx = x(TODAY);
+  return `<div class="scroll" style="margin-top:14px"><div class="rm">
+      <div class="rm-head"><span></span><div class="rm-wk">${ticks.map(t => `<span style="left:${x(t)}%">${MON[t.getMonth()]}</span>`).join('')}</div></div>
+      <div style="position:relative">
+        ${tiers.map(([t, ps]) => `<div class="rm-tier">${t ? 'Tier ' + t : 'Unranked'}</div>${ps.map(lane).join('')}`).join('') || '<p class="empty1" style="padding:20px 8px;color:var(--faint)">Nothing matches these filters. <button type="button" class="ghost" data-act="fclear">Clear all</button></p>'}
+        ${tx > 0 && tx < 100 ? `<div class="rm-today" style="left:calc(var(--label) + (100% - var(--label)) * ${(tx / 100).toFixed(4)})"></div>` : ''}
+      </div></div></div>`;
+}
+
+/* ---------- Plan: board of calendar quarters (L7, L8) ---------- */
+function board() {
+  const g = S.graph, cols = [0, 1, 2, 3].map(i => { const P = periodAt('quarter', st.off + i); return {...P, period: `${P.s.getFullYear()}-Q${Math.floor(P.s.getMonth() / 3) + 1}`}; });
+  const goals = g.quarter_goals || {};
+  const msAll = S.allMs || g.milestones || [];
+  const all = S.projects.filter(p => passF(p, 'status') && (stageOf(p) !== 'done' || st.showDone)).flatMap(p => msAll.filter(m => m.project_id === p.id && (!m.achieved || st.showDone)).map(m => ({p, m})));
+  const undated = all.filter(({m}) => !m.target_date);
+  const card = ({p, m}) => { const l = msLate(m), t = m.target_date ? d(m.target_date) : null;
+    return `<div class="card ${stageOf(p) === 'idea' ? 'idea' : ''}" draggable="true" tabindex="0" data-card="${m.id}" data-k="card-${m.id}" style="--c:var(--i${tk(p)})" aria-label="${esc(m.name)}, ${esc(p.name)}. Drag to another quarter."><b>${esc(m.name)}</b><small>${esc(p.name)}${stageOf(p) === 'idea' ? ' · idea' : ''}</small><span class="dt" style="color:${l ? 'var(--late)' : m.achieved ? 'var(--ok)' : 'var(--muted)'}">${!t ? 'No date yet' : l ? `${days(t, TODAY)} d late · was ${fmt(t)}` : m.achieved ? 'Reached' : fmt(t)}</span></div>`; };
+  const goalBox = c => { const G = goals[c.period];
+    return `<div class="qgoals"><div class="t">Quarter goal</div>${G && G.goal ? `<div class="dlrow"><label class="chk"><input type="checkbox" data-goaltick="${c.period}" data-k="gt-${c.period}" ${G.achieved ? 'checked' : ''}><span>${esc(G.goal)}</span></label><button type="button" class="rmx" data-act="goalrm" data-period="${c.period}" aria-label="Remove the goal">${ic('x', 13, 2)}</button></div>` : `<input class="g" data-goal="${c.period}" data-k="goal-${c.period}" placeholder="+ Add a goal, then Enter" aria-label="Goal for ${c.label}">`}</div>`; };
+  return `<div class="scroll"><div class="board">${cols.map(c => { const cards = all.filter(({m}) => m.target_date && d(m.target_date) >= c.s && d(m.target_date) < c.e).sort((a, b) => a.m.target_date < b.m.target_date ? -1 : 1);
+      return `<div class="qcol" data-col="${c.period}" data-cs="${iso(c.s)}" data-ce="${iso(c.e)}"><h3>${c.label}${c.now ? '<span class="tag ok">Now</span>' : ''}</h3><div class="when">${fmt(c.s)} – ${fmtY(add(c.e, -1))} · ${plural(cards.length, 'checkpoint')}</div>${goalBox(c)}${cards.map(card).join('')}</div>`; }).join('')}
+    <div class="qcol" data-col="none"><h3>No date yet</h3><div class="when">Undated checkpoints, ideas included</div>${undated.map(card).join('') || '<p style="color:var(--faint);font-size:13px;padding:4px">Nothing waiting.</p>'}</div></div></div>`;
+}
+
+/* ---------- Plan: map (L9) ---------- */
+let mapObs = null;
+function drawMap() {
+  const el = $('#map'); if (!el) return;
+  const g = S.graph, W = el.clientWidth, H = el.clientHeight, cx = W / 2, cy = H / 2, RX = Math.min(W * .4, 360), RY = H * .36;
+  const gp = (g.projects || []).filter(p => (stageOf(p) !== 'done' || st.showDone) && (stageOf(p) !== 'idea' || st.showIdeas) && passF(p, 'status'));
+  const tracks = [...new Set(gp.map(rootTrack))].sort((a, b) => (a || '~').localeCompare(b || '~')), pos = {};
+  let lines = '', marks = '';
+  tracks.forEach((t, i) => {
+    const a = -Math.PI / 2 + i * 2 * Math.PI / Math.max(1, tracks.length), tx = cx + Math.cos(a) * RX * .5, ty = cy + Math.sin(a) * RY * .5, ps = gp.filter(p => rootTrack(p) === t), n = tcol(t) || 1;
+    lines += `<line x1="${cx}" y1="${cy}" x2="${tx}" y2="${ty}" stroke="var(--i${n})" stroke-opacity=".35" stroke-width="1.5"/>`;
+    marks += `<circle cx="${tx}" cy="${ty}" r="3.5" fill="var(--i${n})"/><text x="${tx}" y="${ty - 11}" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--i${n})" paint-order="stroke" stroke="var(--bg)" stroke-width="5">${esc(t || 'No track')}</text>`;
+    ps.forEach((p, j) => { const b = a + (j - (ps.length - 1) / 2) * .55; pos[p.id] = [cx + Math.cos(b) * RX, cy + Math.sin(b) * RY, tx, ty, p]; });
+  });
+  let nodes = '';
+  const h = st.f.person;
+  Object.values(pos).forEach(([px, py, tx, ty, p]) => {
+    const stg = stageOf(p), r = stg === 'idea' ? 15 : 16 + Math.sqrt(p.effort_points || 0) * 2, f = (p.completion || 0), n = tk(p), below = py > cy + 4, hollow = stg !== 'idea' && f === 0;
+    lines += `<line x1="${tx}" y1="${ty}" x2="${px}" y2="${py}" stroke="var(--hair)" stroke-width="1.5" ${stg === 'idea' ? 'stroke-dasharray="3 4"' : ''}/>`;
+    const ang = f * 2 * Math.PI - Math.PI / 2, ri = r - 4, ex = px + ri * Math.cos(ang), ey = py + ri * Math.sin(ang);
+    const wedge = stg === 'idea' ? '' : f >= .999 ? `<circle cx="${px}" cy="${py}" r="${ri}" fill="var(--i${n})" opacity=".85"/>` : f > 0 ? `<path d="M${px},${py} L${px},${py - ri} A${ri},${ri} 0 ${f > .5 ? 1 : 0} 1 ${ex},${ey} Z" fill="var(--i${n})" opacity=".85"/>` : '';
+    const ring = h && owns(p, h) ? `<circle cx="${px}" cy="${py}" r="${r + 5}" fill="none" stroke="var(--ink)" stroke-width="2.2"/>` : h && worksOn(p, h) ? `<circle cx="${px}" cy="${py}" r="${r + 5}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="4 3"/>` : '';
+    const chal = (p.challenges || []).length;
+    nodes += `<g class="node" data-n="${p.id}" style="cursor:pointer;transition:opacity .15s">${ring}<circle cx="${px}" cy="${py}" r="${r}" fill="${hollow ? 'var(--bg)' : `var(--b${n})`}" stroke="${stg === 'overdue' ? 'var(--late)' : hollow ? `var(--i${n})` : 'none'}" stroke-width="2" ${stg === 'idea' ? 'fill-opacity=".5" stroke="var(--faint)" stroke-dasharray="3 3" stroke-width="1.5"' : ''}/>${wedge}
+      <text x="${px}" y="${below ? py + r + 20 : py - r - 26}" text-anchor="middle" font-size="14" font-weight="600" fill="var(--ink)" paint-order="stroke" stroke="var(--bg)" stroke-width="4">${esc(p.name)}</text>
+      <text x="${px}" y="${below ? py + r + 37 : py - r - 10}" text-anchor="middle" font-size="12.5" fill="${stg === 'overdue' ? 'var(--late)' : 'var(--muted)'}" paint-order="stroke" stroke="var(--bg)" stroke-width="4">${stg === 'idea' ? 'Idea' : `${Math.round(f * 100)}% · ${esc(LABEL[stg] || stg)}${p.tier ? ' · Tier ' + p.tier : ''}${chal ? ` · ${chal} challenge${chal > 1 ? 's' : ''}` : ''}`}</text></g>`;
+  });
+  const deps = (g.dependencies || []).filter(x => pos[x.predecessor_project_id] && pos[x.successor_project_id]).map(x => [x.predecessor_project_id, x.successor_project_id]);
+  const arrows = deps.map(([a, b]) => `<path class="dep" data-a="${a}" data-b="${b}" d="M${pos[a][0]},${pos[a][1]} Q${cx},${cy} ${pos[b][0]},${pos[b][1]}" fill="none" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#ar)" opacity="0" style="transition:opacity .15s"/>`).join('');
+  el.innerHTML = `<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--accent)"/></marker></defs>
+    ${lines}<circle cx="${cx}" cy="${cy}" r="${Math.min(W, H) * .075}" fill="var(--well)"/><text x="${cx}" y="${cy + 5}" text-anchor="middle" font-size="14" font-weight="650" fill="var(--ink)">${esc(g.department_name || 'Team')}</text>${marks}${arrows}${nodes}`;
+  el.querySelectorAll('.node').forEach(gn => {
+    const id = +gn.dataset.n, near = new Set([id, ...deps.filter(z => z.includes(id)).flat()]);
+    gn.onmouseenter = () => { el.querySelectorAll('.node').forEach(n => n.style.opacity = near.has(+n.dataset.n) ? 1 : .18); el.querySelectorAll('.dep').forEach(a => a.setAttribute('opacity', +a.dataset.a === id || +a.dataset.b === id ? 1 : 0)); };
+    gn.onmouseleave = () => { el.querySelectorAll('.node').forEach(n => n.style.opacity = 1); el.querySelectorAll('.dep').forEach(a => a.setAttribute('opacity', 0)); };
+    gn.onclick = () => { location.hash = '#/project/' + id; };
+  });
+}
+
+function plan() {
+  const W = periodAt(st.win, st.off), ideas = S.projects.filter(p => stageOf(p) === 'idea');
+  return `<div class="page wide">
+    <h1 class="title" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">Plan <button type="button" class="btn soft" data-act="newproj" data-k="newproj" style="margin-top:8px">${ic('plus', 16)}New project</button></h1>
+    <div class="plan-bar">
+      <div class="seg" role="group" aria-label="View"><button type="button" data-pm="time" data-k="pm-time" aria-pressed="${st.pmode === 'time'}">Timeline</button><button type="button" data-pm="board" data-k="pm-board" aria-pressed="${st.pmode === 'board'}">Board</button><button type="button" data-pm="map" data-k="pm-map" aria-pressed="${st.pmode === 'map'}">Map</button></div>
+      ${st.pmode === 'board' ? `<button type="button" class="ghost" data-act="rmprev" aria-label="Earlier">‹</button><button type="button" class="ghost" data-act="rmtoday">This quarter</button><button type="button" class="ghost" data-act="rmnext" aria-label="Later">›</button><button type="button" class="qbtn" data-tip="Drag a checkpoint to another quarter to move it. Quarters are calendar quarters." aria-label="How the board works">?</button>`
+        : st.pmode === 'map' ? `<div class="seg" role="group" aria-label="Show"><button type="button" data-act="ideas" aria-pressed="${st.showIdeas}">Ideas</button><button type="button" data-act="done" aria-pressed="${st.showDone}">Finished</button></div><button type="button" class="qbtn" data-tip="Size is effort, fill is progress. Point at a project to see what it waits on and what waits on it." aria-label="How the map works">?</button>`
+        : `<div class="seg" role="group" aria-label="Window">${[['quarter', 'Quarter'], ['half', 'Half-year'], ['year', 'Year']].map(([k, l]) => `<button type="button" data-win="${k}" data-k="win-${k}" aria-pressed="${st.win === k}">${l}</button>`).join('')}</div>
+      <button type="button" class="ghost" data-act="rmprev" aria-label="Earlier">‹</button><button type="button" class="ghost" data-act="rmtoday">Today</button><button type="button" class="ghost" data-act="rmnext" aria-label="Later">›</button>
+      <span class="per"><b>${W.label}</b>${fmt(W.s)} – ${fmtY(add(W.e, -1))}${W.now ? '<span class="tag ok">You are here</span>' : ''}</span>
+      <button type="button" class="qbtn" data-tip="Drag a phase sideways, or focus it and use the arrow keys, to move it a week; a committed one asks why." aria-label="How the timeline works">?</button>`}
+    </div>
+    ${fbar()}
+    ${st.pmode === 'board' ? board() : st.pmode === 'map' ? '<svg id="map" role="img" aria-label="Map of tracks and projects" style="margin-top:12px"></svg>' : timeline()}
+    <section class="sec" style="margin-top:34px"><div class="sec-h"><h2>Ideas</h2><button type="button" class="qbtn" data-tip="Not committed to yet. Plan one in weeks, give it a checkpoint, promote it." aria-label="About ideas">?</button></div>
+      <div class="ideas-row">${ideas.map(p => `<a class="idea-chip" href="#/project/${p.id}">${ic('idea', 15)}${esc(p.name)}</a>`).join('')}
+      <label class="idea-chip new">${ic('plus', 15)}<input id="new-idea" data-k="new-idea" placeholder="New idea, then Enter" aria-label="New idea"></label></div></section>
+  </div>`;
+}
+
+/* ---------- Settings: one sheet for the team (decision 21) ---------- */
+let trackEditing = null;
+async function settingsSheet(focusTracks) {
+  if (!S.settings) { try { if (S.projects[0]) await loadSettings(S.projects[0].id); else S.settings = (await api('/api/export')).settings; } catch (e) {} }
+  const s = S.settings || {};
+  const num = (k, l, v, u, h, step) => `<label class="srow2"><span><b>${l}</b>${h ? `<small>${h}</small>` : ''}</span><span><input type="number" ${step ? `step="${step}"` : ''} data-set="${k}" data-k="set-${k}" value="${esc(v ?? '')}">${u ? `<span class="u">${u}</span>` : ''}</span></label>`;
+  $('#layer').innerHTML = `<div class="veil" data-close></div><aside class="sheet sett" role="dialog" aria-modal="true" aria-label="Settings"><button type="button" class="x" data-close aria-label="Close">${ic('x', 18)}</button>
+    <h2>Settings</h2><p class="sub2">Shared by the whole team. Saved as you leave each box.</p>
+    <h3>Team</h3><label class="srow2"><span><b>Department</b><small>The centre of the map</small></span><span><input class="wide" data-set="department_name" data-k="set-dept" value="${esc(s.department_name || '')}"></span></label>
+    <h3>Sprints</h3>${num('default_velocity_points_per_sprint', 'Default velocity', s.default_velocity_points_per_sprint, 'SP', 'A project can override it in its own settings')}${num('sprint_length_days', 'Sprint length', s.sprint_length_days, 'days')}
+    <h3>Rules</h3>${num('v1_tolerance_pct', 'V1 tolerance', s.v1_tolerance_pct, '%', 'How far phase points may drift from the weeks before V1 speaks', 'any')}${'repeat_cause_threshold' in s ? num('repeat_cause_threshold', 'Highlight a project after', s.repeat_cause_threshold, 'moves', 'for the same cause') : ''}
+    <h3>New projects</h3><label class="srow2"><span><b>Goal template</b><small>Written into a new project's goal</small></span><span></span><textarea data-set="project_template" data-k="set-tpl" data-was="${esc(s.project_template || '')}">${esc(s.project_template || '')}</textarea></label>
+    <h3>Year review</h3>${num('review_big_points', 'Big project at', s.review_big_points, 'SP')}${num('review_credit', 'Review credit', s.review_credit, '', 'Weight of a reviewed row against an owned one', 'any')}
+    <h3>Tracks <button type="button" class="qbtn" aria-label="About tracks" data-tip="A track nests on “/”. Insert a level above one to group it; remove a level and what was under it rises one. No project is deleted.">?</button></h3><div id="tracked">${trackEditorHTML()}</div>
+    <h3>Connections</h3><div class="sbtns"><a class="btn soft" href="/#/issues">Issues…</a><a class="btn soft" href="/auth/settings">Sign-in…</a></div>
+    <h3>Data</h3><div class="sbtns"><button type="button" class="btn soft" data-act="export">Export JSON</button><label class="btn soft" style="cursor:pointer">Import…<input type="file" accept="application/json,.json" id="importfile" style="position:absolute;width:1px;height:1px;opacity:0"></label></div>
+    <p style="color:var(--faint);font-size:13px;margin-top:18px">Quarters are calendar quarters; there is no planning-year setting.</p></aside>`;
+  wireTrackEditor();
+  $('#importfile').onchange = async ev => { const file = ev.target.files[0]; if (!file) return;
+    if (!confirm('Import replaces ALL current data. Continue?')) { ev.target.value = ''; return; }
+    try { await api('/api/import', {method: 'POST', body: JSON.parse(await file.text())}); toast('Imported.'); close(); refresh(); } catch (e) { fail(e); } };
+  (focusTracks ? $('#tracked button') : $('.sheet .x'))?.focus();
+}
+function trackTree(projects) {
+  const root = {children: new Map()};
+  for (const p of projects) { const path = trackPath(p.track); if (!path.length) continue; let at = root;
+    path.forEach((name, i) => { if (!at.children.has(name)) at.children.set(name, {name, path: path.slice(0, i + 1), count: 0, children: new Map()}); at = at.children.get(name); }); at.count++; }
+  const settle = at => ({...at, kids: [...at.children.values()].map(settle).sort((a, b) => a.name.localeCompare(b.name))});
+  return settle(root).kids;
+}
+const holdsTrack = (path, target) => target.length > 0 && target.every((n, i) => path[i] === n);
+/* The same rewrite the server does, run here for the preview only (port of app.js retrackMoves). */
+function retrackMoves(projects, target, name) {
+  const cut = target.length - 1, moves = [];
+  for (const p of projects) { const path = trackPath(p.track); if (!holdsTrack(path, target)) continue;
+    const moved = name ? [...path.slice(0, cut), name, ...path.slice(cut)] : [...path.slice(0, cut), ...path.slice(cut + 1)];
+    if (moved.join(' / ') === p.track) continue; moves.push({p, to: moved}); }
+  return moves;
+}
+function retrackNote(moves, name, joins) {
+  if (!moves.length) return 'Nothing sits under this level.';
+  const deep = moves.filter(m => m.to.length > 4).length, bare = moves.filter(m => m.to.length === 0).length;
+  const lead = name ? `${plural(moves.length, 'project')} move under “${name}”.` : `${plural(moves.length, 'project')} rise a level.`;
+  const warn = []; if (joins) warn.push(`“${name}” already sits here — this joins it.`);
+  if (deep) warn.push(`${deep} would sit past the 4th ring and be drawn against the deepest level that fits.`);
+  if (bare) warn.push(`${bare} would be left with no track at all.`);
+  return [lead, ...warn].join(' ');
+}
+function trackEditorHTML() {
+  const tree = trackTree(S.projects); if (!tree.length) return '<p class="muted small2">No tracks yet. Write one in a project\'s Track and it appears here.</p>';
+  const rows = []; const walk = (nodes, depth) => nodes.forEach(n => {
+    const v = n.path.join(' / '), open = trackEditing && trackEditing.value === v;
+    rows.push(`<div class="trow" style="padding-left:${(depth - 1) * 18}px"><span class="tname">${esc(n.name)}</span><span class="muted small2">${n.count || ''}</span><button type="button" class="ghost sm" data-tedit="insert" data-tv="${esc(v)}" data-k="ti-${esc(v)}">+ level above</button><button type="button" class="ghost sm" data-tedit="remove" data-tv="${esc(v)}" data-k="tr-${esc(v)}">Remove</button></div>`);
+    if (open) rows.push(`<div class="tform" style="margin-left:${(depth - 1) * 18}px">${trackEditing.mode === 'insert' ? `<input id="tname" placeholder="New parent of “${esc(n.name)}”" aria-label="Name of the new level">` : ''}<p class="tnote" id="tnote" aria-live="polite"></p><div class="sbtns" style="padding:4px 0"><button type="button" class="ghost" data-tcancel>Cancel</button><button type="button" class="btn ${trackEditing.mode === 'remove' ? 'danger' : ''}" id="tgo">${trackEditing.mode === 'insert' ? 'Insert' : `Remove “${esc(n.name)}”`}</button></div></div>`);
+    walk(n.kids, depth + 1); });
+  walk(tree, 1); return rows.join('');
+}
+function wireTrackEditor() {
+  const box = $('#tracked'); if (!box) return;
+  $$('[data-tedit]', box).forEach(b => b.onclick = () => { trackEditing = {value: b.dataset.tv, mode: b.dataset.tedit}; box.innerHTML = trackEditorHTML(); wireTrackEditor(); ($('#tname') || $('#tgo')).focus(); });
+  const c = $('[data-tcancel]', box); if (c) c.onclick = () => { trackEditing = null; box.innerHTML = trackEditorHTML(); wireTrackEditor(); };
+  const go = $('#tgo'); if (!go) return;
+  const target = trackPath(trackEditing.value), inp = $('#tname');
+  const sibling = name => { const parent = target.slice(0, -1); let at = {kids: trackTree(S.projects)}; for (const n of parent) { at = at.kids.find(k => k.name === n); if (!at) return false; } return at.kids.some(k => k.name === name); };
+  const preview = () => {
+    const name = inp ? trackPath(inp.value).join(' / ') : null;
+    if (inp && !name) { $('#tnote').textContent = 'Name the new level.'; go.disabled = true; return; }
+    if (inp && trackPath(inp.value).length > 1) { $('#tnote').textContent = 'A level is one name — “/” makes two.'; go.disabled = true; return; }
+    const moves = retrackMoves(S.projects, target, name); $('#tnote').textContent = retrackNote(moves, name, name && sibling(name)); go.disabled = !moves.length;
+  };
+  if (inp) { inp.oninput = preview; inp.onkeydown = e => { if (e.key === 'Enter' && !go.disabled) { e.preventDefault(); go.click(); } }; }
+  preview();
+  go.onclick = async () => { const name = inp ? trackPath(inp.value).join(' / ') : null; go.disabled = true;
+    try { await api(name ? '/api/tracks/insert' : '/api/tracks/remove', {method: 'POST', body: name ? {path: target, name} : {path: target, confirm: true}});
+      trackEditing = null; S.projects = await api('/api/projects'); box.innerHTML = trackEditorHTML(); wireTrackEditor(); toast(name ? `“${name}” inserted.` : 'Level removed.'); refresh(); }
+    catch (e) { $('#tnote').textContent = e.message; go.disabled = false; } };
+}
+
+/* ---------- search (L12) ---------- */
+function search() {
+  $('#layer').innerHTML = `<div class="veil" data-close></div><div class="spot" role="dialog" aria-modal="true" aria-label="Search"><input id="q" placeholder="Search everything" aria-label="Search" autocomplete="off"><ul id="res" role="listbox"></ul></div>`;
+  let sel = 0, hits = [], seq = 0;
+  const href = h => h.kind === 'sprint' ? `/#/sprint/${h.number || h.id}` : `#/project/${h.project_id}${h.kind === 'phase' ? '?phase=' + h.id : h.phase_id ? '?phase=' + h.phase_id : ''}`;
+  const draw = () => { $('#res').innerHTML = hits.map((h, i) => `<li role="option" data-i="${i}" aria-selected="${i === sel}"><span class="ell">${esc(h.title)}</span><small>${esc(h.kind)} · ${esc(h.meta || '')}</small></li>`).join('') || `<li class="none">${$('#q').value.trim().length < 2 ? 'Type two letters' : 'Nothing matches'}</li>`;
+    $$('#res li[data-i]').forEach(li => li.onclick = () => openHit(hits[+li.dataset.i])); };
+  const openHit = h => { close(); location.href = href(h); };
+  $('#q').oninput = async () => { const q = $('#q').value.trim(), my = ++seq; sel = 0; if (q.length < 2) { hits = []; draw(); return; }
+    try { const r = await api('/api/search?q=' + encodeURIComponent(q)); if (my !== seq) return; hits = (Array.isArray(r) ? r : r.results || []).slice(0, 12); } catch (e) { hits = []; } draw(); };
+  $('#q').onkeydown = e => { if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, hits.length - 1); draw(); e.preventDefault(); } else if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); } else if (e.key === 'Enter' && hits[sel]) openHit(hits[sel]); };
+  draw(); $('#q').focus();
+}
+
+/* ---------- forms: new project, phase, checkpoint, link ---------- */
+const trackOpts = () => trackTree(S.projects).length ? [...new Set(S.projects.map(p => p.track).filter(Boolean))].sort().map(t => ({v: t, label: t})) : [];
+async function newProject(stage = 'idea') {
+  await loadPeople();
+  form({title: 'New project', sub: 'It starts as an idea. Give it a checkpoint, then promote it.', ok: 'Create', fields: [
+    {k: 'name', label: 'Name', req: 1, full: 1, ph: 'e.g. Audit log export'},
+    {k: 'track', label: 'Track', type: 'select', opts: trackOpts(), value: '', free: 1, show: v => v || 'No track'},
+    {k: 'owner', label: 'Owner', type: 'select', opts: S.people.map(x => ({v: x.handle, label: x.handle, html: who(x.handle)})), value: '', free: 1, show: v => v ? '@' + v : 'Nobody yet'}],
+    onOk: async v => { const p = await api('/api/projects', {method: 'POST', body: {name: v.name.trim(), track: v.track, owner: v.owner, stage, goal: (S.settings && S.settings.project_template) || ''}});
+      toast('Project created as an idea.'); location.hash = '#/project/' + p.id; } });
+}
+function addPhase() {
+  const p = S.plan.project;
+  form({title: 'New phase', sub: `${esc(p.name)} · plan it in weeks; a date can come later`, ok: 'Add phase', fields: [{k: 'name', label: 'Name', req: 1, full: 1, ph: 'e.g. Rollout'}, {k: 'wk', label: 'How many weeks', type: 'number', value: 2, min: 1}, {k: 'pts', label: 'Points', type: 'number', value: 10, min: 0}, {k: 'start', label: 'Starts (optional)', type: 'date', value: '', full: 1}],
+    onOk: async v => { if (!(+v.wk > 0)) return 'Weeks must be more than 0.';
+      const q = await api(`/api/projects/${p.id}/phases`, {method: 'POST', body: {name: v.name.trim(), duration_weeks: +v.wk, effort_points: +v.pts || 0, start_date: v.start || ''}});
+      st.open.add(q.id); toast(`${q.name} added.`, () => api(`/api/phases/${q.id}`, {method: 'DELETE'})); refresh(); } });
+}
+function addMs() {
+  const p = S.plan.project, dated = S.plan.phases.filter(q => q.start_date), opts = ['Decide later', ...dated.map(q => `When ${q.name} ends (${fmt(add(phaseEnd(q), -1))})`), 'Pick a date'];
+  form({title: 'New checkpoint', sub: `${esc(p.name)} · what are you aiming at?`, ok: 'Add checkpoint', fields: [{k: 'name', label: 'Name', req: 1, full: 1, ph: 'e.g. Beta to 10 teams'}, {k: 'when', label: 'When', type: 'select', opts: opts.map(o => ({v: o, label: o})), value: dated.length ? opts[dated.length] : 'Decide later', full: 1}, {k: 'date', label: 'Date, if you picked one', type: 'date', value: '', full: 1}],
+    onOk: async v => { let date = ''; const i = opts.indexOf(v.when);
+      if (v.when === 'Pick a date') { if (!v.date) return 'Pick the date, or choose Decide later.'; date = v.date; } else if (i > 0) date = iso(add(phaseEnd(dated[i - 1]), -1));
+      const m = await api(`/api/projects/${p.id}/milestones`, {method: 'POST', body: {name: v.name.trim(), target_date: date}});
+      toast(date ? `${m.name} added for ${fmt(d(date))}.` : `${m.name} added, no date yet.`, () => api(`/api/milestones/${m.id}`, {method: 'DELETE'})); refresh(); } });
+}
+function linkMenu(btn) {
+  const p = S.plan.project, deps = S.plan.dependencies || [], linked = new Set(deps.flatMap(x => [x.predecessor_project_id, x.successor_project_id]));
+  const others = S.projects.filter(o => o.id !== p.id && !linked.has(o.id));
+  menu(btn, others.length ? others.map(o => [`Waits on ${o.name}`, 'linkto', `data-to="${o.id}"`]) : [['Everything is already linked']]);
+}
+
+/* ---------- text a person typed: saved when they leave it, guarded by what they saw ----------
+ * `data-was` is the value the page drew. It is sent as `expect`, so a field
+ * somebody else changed meanwhile is a 409 naming it, never an overwrite. It is
+ * moved on as soon as the write is sent, so a second edit of the same field,
+ * before any redraw, compares against the first rather than conflicting with it. */
+const ENT_PATH = {project: 'projects', phase: 'phases', milestone: 'milestones', deliverable: 'deliverables'};
+const TEXT_SAVE = [
+  ['[data-pname]', el => ({kind: 'project', id: +el.dataset.pname, field: 'name', value: el.textContent.replace(/\s+/g, ' ').trim()})],
+  ['[data-pgoal]', el => ({kind: 'project', id: +el.dataset.pgoal, field: 'goal', value: el.innerText.replace(/\s+$/, '')})],
+  ['[data-pnotes]', el => ({kind: 'project', id: +el.dataset.pnotes, field: 'notes', value: el.value})],
+  ['[data-pf="name"], [data-pf="challenge"]', el => ({kind: 'phase', id: +el.dataset.q, field: el.dataset.pf, value: el.value.trim()})],
+  ['[data-mf]', el => ({kind: 'milestone', id: +el.dataset.m, field: 'name', value: el.value.trim()})],
+  ['[data-dlname]', el => ({kind: 'deliverable', id: +el.dataset.dlname, field: 'name', value: el.value.trim()})]
+];
+async function saveText(el) {
+  const hit = TEXT_SAVE.find(([sel]) => el.matches(sel)); if (!hit) return false;
+  const w = hit[1](el), was = el.dataset.was ?? '';
+  if (w.value.replace(/\s+$/, '') === was.replace(/\s+$/, '')) return true;
+  if (w.field === 'name' && !w.value) { if (el.isContentEditable) el.textContent = was; else el.value = was; toast('A name cannot be empty.'); return true; }
+  el.dataset.was = w.value;
+  const path = `/api/${ENT_PATH[w.kind]}/${w.id}`;
+  try {
+    await api(path, {method: 'PUT', body: {[w.field]: w.value, expect: {[w.field]: was}}});
+    toast(`${FIELD_NAME[w.field] || w.field} saved.`, () => api(path, {method: 'PUT', body: {[w.field]: was, expect: {[w.field]: w.value}}}));
+  } catch (e) { el.dataset.was = was; fail(e); return true; }
+  refresh();
+  return true;
+}
+
+/* ---------- reorder: a drag handle on hover, or Alt+Up / Alt+Down ---------- */
+function listOf(kind, id) {
+  const plan = S.plan; if (!plan) return [];
+  if (kind === 'phase') return sortedPhases(plan);
+  if (kind === 'milestone') return sortedMs(plan);
+  const q = plan.phases.find(x => (x.deliverables || []).some(z => z.id === id));
+  return q ? q.deliverables.slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id) : [];
+}
+async function reorder(kind, id, to) {
+  const list = listOf(kind, id), from = list.findIndex(x => x.id === id);
+  if (from < 0 || to < 0 || to >= list.length || to === from) return;
+  const next = list.slice(); next.splice(to, 0, next.splice(from, 1)[0]);
+  const writes = next.map((x, i) => [x, i]).filter(([x, i]) => x.sort_order !== i);
+  const path = x => `/api/${ENT_PATH[kind]}/${x.id}`;
+  try {
+    for (const [x, i] of writes) await api(path(x), {method: 'PUT', body: {sort_order: i}});
+    const name = list[from].name;
+    toast(`${name} moved ${to < from ? 'up' : 'down'}.`, async () => { for (const [x] of writes) await api(path(x), {method: 'PUT', body: {sort_order: x.sort_order}}); });
+  } catch (e) { fail(e); }
+  await refresh();
+  $(`[data-drag="${kind}:${id}"]`)?.focus();
+}
+let dragRow = null;
+function startRowDrag(e, handle) {
+  const [kind, id] = handle.dataset.drag.split(':'), row = handle.closest('[data-row]'), box = row.parentElement;
+  const rows = $$(':scope > [data-row]', box); const from = rows.indexOf(row); if (from < 0) return;
+  e.preventDefault(); handle.setPointerCapture(e.pointerId);
+  dragRow = {kind, id: +id, from, to: from, rows};
+  row.classList.add('dragging');
+  const move = ev => { let to = rows.length - 1; for (let i = 0; i < rows.length; i++) { const r = rows[i].getBoundingClientRect(); if (ev.clientY < r.top + r.height / 2) { to = i; break; } }
+    dragRow.to = to > from ? to - 0 : to; rows.forEach((r, i) => { r.classList.toggle('dropabove', i === to && to < from); r.classList.toggle('dropbelow', i === to && to > from); }); };
+  const up = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
+    rows.forEach(r => r.classList.remove('dropabove', 'dropbelow', 'dragging'));
+    const {kind: k, id: i, to} = dragRow; dragRow = null; if (to !== from) reorder(k, i, to); };
+  handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+}
+
+/* ---------- the timeline: drag a phase a week at a time, or arrow keys ---------- */
+function barMove(bar, weeks) {
+  const [pid, qid] = bar.dataset.bar.split(':').map(Number);
+  const q = (S.portfolio.phases || []).find(x => x.id === qid), p = {...(projectById(pid) || {}), ...((S.portfolio.projects || []).find(x => x.id === pid) || {})};
+  if (!q || !weeks) return;
+  const oldEnd = phaseEnd(q), to = add(d(q.start_date), weeks * 7);
+  moveFlow({p, kind: 'phase', row: q, field: 'start_date', value: iso(to), old: q.start_date, from: oldEnd, to: add(oldEnd, weeks * 7), oldEnd, name: q.name, slip: (q.variance && q.variance.slip) || 0});
+}
+function startBarDrag(e, bar) {
+  const lane = bar.closest('.rm-body'); if (!lane) return;
+  const W = periodAt(st.win, st.off), px = lane.getBoundingClientRect().width / W.n * 7, x0 = e.clientX, left0 = bar.style.left;
+  let wk = 0, moved = false; bar.setPointerCapture(e.pointerId);
+  const move = ev => { wk = Math.round((ev.clientX - x0) / px); if (Math.abs(ev.clientX - x0) > 3) moved = true; bar.style.transform = `translateX(${wk * px}px)`; };
+  const up = () => { bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); bar.removeEventListener('pointercancel', up); bar.style.transform = ''; bar.style.left = left0;
+    if (moved && wk) barMove(bar, wk); };
+  bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', up); bar.addEventListener('pointercancel', up);
+}
+
+/* ---------- the board: drop a checkpoint on a quarter ---------- */
+function msById(id) { return (S.allMs || []).find(m => m.id === id) || ((S.graph && S.graph.milestones) || []).find(m => m.id === id); }
+async function cardTo(id, col) {
+  const m = msById(id); if (!m) return;
+  const p = projectById(m.project_id) || {id: m.project_id, name: m.project_name};
+  if (col.dataset.col === 'none') { if (!m.target_date) return; return writeField('milestone', id, 'target_date', '', m.target_date, {msg: `${m.name} has no date now.`}); }
+  const cs = d(col.dataset.cs), ce = d(col.dataset.ce);
+  if (m.target_date && d(m.target_date) >= cs && d(m.target_date) < ce) return;
+  /* Same place in the new quarter, so a drop means "a quarter later", not "the 1st". */
+  let to = cs;
+  if (m.target_date) { const t = d(m.target_date), qs = new Date(t.getFullYear(), Math.floor(t.getMonth() / 3) * 3, 1); to = add(cs, Math.min(days(qs, t), days(cs, ce) - 1)); }
+  if (!m.target_date) return writeField('milestone', id, 'target_date', iso(to), '', {msg: `${m.name} set for ${fmt(to)}.`});
+  if (S.plan && S.plan.project.id !== p.id) S.plan = null;
+  moveFlow({p, kind: 'milestone', row: m, field: 'target_date', value: iso(to), old: m.target_date, from: d(m.target_date), to, name: m.name});
+}
+
+/* ---------- pop-overs on the project page ---------- */
+function ladderPop(btn) {
+  const p = S.plan.project, stg = stageOf(p);
+  pop(btn, `<h3>Why “${esc(doneLabel(p))}”</h3>${ladderSvg(stg)}<p style="margin:10px 0 0">${esc(STEP_WHY[stg] || '')}</p>
+    ${stg === 'done' && p.end_note ? `<p class="muted small2" style="margin-top:6px">${esc(p.end_kind === 'closed' ? 'Why it stopped' : 'What was delivered')}: “${esc(p.end_note)}”</p>` : ''}
+    <p class="muted small2" style="margin-top:8px">The status is read from the plan every time; nobody sets it, and nothing moves a date because of it.</p>`, 560);
+  $('#layer .popc').focus?.();
+}
+function anatomyPop(btn) {
+  pop(btn, `<h3>Reading the plan</h3><ul class="anat"><li><i class="bar st-plan" style="position:static;display:inline-block;width:34px;height:12px"></i> Planned</li><li><i class="bar st-prog" style="position:static;display:inline-block;width:34px;height:12px"></i> In progress</li><li><i class="bar st-done" style="position:static;display:inline-block;width:34px;height:12px"></i> Done</li><li><i class="dia" style="position:static;display:inline-block"></i> A checkpoint: what the phases are aiming at</li><li><span style="color:var(--late);font-weight:600">Red</span> is late; the stripes are the days over</li></ul>
+    <p class="muted small2">Nothing on this page moves a date by itself. A drag, a picker or Move writes it, and a committed project asks why.</p>`, 420);
+}
+function pmenu(btn) {
+  const p = S.plan.project, stg = stageOf(p);
+  menu(btn, [['Project settings…', 'psettings'], ['Screenshot mode', 'shot'], '-',
+    ...(stg !== 'done' && stg !== 'idea' ? [['Close without finishing…', 'closeproj']] : []),
+    ...(stg === 'done' ? [['Open it again', 'reopen']] : []),
+    ['Delete project…', 'delproj']]);
+}
+function projectSettings() {
+  const p = S.plan.project, dv = (S.settings || {}).default_velocity_points_per_sprint;
+  form({title: 'Project settings', sub: esc(p.name), ok: 'Save', fields: [{k: 'v', label: `Velocity (points a sprint; empty uses the team's ${dv ?? ''})`, type: 'number', value: p.velocity_override ?? '', min: 0, full: 1}],
+    onOk: async v => { const val = v.v === '' ? null : +v.v; if (val === (p.velocity_override ?? null)) return;
+      await api(`/api/projects/${p.id}`, {method: 'PUT', body: {velocity_override: val}});
+      toast('Velocity saved.', () => api(`/api/projects/${p.id}`, {method: 'PUT', body: {velocity_override: p.velocity_override ?? null}})); refresh(); } });
+}
+async function layout() {
+  const p = S.plan.project;
+  const go = async () => { const r = await api(`/api/projects/${p.id}/layout`, {method: 'POST'}); toast(`${plural(r.placed, 'phase')} placed from ${fmt(d(S.plan.project.start_date || p.start_date))}.`); refresh(); };
+  if (p.start_date) { try { await go(); } catch (e) { fail(e); } return; }
+  const btn = $('[data-act="layout"]');
+  pickDate(btn, {cur: '', onPick: async v => { if (!v) return;
+    try { await api(`/api/projects/${p.id}`, {method: 'PUT', body: {start_date: v}}); p.start_date = v; await go(); } catch (e) { fail(e); } }});
+}
+function delProject() {
+  const p = S.plan.project;
+  form({title: `Delete ${p.name}?`, sub: 'Its phases, deliverables and checkpoints go with it. This cannot be undone; an export first keeps a copy.', ok: 'Delete', danger: true, fields: [{k: 'n', label: `Type the name to confirm`, full: 1, ph: p.name}],
+    onOk: async v => { if (v.n.trim() !== p.name) return 'The name does not match.'; await api(`/api/projects/${p.id}`, {method: 'DELETE'}); try { localStorage.removeItem('mm-calm-recent'); } catch (e) {} toast(`${p.name} deleted.`); location.hash = '#/plan'; } });
+}
+function pickProp(btn, field) {
+  const p = S.plan.project, cur = p[field] ?? '';
+  const put = v => { if (String(v) === String(cur)) return; writeField('project', p.id, field, field === 'tier' ? +v : v, cur, {msg: `${FIELD_NAME[field]} saved.`, expect: cur}); };
+  if (field === 'owner') return loadPeople().then(() => pick(btn, {opts: [{v: '', label: 'Nobody yet'}, ...S.people.map(x => ({v: x.handle, label: x.handle, html: who(x.handle), sub: x.display_name || ''}))], cur, free: true, ph: 'Pick, or type a name', onPick: put}));
+  if (field === 'track') return pick(btn, {opts: [{v: '', label: 'No track'}, ...trackOpts()], cur, free: true, ph: 'Pick, or type a/b for a sub-track', onPick: put});
+  if (field === 'kind') return pick(btn, {opts: [{v: '', label: 'Empty'}, ...[...new Set([...KINDS, ...S.projects.map(x => x.kind).filter(Boolean)])].map(k => ({v: k, label: k}))], cur, free: true, ph: 'Pick, or type a word', onPick: put});
+  if (field === 'tier') return pick(btn, {opts: [[1, 'Tier 1'], [2, 'Tier 2'], [3, 'Tier 3'], [0, 'Unranked']].map(([v, label]) => ({v, label})), cur: cur || 0, onPick: put});
+}
+function phaseOf(id) { return S.plan && S.plan.phases.find(q => q.id === id); }
+function msOf(id) { return S.plan && S.plan.milestones.find(m => m.id === id); }
+function phaseMove(q, field, value) {
+  const p = S.plan.project, oldEnd = phaseEnd(q);
+  const newEnd = field === 'start_date' ? add(d(value), Math.round(q.duration_weeks * 7)) : add(d(q.start_date), Math.round(+value * 7));
+  moveFlow({p, kind: 'phase', row: q, field, value, old: q[field], from: oldEnd, to: newEnd, oldEnd, name: q.name, slip: (q.variance && q.variance.slip) || 0});
+}
+function pickMe(btn) {
+  loadPeople().then(() => pick(btn, {opts: S.people.map(x => ({v: x.handle, label: x.handle, html: who(x.handle), sub: x.display_name || ''})), cur: st.as, free: true, ph: 'Whose plate?', onPick: v => { location.hash = '#/home' + (v ? '?as=' + encodeURIComponent(v) : ''); }}));
+}
+
+/* ---------- one click handler for the whole page ---------- */
+const ACT = {
+  search, mode: () => { st.mode = st.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mm-calm-mode', st.mode); } catch (e) {} render(true); },
+  settings: () => settingsSheet(), newproj: () => newProject(), pickme: b => pickMe(b),
+  jumpattn: (b, e) => { e.preventDefault(); $('#attn')?.scrollIntoView({behavior: 'smooth'}); $('#attn a')?.focus({preventScroll: true}); },
+  arch: () => { st.arch = !st.arch; render(); },
+  ladder: b => ladderPop(b), anatomy: b => anatomyPop(b),
+  pkowner: b => pickProp(b, 'owner'), pktrack: b => pickProp(b, 'track'), pkkind: b => pickProp(b, 'kind'), pktier: b => pickProp(b, 'tier'),
+  pkdates: b => { const p = S.plan.project, A = planAxis(S.plan); pickDate(b, {cur: iso(A.s), onPick: v => { if (!v) return; moveFlow({p, kind: 'project', from: A.s, to: d(v), name: p.name}); }}); },
+  pkphst: b => { const q = phaseOf(+b.dataset.q); pick(b, {opts: Object.entries(STATUS_LABEL).map(([v, label]) => ({v, label})), cur: q.status, onPick: v => v !== q.status && writeField('phase', q.id, 'status', v, q.status, {msg: `${q.name}: ${STATUS_LABEL[v]}.`, expect: q.status})}); },
+  pkphstart: b => { const q = phaseOf(+b.dataset.q); pickDate(b, {cur: q.start_date, clear: !committed(S.plan.project), onPick: v => {
+    if (v === (q.start_date || '')) return;
+    if (!v || !q.start_date) return writeField('phase', q.id, 'start_date', v, q.start_date || '', {msg: v ? `${q.name} starts ${fmt(d(v))}.` : `${q.name} has no date now.`});
+    phaseMove(q, 'start_date', v); }}); },
+  pkmsdate: b => { const m = msOf(+b.dataset.m), p = S.plan.project; pickDate(b, {cur: m.target_date, clear: true, onPick: v => {
+    if (v === (m.target_date || '')) return;
+    if (!v || !m.target_date) return writeField('milestone', m.id, 'target_date', v, m.target_date || '', {msg: v ? `${m.name} set for ${fmt(d(v))}.` : `${m.name} has no date now.`});
+    moveFlow({p, kind: 'milestone', row: m, field: 'target_date', value: v, old: m.target_date, from: d(m.target_date), to: d(v), name: m.name, slip: (m.variance && m.variance.slip) || 0}); }}); },
+  reach: b => { const m = msOf(+b.dataset.m); writeField('milestone', m.id, 'achieved', !m.achieved, !!m.achieved, {msg: m.achieved ? `${m.name} not reached.` : `${m.name} reached.`}); },
+  msopen: b => { const id = +b.dataset.m; st.msOpen.has(id) ? st.msOpen.delete(id) : st.msOpen.add(id); render(true); },
+  rmdl: async b => { const id = +b.dataset.d, q = S.plan.phases.find(x => x.deliverables.some(z => z.id === id)), z = q.deliverables.find(z2 => z2.id === id);
+    try { await api(`/api/deliverables/${id}`, {method: 'DELETE'}); toast(`${z.name} removed.`, () => api(`/api/phases/${q.id}/deliverables`, {method: 'POST', body: {name: z.name, description: z.description || '', done: !!z.done}})); } catch (e) { fail(e); } refresh(); },
+  rmms: async b => { const m = msOf(+b.dataset.m);
+    try { await api(`/api/milestones/${m.id}`, {method: 'DELETE'}); toast(`${m.name} removed.`, () => api(`/api/projects/${m.project_id}/milestones`, {method: 'POST', body: {name: m.name, description: m.description || '', target_date: m.target_date || '', achieved: !!m.achieved}})); } catch (e) { fail(e); } refresh(); },
+  rmphase: b => { const q = phaseOf(+b.dataset.q), n = (q.deliverables || []).length;
+    form({title: `Remove ${q.name}?`, sub: n ? `Its ${plural(n, 'deliverable')} go with it.` : 'It has no deliverables.', ok: 'Remove', danger: true, fields: [],
+      onOk: async () => { await api(`/api/phases/${q.id}`, {method: 'DELETE'}); toast(`${q.name} removed.`); refresh(); }}); },
+  adddl: b => { st.adding = +b.dataset.q; render(true); $('#new-dl')?.focus(); },
+  dlcancel: () => { st.adding = 0; render(true); },
+  addphase: addPhase, addms: addMs, addpc: b => menu(b, [['Phase', 'addphase'], ['Checkpoint', 'addms']]),
+  pmenu: b => pmenu(b), psettings: projectSettings, delproj: delProject, closeproj: () => closeDlg(S.plan.project),
+  reopen: () => { const p = S.plan.project; writeField('project', p.id, 'stage', 'active', p.stage, {msg: `${p.name} is open again.`}); },
+  promote: () => { const p = S.plan.project; writeField('project', p.id, 'stage', 'planned', p.stage, {msg: `${p.name} is on the roadmap. A moved date now asks why.`}); },
+  layout, link: b => linkMenu(b),
+  linkto: async b => { const p = S.plan.project, to = +b.dataset.to;
+    try { const x = await api('/api/dependencies', {method: 'POST', body: {predecessor_project_id: to, successor_project_id: p.id}}); toast(`${p.name} now waits on ${(projectById(to) || {}).name}.`, () => api(`/api/dependencies/${x.id}`, {method: 'DELETE'})); } catch (e) { fail(e); } refresh(); },
+  unlink: async b => { const x = (S.plan.dependencies || []).find(z => z.id === +b.dataset.dep); if (!x) return;
+    try { await api(`/api/dependencies/${x.id}`, {method: 'DELETE'}); toast(`${x.successor_name} no longer waits on ${x.predecessor_name}.`, () => api('/api/dependencies', {method: 'POST', body: {predecessor_project_id: x.predecessor_project_id, successor_project_id: x.successor_project_id}})); } catch (e) { fail(e); } refresh(); },
+  finish: () => finishDlg(S.plan.project), slips: () => slipsPop(), rebaseline: () => rebaselineDlg(S.plan.project),
+  shot: () => { st.shot = !st.shot; render(true); },
+  export: async () => { try { const data = await api('/api/export'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'})); a.download = `roadmap-${iso(TODAY)}.json`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); } catch (e) { fail(e); } },
+  fmore: b => fmorePop(b),
+  fperson: b => loadPeople().then(() => pick(b, {opts: [{v: '', label: 'Anyone'}, ...S.people.map(x => ({v: x.handle, label: x.handle, html: who(x.handle), sub: x.display_name || ''}))], cur: st.f.person, free: true, ph: 'Whose work?', onPick: v => { st.f.person = v; setPlanHash(false); refresh(); }})),
+  frm: b => { const [g, v] = b.dataset.g3.split('|'); if (g === 'person') st.f.person = ''; else st.f[g].delete(v); setPlanHash(); render(); },
+  fclear: () => { st.f = {track: new Set(), status: new Set(DEFAULT_STATUS), tier: new Set(), kind: new Set(), person: ''}; setPlanHash(); render(); },
+  flink: async () => { setPlanHash(); try { await navigator.clipboard.writeText(location.href); toast('Link copied. It opens this view with these filters.'); } catch (e) { toast('Copy this page\'s address: the filters are in it.'); } },
+  rmprev: () => { st.off--; setPlanHash(); render(); }, rmnext: () => { st.off++; setPlanHash(); render(); }, rmtoday: () => { st.off = 0; setPlanHash(); render(); },
+  ideas: () => { st.showIdeas = !st.showIdeas; render(); }, done: () => { st.showDone = !st.showDone; render(); },
+  goalrm: async b => { const per = b.dataset.period, G = (S.graph.quarter_goals || {})[per];
+    try { await api(`/api/quarter-goals/${per}`, {method: 'DELETE'}); toast('Goal removed.', () => api(`/api/quarter-goals/${per}`, {method: 'PUT', body: {goal: G.goal, target: G.target || '', achieved: !!G.achieved}})); } catch (e) { fail(e); } refresh(); }
+};
+document.addEventListener('click', e => {
+  const t = e.target.closest ? e.target : null; if (!t) return;
+  const a = t.closest('[data-act]');
+  if (a && a.matches('[role=menuitem]')) { close(); ACT[a.dataset.act] && ACT[a.dataset.act](a, e); return; }
+  if (t.closest('[data-close]')) { close(); return; }
+  if (a && !a.disabled && ACT[a.dataset.act]) { ACT[a.dataset.act](a, e); return; }
+  const fc = t.closest('[data-fc]'); if (fc) { const [g, v] = fc.dataset.fc.split('|'); st.f[g].has(v) ? st.f[g].delete(v) : st.f[g].add(v); setPlanHash(); if ($('#layer .popc')) { render(); fmorePop($('[data-act="fmore"]')); } else render(); return; }
+  const pm = t.closest('[data-pm]'); if (pm) { st.pmode = pm.dataset.pm; st.off = 0; setPlanHash(false); render(); return; }
+  const wn = t.closest('[data-win]'); if (wn) { st.win = wn.dataset.win; st.off = 0; setPlanHash(); render(); return; }
+  const fo = t.closest('[data-fold]'); if (fo) { const id = +fo.dataset.fold; st.fold.has(id) ? st.fold.delete(id) : st.fold.add(id); render(); return; }
+  const tw = t.closest('[data-tw]'); if (tw) { const id = +tw.dataset.tw; st.open.has(id) ? st.open.delete(id) : st.open.add(id); render(true); return; }
+});
+document.addEventListener('change', async e => {
+  const el = e.target;
+  if (await saveText(el)) return;
+  if (el.matches('[data-pf="duration_weeks"], [data-pf="effort_points"]')) {
+    const q = phaseOf(+el.dataset.q), f = el.dataset.pf, v = +el.value;
+    if (!(v >= (f === 'duration_weeks' ? 0.2 : 0)) || v === +q[f]) { el.value = +q[f]; return; }
+    if (f === 'duration_weeks' && q.start_date) return phaseMove(q, f, v);
+    return writeField('phase', q.id, f, v, q[f], {msg: `${q.name}: ${FIELD_NAME[f].toLowerCase()} saved.`});
+  }
+  if (el.matches('[data-dl]')) { const id = +el.dataset.dl; return writeField('deliverable', id, 'done', el.checked, !el.checked, {msg: el.checked ? 'Ticked.' : 'Unticked.'}); }
+  if (el.matches('[data-goaltick]')) { const per = el.dataset.goaltick; try { await api(`/api/quarter-goals/${per}`, {method: 'PUT', body: {achieved: el.checked}}); toast(el.checked ? 'Goal reached.' : 'Goal not reached.', () => api(`/api/quarter-goals/${per}`, {method: 'PUT', body: {achieved: !el.checked}})); } catch (x) { fail(x); } return refresh(); }
+  if (el.matches('[data-set]')) {
+    const k = el.dataset.set, s = S.settings || {}, old = s[k] ?? '', raw = el.value;
+    const val = el.type === 'number' ? (raw === '' ? null : +raw) : raw;
+    if (String(val ?? '') === String(old)) return;
+    const body = {[k]: val}; if (k === 'project_template') body.expect = {project_template: el.dataset.was ?? ''};
+    try { const r = await api('/api/settings', {method: 'PUT', body}); S.settings = {...s, ...(r && typeof r === 'object' ? r : body)}; if (k === 'project_template') el.dataset.was = raw; delete S.settings.expect;
+      toast(`${el.closest('label').querySelector('b').textContent} saved.`, () => api('/api/settings', {method: 'PUT', body: {[k]: old}})); }
+    catch (x) { $('#layer').innerHTML && x.status === 422 ? toast(typeof x.detail === 'string' ? x.detail : 'That value is out of range.', null, 'bad') : fail(x); el.value = old; }
+  }
+});
+/* A contenteditable fires no change: save it when focus leaves. */
+document.addEventListener('focusout', e => { const el = e.target; if (el.isContentEditable && el.matches('[data-pname], [data-pgoal]')) saveText(el); });
+document.addEventListener('focusin', e => { const el = e.target; if (el.matches && el.matches('#view [data-pname], #view [data-pgoal], #view [data-pf], #view [data-mf], #view [data-dlname], #view [data-pnotes]')) {
+  try { if (sock && sock.readyState === 1) sock.send(JSON.stringify({type: 'here', view: 'project', key: st.pid, field: ''})); } catch (x) {} } });
+
+document.addEventListener('keydown', async e => {
+  const t = e.target;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); search(); return; }
+  if (e.key === 'Escape') {
+    if ($('#pk') && $('#pk').innerHTML) { pkClose(); return; }
+    const dlg = $('#layer > :not(.veil)');
+    if (dlg) { e.preventDefault(); const c = $('#layer [data-cancel]:not(.veil)') || $('#layer [data-cancel]'); if (c) c.click(); else close(); return; }
+    if (t.matches && t.matches('[data-pname], [data-pgoal]')) { t.textContent = t.dataset.was ?? ''; t.blur(); return; }
+    if (t.matches && t.matches('#view input, #view textarea') && t.dataset.was !== undefined) { t.value = t.dataset.was; t.blur(); return; }
+    return;
+  }
+  if (e.key === 'Tab') { trapTab(e); return; }
+  if (t.matches && t.matches('[data-pname]') && e.key === 'Enter') { e.preventDefault(); t.blur(); return; }
+  if (t.matches && t.matches('#view input:not([type=checkbox])') && e.key === 'Enter' && !t.matches('#new-dl, #new-idea, [data-goal]')) { e.preventDefault(); t.blur(); return; }
+  if (t.id === 'new-dl' && e.key === 'Enter') {
+    e.preventDefault(); const name = t.value.trim(), qid = +t.dataset.q; if (!name) return;
+    t.value = '';
+    try { const z = await api(`/api/phases/${qid}/deliverables`, {method: 'POST', body: {name}}); toast(`${z.name} added. Write D-${z.id} in a sprint row to link it.`, () => api(`/api/deliverables/${z.id}`, {method: 'DELETE'})); } catch (x) { fail(x); }
+    await load(); render(true); $('#new-dl')?.focus(); return;
+  }
+  if (t.id === 'new-idea' && e.key === 'Enter') {
+    e.preventDefault(); const name = t.value.trim(); if (!name) return; t.value = '';
+    try { const p = await api('/api/projects', {method: 'POST', body: {name, stage: 'idea', goal: (S.settings && S.settings.project_template) || ''}}); toast(`${p.name} added as an idea.`, () => api(`/api/projects/${p.id}`, {method: 'DELETE'})); } catch (x) { fail(x); }
+    await load(); render(true); $('#new-idea')?.focus(); return;
+  }
+  if (t.matches && t.matches('[data-goal]') && e.key === 'Enter') {
+    e.preventDefault(); const goal = t.value.trim(), per = t.dataset.goal; if (!goal) return;
+    try { await api(`/api/quarter-goals/${per}`, {method: 'PUT', body: {goal}}); toast('Goal added.', () => api(`/api/quarter-goals/${per}`, {method: 'DELETE'})); } catch (x) { fail(x); }
+    t.blur(); refresh(); return;
+  }
+  if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && t.matches && t.matches('[data-drag]')) {
+    e.preventDefault(); const [kind, id] = t.dataset.drag.split(':'), list = listOf(kind, +id), i = list.findIndex(x => x.id === +id);
+    reorder(kind, +id, i + (e.key === 'ArrowUp' ? -1 : 1)); return;
+  }
+  if (t.matches && t.matches('[data-bar]') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); barMove(t, e.key === 'ArrowLeft' ? -1 : 1); return; }
+  if (t.matches && t.matches('[data-card]') && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault(); const m = msById(+t.dataset.card), p = projectById(m.project_id) || {id: m.project_id, name: m.project_name};
+    pickDate(t, {cur: m.target_date, clear: true, onPick: v => { if (v === (m.target_date || '')) return; if (!v || !m.target_date) return writeField('milestone', m.id, 'target_date', v, m.target_date || '', {msg: 'Saved.'}); moveFlow({p, kind: 'milestone', row: m, field: 'target_date', value: v, old: m.target_date, from: d(m.target_date), to: d(v), name: m.name}); }});
+  }
+});
+document.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  const h = e.target.closest && e.target.closest('[data-drag]'); if (h) { startRowDrag(e, h); return; }
+  const b = e.target.closest && e.target.closest('[data-bar]'); if (b) startBarDrag(e, b);
+});
+document.addEventListener('dragstart', e => { const c = e.target.closest && e.target.closest('[data-card]'); if (!c) return; e.dataTransfer.setData('text/plain', c.dataset.card); e.dataTransfer.effectAllowed = 'move'; c.classList.add('dragging'); });
+document.addEventListener('dragend', e => { $$('.dragging, .dropover').forEach(x => x.classList.remove('dragging', 'dropover')); });
+document.addEventListener('dragover', e => { const col = e.target.closest && e.target.closest('[data-col]'); if (!col) return; e.preventDefault(); $$('.dropover').forEach(x => x !== col && x.classList.remove('dropover')); col.classList.add('dropover'); });
+document.addEventListener('drop', e => { const col = e.target.closest && e.target.closest('[data-col]'); if (!col) return; e.preventDefault(); col.classList.remove('dropover'); const id = +e.dataTransfer.getData('text/plain'); if (id) cardTo(id, col); });
+
+/* ---------- routing ---------- */
+const VIEWS = {home, plan, project: projectView};
+const after = {
+  plan: () => { if (st.pmode !== 'map') return; drawMap(); if (!mapObs && window.ResizeObserver) { mapObs = new ResizeObserver(() => drawMap()); } const m = $('#map'); if (m && mapObs) { mapObs.disconnect(); mapObs.observe(m); } },
+  project: () => { const ph = new URLSearchParams(location.hash.split('?')[1] || '').get('phase'); if (ph && !st._phaseShown) { st._phaseShown = ph; st.open.add(+ph); setTimeout(() => { const r = $(`[data-row="phase:${ph}"]`); r && r.scrollIntoView({block: 'center'}); }, 0); } }
+};
+async function route() {
+  const h = location.hash || '#/home', [path, qs] = h.slice(1).split('?'), parts = path.split('/').filter(Boolean);
+  const was = st.view + ':' + st.pid;
+  st.view = ['home', 'plan', 'project'].includes(parts[0]) ? parts[0] : 'home';
+  if (st.view === 'project') { const id = +parts[1] || 0; if (id !== st.pid) { st.pid = id; st.open = new Set(); st.msOpen = new Set(); st.adding = 0; st.shot = false; st._phaseShown = null; S.plan = S.plan && S.plan.project.id === id ? S.plan : undefined; } if (!id) { location.replace(projectHref()); return; } }
+  if (st.view === 'plan') fload(qs);
+  if (st.view === 'home') st.as = (new URLSearchParams(qs || '').get('as') || '').replace(/^@/, '');
+  close(); pkClose();
+  if (was !== st.view + ':' + st.pid) { window.scrollTo(0, 0); render(true); }
+  sendHere();
+  if (await load()) render(true);
+}
+window.addEventListener('hashchange', route);
+
+/* ---------- boot ---------- */
+(async function boot() {
+  document.documentElement.dataset.mode = st.mode;
+  try { const a = await api('/auth/status'); S.me = (a && (a.handle || a.name)) || ''; S.armed = !!(a && a.armed); } catch (e) {}
+  await route();
+  connect();
+})();
+})();

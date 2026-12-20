@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mastermind</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/calm/calm.css">
+<script>try{var m=localStorage.getItem('mm-calm-mode');document.documentElement.dataset.mode=m==='dark'||m==='light'?m:(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')}catch(e){}</script>
+</head>
+<body>
+<div class="app">
+  <aside class="side" id="side" aria-label="Main"></aside>
+  <main id="view" tabindex="-1"><div class="page"><p class="lede">Loading…</p></div></main>
+</div>
+<div id="layer"></div>
+<script src="/static/calm/calm.js"></script>
+</body>
+</html>
