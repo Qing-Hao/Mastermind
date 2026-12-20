@@ -5047,6 +5047,8 @@ async function runSprintCommit(index, text) {
   // `gap` is document structure, not block content: whatever the edit turned
   // into, what separated this block from the next one still separates them.
   if (fresh.length) fresh[fresh.length - 1].gap = original.gap;
+  // Read before the splice, while the rows on screen still line up with `blocks`.
+  const cell = openSprintCell();
   const pre = undoBlocks(sprint.blocks);
   sprint.blocks.splice(index, 1, ...fresh);
   sprint.blocks.forEach((block, position) => { block.index = position; });
@@ -5063,7 +5065,38 @@ async function runSprintCommit(index, text) {
   }
 
   renderSprintDocument();
+  if (cell) reopenSprintCell(cell);
   scheduleSprintSave();
+}
+
+// **The cell the click went to, kept open across the render a commit ends with.**
+// Clicking a cell is what blurs the block, so the cell is already open when the
+// split lands -- and the render draws every cell as a view, so it took the cell
+// away and the focus with it. What was typed next went nowhere: on screen for a
+// moment, never in the grid, never in the file. The block-to-block case already
+// survives this through `sprint.editing`; a cell is not recorded in the state, so
+// it is read off the DOM and opened again where it was.
+function openSprintCell() {
+  const active = document.activeElement;
+  if (!active || !active.classList || !active.classList.contains("sprint-cell")) return null;
+  const row = active.closest(".sprint-row");
+  const at = row ? Array.prototype.indexOf.call($("sprint-document").children, row) : -1;
+  const block = state.sprint.blocks[at];
+  if (!block || !block.table) return null;
+  return {
+    block, r: Number(active.dataset.r), column: Number(active.dataset.c), caret: inlineCaret(active),
+  };
+}
+
+function reopenSprintCell(open) {
+  // By the block, not its old position: the paragraph above may have split in two.
+  const at = state.sprint.blocks.indexOf(open.block);
+  const row = $("sprint-document").children[at];
+  const view = row && row.querySelector(
+    `.sprint-cell-view[data-r="${open.r}"][data-c="${open.column}"]`);
+  if (!view) return;
+  const area = editSprintCell(view.parentElement, open.block, at, open.r, open.column);
+  if (area) setInlineCaret(area, open.caret);
 }
 
 // --- saving -----------------------------------------------------------------
@@ -6120,15 +6153,17 @@ function restoreSprintUndo(entry, direction) {
 // still applies -- an entry the document has moved past is dropped rather than
 // forced, and the next one down is tried, so one stale edit does not wall off the
 // rest of the stack.
-function undoSprintEdit() {
+function undoSprintEdit(waited = false) {
+  // A block still being split has no second half to go back from yet, so the
+  // press waits for it -- it is a localhost round trip, not something to retry.
+  if (sprintUndo.done.some((entry) => entry.pending)) {
+    if (!waited && sprintCommit) sprintCommit.then(() => undoSprintEdit(true));
+    else showToast("That edit is still being written. Try again in a moment.");
+    return;
+  }
   sealSprintUndo();
   let stale = 0;
   while (sprintUndo.done.length) {
-    // A block still being split has no second half to go back from yet.
-    if (sprintUndo.done.some((entry) => entry.pending)) {
-      showToast("That edit is still being written. Try again in a moment.");
-      return;
-    }
     const entry = sprintUndo.done.pop();
     if (restoreSprintUndo(entry, "undo")) {
       sprintUndo.undone.push(entry);

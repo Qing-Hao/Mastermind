@@ -9,8 +9,12 @@
           "text": "Ctrl+Z takes back a table cell edit after you have clicked into another cell or block. Before, an edit in any table with a Total row could no longer be taken back once you moved on and the sum was saved."
         },
         {
+          "title": "Typing in a cell straight after a paragraph",
+          "text": "Click from a paragraph you have just edited into a table cell and start typing: what you type now stays in the cell and is saved. Before, the cell could close under you, so the typing never reached the file."
+        },
+        {
           "title": "One Ctrl+Z, one edit",
-          "text": "Editing a paragraph and then typing in a table cell are two edits to take back, one Ctrl+Z each. Before, a single Ctrl+Z took back both."
+          "text": "Editing a paragraph and then typing in a table cell are two edits to take back, one Ctrl+Z each. Before, a single Ctrl+Z could take back both."
         }
       ]
     },

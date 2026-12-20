@@ -565,6 +565,55 @@ async function run() {
     state.sprint.blocks[0].raw === "one" && liveGrid().rows[1][0] === "@sam",
     `cell "${liveGrid().rows[1][0]}", paragraph "${state.sprint.blocks[0].raw}"`);
 
+  // **And what is typed in that cell has to land at all** (2026-12-20). The
+  // commit ends with a render, the render draws every cell as a view, and the
+  // cell the click had opened went with it -- the caret fell to the page, and the
+  // typing after it reached neither the grid nor the file. The cell is opened
+  // again after the render, found by its block: here the paragraph above splits
+  // in two, so the table is one row further down than when it was clicked.
+  reset();
+  const tableRow = new FakeNode(".sprint-row");
+  const openCell = tableRow.child(".sprint-cell");
+  openCell.classList.add("sprint-cell");
+  openCell.dataset.r = "1";
+  openCell.dataset.c = "2";
+  const viewNode = stubNode();
+  tableRow.querySelector = (query) =>
+    (query === '.sprint-cell-view[data-r="1"][data-c="2"]' ? viewNode : null);
+  const base = stubNode();
+  const fakeDoc = new Proxy(base, {
+    get: (target, key) => (key === "children" ? [new FakeNode(".sprint-row"), tableRow, tableRow, tableRow] : base[key]),
+    set: () => true,
+  });
+  const reopened = [];
+  const realEdit = context.editSprintCell;
+  const realGetById = context.document.getElementById;
+  context.editSprintCell = (host, block, at, r, column) => { reopened.push({ block, at, r, column }); return null; };
+  context.document.getElementById = (id) => (id === "sprint-document" ? fakeDoc : base);
+  Object.defineProperty(context.document, "activeElement", { get: () => openCell, configurable: true });
+  context.window.getSelection = () => null;
+  context.fetch = () => Promise.resolve({
+    ok: true,
+    status: 200,
+    json: async () => ({ blocks: [
+      { type: "paragraph", raw: "one", gap: "\n\n", html: "" },
+      { type: "paragraph", raw: "two", gap: "\n\n", html: "" },
+    ] }),
+  });
+  const table = state.sprint.blocks[1];
+  try {
+    await probe.commitSprintBlock(0, "one\n\ntwo");
+  } finally {
+    context.editSprintCell = realEdit;
+    context.document.getElementById = realGetById;
+    Object.defineProperty(context.document, "activeElement", { get: () => null, configurable: true });
+    context.fetch = () => Promise.reject(new Error("lock_check makes no requests"));
+  }
+  check("a cell clicked into while a paragraph commits is open again after the render",
+    reopened.length === 1 && reopened[0].block === table && reopened[0].at === 2
+      && reopened[0].r === 1 && reopened[0].column === 2,
+    JSON.stringify(reopened.map((one) => ({ at: one.at, r: one.r, column: one.column }))));
+
   // --- a Total row ------------------------------------------------------------
   //
   // Drawn, never typed, and never sent as an edit when only its sum moved. The
