@@ -504,7 +504,7 @@ html[data-mode=dark] .chalflag{color:var(--warn)}
 .sig{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:center;padding:16px 18px;border-radius:var(--r);text-align:left;background:var(--well)}
 .sig:hover{filter:brightness(.98)}
 .sig .big{font-size:40px;font-weight:750;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
-.sig .big small{font-size:18px;color:var(--faint);font-weight:600}
+.sig .big small{display:inline;margin:0;font-size:18px;color:var(--faint);font-weight:600}
 .sig b{display:block;font-size:15px;font-weight:650}
 .sig small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
 .sig.red{background:var(--late-soft)}.sig.red .big{color:var(--late)}
@@ -728,4 +728,3 @@ a{color:inherit;text-decoration:none}
 @media (max-width:1100px){.spwrap{grid-template-columns:minmax(0,1fr)}.sppanel{position:static}.sigband.s4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .sigband.s4 .sig .big{font-size:32px;white-space:nowrap}
 .nsdate .ffb{width:auto;flex:none}
-.sigband.s4 .sig .big small{display:inline;margin:0}

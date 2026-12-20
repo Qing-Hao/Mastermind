@@ -607,6 +607,8 @@ c('H6', 'sprint day and SP done, from the current file only', async page => {
   await page.go('#/home');
   const t = await textOf(page, '[data-k="sig-sprint"]');
   ok(new RegExp(`Sprint ${IDS.sprint}, day \\d+`).test(t) && /2 of 10 SP done/.test(t), 'sprint signal: ' + t);
+  /* The "/10" sits beside the day, not on a line under it. */
+  eq(await page.$eval('[data-k="sig-sprint"] .big small', e => getComputedStyle(e).display), 'inline', 'the sprint length wraps under the day');
 });
 c('H7', 'coming up', async page => {
   await page.go('#/home');
