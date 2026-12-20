@@ -67,7 +67,7 @@ const st = {
   view: 'home', pid: 0, pmode: 'time', win: 'quarter', off: 0,
   f: {track: new Set(), status: new Set(['dated', 'active', 'overdue', 'ready']), tier: new Set(), kind: new Set(), person: ''},
   as: '',                  // Home's "show for @handle", from the link only, never stored
-  open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, shot: false, arch: false, showIdeas: true, showDone: false,
+  open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, shot: false, arch: false, doneOpen: false, showIdeas: true, showDone: false,
   mode: 'light'
 };
 /* What the server last said. Thrown away on reload; nothing about who looks is kept. */
@@ -553,14 +553,11 @@ function attention() {
 function side() {
   const n = S.loaded ? attention() : 0;
   const nav = [['home', 'Home', 'home', n], ['plan', 'Plan', 'road']];
-  const recent = (() => { try { return +localStorage.getItem('mm-calm-recent'); } catch (e) { return 0; } })();
-  const last = st.view !== 'project' && projectById(recent);
   $('#side').innerHTML = `
     <button type="button" class="item find" data-act="search" data-k="side-search">${ic('find', 17)}Search<kbd>Ctrl K</kbd></button>
     ${nav.map(([k, l, i, c]) => `<a class="item" href="#/${k}" data-k="nav-${k}" ${st.view === k ? 'aria-current="page"' : ''}>${ic(i)}${l}${c ? `<span class="n hot" data-tip="Late, challenged, repeating or ready to close">${c}</span>` : ''}</a>`).join('')}
-    <a class="item" href="${projectHref()}" data-k="nav-projects" ${st.view === 'project' ? 'aria-current="page"' : ''}>${ic('grid')}Projects</a>
     <a class="item" href="/#/sprint" data-k="nav-sprint" data-tip="Opens the Sprint page of the current app">${ic('sprint')}Sprint</a>
-    ${last ? `<div class="label">Last opened</div><a class="item proj" href="#/project/${last.id}">${stageOf(last) === 'idea' ? ic('idea', 16) : pie(last)}<span class="ell">${esc(last.name)}</span></a>` : ''}
+    ${S.loaded ? plist() : ''}
     <div class="bottom">
       <button type="button" class="item" data-act="mode" data-k="side-mode">${ic(st.mode === 'dark' ? 'sun' : 'moon', 16)}${st.mode === 'dark' ? 'Light' : 'Dark'}</button>
       <button type="button" class="item" data-act="settings" data-k="side-settings">${ic('gear', 16)}Settings</button>
@@ -629,7 +626,7 @@ function home() {
   </div>`;
 }
 
-/* ---------- Projects: a list beside the page ---------- */
+/* ---------- Projects: listed in the sidebar, one click to any of them ---------- */
 function plist() {
   const qStart = new Date(TODAY.getFullYear(), Math.floor(TODAY.getMonth() / 3) * 3, 1);
   const pf = S.portfolio ? Object.fromEntries(S.portfolio.projects.map(p => [p.id, p])) : {};
@@ -637,14 +634,17 @@ function plist() {
   const archived = p => stageOf(p) === 'done' && endOf(p) && d(endOf(p)) < qStart;
   const live = S.projects.filter(p => !['idea', 'done'].includes(stageOf(p))).sort((a, b) => (stageOf(b) === 'overdue') - (stageOf(a) === 'overdue') || (a.tier || 9) - (b.tier || 9));
   const ideas = S.projects.filter(p => stageOf(p) === 'idea'), done = S.projects.filter(p => stageOf(p) === 'done' && !archived(p)), arch = S.projects.filter(archived);
-  const showArch = st.arch || arch.some(p => p.id === st.pid);
-  const it = p => `<a class="pli" href="#/project/${p.id}" ${p.id === st.pid ? 'aria-current="page"' : ''}>${stageOf(p) === 'idea' ? ic('idea', 15) : pie(p, 15)}<span>${esc(p.name)}</span></a>`;
+  const here = list => st.view === 'project' && list.some(p => p.id === st.pid);
+  const showDone = st.doneOpen || here(done), showArch = st.arch || here(arch);
+  const it = p => `<a class="pli" href="#/project/${p.id}" ${st.view === 'project' && p.id === st.pid ? 'aria-current="page"' : ''}>${stageOf(p) === 'idea' ? ic('idea', 15) : pie(p, 15)}<span>${esc(p.name)}</span></a>`;
   const grp = (t, list) => list.length ? `<div class="plg">${t}</div>${list.map(it).join('')}` : '';
-  return `<nav class="plist" aria-label="Projects"><div class="plh"><b>Projects</b><button type="button" class="lblplus" data-act="newproj" aria-label="New project" data-tip="New project">${ic('plus', 15, 2)}</button></div>
-    ${grp('In flight', live)}${grp('Ideas', ideas)}${grp('Completed this quarter', done)}
-    ${arch.length ? `<button type="button" class="pli arch" data-act="arch" aria-expanded="${showArch}" data-tip="Finished before this quarter began">${ic('folder', 15)}<span>Archive</span><span class="n">${arch.length}</span></button>${showArch ? arch.map(it).join('') : ''}` : ''}</nav>`;
+  const fold = (act, t, tip, list, open) => list.length ? `<button type="button" class="pli fold" data-act="${act}" aria-expanded="${open}" data-tip="${tip}">${ic('folder', 15)}<span>${t}</span><span class="n">${list.length}</span></button>${open ? list.map(it).join('') : ''}` : '';
+  return `<nav class="plist" aria-label="Projects"><div class="plh"><span>Projects</span><button type="button" class="lblplus" data-act="newproj" aria-label="New project" data-tip="New project">${ic('plus', 15, 2)}</button></div>
+    ${grp('In flight', live)}${grp('Ideas', ideas)}
+    ${fold('donefold', 'Completed this quarter', 'Finished or closed since this quarter began', done, showDone)}
+    ${fold('arch', 'Archive', 'Finished before this quarter began', arch, showArch)}</nav>`;
 }
-const projectView = () => `<div class="pwrap">${plist()}${S.plan && S.plan.project.id === st.pid ? project() : `<div class="page"><p class="lede">${S.error || (S.plan === null ? 'That project is not there any more.' : 'Loading…')}</p></div>`}</div>`;
+const projectView = () => S.plan && S.plan.project.id === st.pid ? project() : `<div class="page"><p class="lede">${S.error || (S.plan === null ? 'That project is not there any more.' : 'Loading…')}</p></div>`;
 
 const STEP_WHY = {
   idea: 'Nobody has committed to it yet. It needs a checkpoint before it can be promoted.',
@@ -1440,6 +1440,7 @@ const ACT = {
   settings: () => settingsSheet(), newproj: () => newProject(), pickme: b => pickMe(b),
   jumpattn: (b, e) => { e.preventDefault(); $('#attn')?.scrollIntoView({behavior: 'smooth'}); $('#attn a')?.focus({preventScroll: true}); },
   arch: () => { st.arch = !st.arch; render(); },
+  donefold: () => { st.doneOpen = !st.doneOpen; render(); },
   ladder: b => ladderPop(b), anatomy: b => anatomyPop(b),
   pkowner: b => pickProp(b, 'owner'), pktrack: b => pickProp(b, 'track'), pkkind: b => pickProp(b, 'kind'), pktier: b => pickProp(b, 'tier'),
   pkdates: b => { const p = S.plan.project, A = planAxis(S.plan); pickDate(b, {cur: iso(A.s), onPick: v => { if (!v) return; moveFlow({p, kind: 'project', from: A.s, to: d(v), name: p.name}); }}); },

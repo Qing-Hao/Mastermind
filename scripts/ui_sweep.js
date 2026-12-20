@@ -224,6 +224,18 @@ c('P16', 'add a phase', async page => {
   await page.click('[data-act="addphase"]'); await page.fill('#fm input[name="name"]', 'QA pass'); await page.click('#fm [type=submit]');
   await until(async () => (await proj(P().search)).phases.some(q => q.name === 'QA pass'), 'phase not added');
 });
+c('NAV', 'projects are listed in the sidebar on every page; a click opens one, no second panel', async page => {
+  for (const h of ['#/home', '#/plan']) {
+    await page.go(h);
+    const names = await page.$$eval('#side .plist .pli span:first-of-type', s => s.map(x => x.textContent));
+    ok(names.includes('Search revamp') && names.includes('Query library'), `${h}: sidebar lists ${JSON.stringify(names)}`);
+  }
+  await page.click('#side .plist a.pli[href="#/project/' + P().search + '"]');
+  await page.waitForFunction(id => location.hash === '#/project/' + id, P().search);
+  await page.waitForSelector('#view h1');
+  ok(!(await page.$('#view .plist')), 'the project page still draws its own list');
+  ok(await page.$('#side .plist a.pli[aria-current]'), 'the open project is not marked in the sidebar');
+});
 c('P17', 'rename a phase, change points and weeks', async page => {
   await page.go(`#/project/${P().search}`);
   await page.click(`[data-tw="${Q().harness}"]`);
