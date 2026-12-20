@@ -574,7 +574,8 @@ the text above, **the amendment wins** — the code follows the amendments.
       the `/api/late` genus, and moves nothing. Non-goal 1 is untouched.
     - **No owner on a phase, no challenge on a deliverable.** FR-7 still stands
       for the one, amendment 2 for the other.
-    - **Nothing per owner.** No filter by owner, no "my projects", no grouping or
+    - **Nothing per owner.** *(The filter half is overturned by amendment 18,
+      for the Plan's person filter only.)* No filter by owner, no "my projects", no grouping or
       total by owner, and `/api/mine` does not read it. Each is a person-keyed
       view, which amendment 6 still refuses.
     - **No severity, no "resolved" tick, no history list on a challenge.** Each is
@@ -877,6 +878,8 @@ the text above, **the amendment wins** — the code follows the amendments.
       compared with the promise (amendment 15) or, where none was recorded, with
       the plan -- and said so. **The requester will tune this definition against
       real data after go-live.**
+      *(Narrowed by amendment 18: only a project marked finished is
+      delivered; one closed without finishing never is.)*
     - **One hidden page**, `#/review/<team or handle>/<year>`, in no menu, with a
       Team / person picker. The team view and a person's view are different
       analyses on the same page. **No key, no permission**: everyone who opens it
@@ -975,6 +978,96 @@ the text above, **the amendment wins** — the code follows the amendments.
     - **Amendment 8's export bound holds**: `item_version.cause` does not travel
       in `/api/export`. The cause list and the threshold are settings and do;
       the code PR claims the export version.
+
+18. **A project is finished by a person, with a line on what was delivered;
+    and the Plan can be read for one person.** *(Added 2026-12-20, for the calm
+    redesign. Changes the derived stage: "every checkpoint reached" no longer
+    reads `done`. Adds a fourth write-time refusal to non-negotiable 2. Widens
+    amendment 15 by one reasoned write. Narrows amendment
+    16's "Delivered". Overturns amendment 10's "no filter by owner" for one
+    filter. Non-negotiables 1 and 4 are untouched.)*
+
+    The request came while the redesign was agreed. On finishing, the requester
+    said: *"mark finished button appears once every checkpoint is reached, this
+    will remind them to confirm all the work is done only mark it as finished,
+    if not it is not considered finished"*. On projects already complete:
+    *"all previous complete project stay as it is, just they might have no
+    reasoning as already passed, but for incoming they need to fill in their
+    words to make it done"*. On the words: *"what was delivered, keep it short
+    ... we want summary instead of paragraph"*. They chose a 200-character limit
+    with a live counter. On the person filter, asked whether it shows what a
+    person owns or what they work on: *"Both, marked apart"*.
+
+    **Finishing is a write, like promotion (non-negotiable 5).** In
+    `validation.project_stage`, the derived `done`, meaning every milestone
+    achieved with at least one, becomes **`ready`** ("Ready to finish"). It sits
+    in the same place in the order, so a ready project never reads overdue. A
+    project reads `done` only from the stored stage. Two writes put it there,
+    and each is one request:
+
+    - **Mark finished.** The button shows only while the project reads `ready`.
+      It needs a **summary of what was delivered**, required, at most **200
+      characters**, trimmed. A missing or longer one is refused with 422, as a
+      missing field.
+    - **Close without finishing.** For cancelled or descoped work, at any
+      stage. It needs a **cause** from amendment 17's list and a **sentence**
+      of at most 200 characters, refused with 422 when missing. This is the
+      manual close the stored `done` has always been. It now says so.
+
+    **Together these are the fourth write-time refusal under non-negotiable 2:
+    a project ended without its words.** Like amendment 15's, it refuses
+    something missing, never a date or a judgement. Any summary at all is
+    accepted.
+
+    The project keeps how it ended in its own columns (`end_kind`: `finished`,
+    `closed` or empty; `end_note`; `end_cause`; the code PR names them). It does
+    not use `item_version`, because a stage that read a version row would break
+    amendment 8. They are planning data and travel in `/api/export`; the code PR
+    claims the version. Both writes are logged in `item_version` as any field
+    change is.
+
+    **What is shown.** "Ready to finish" on the project and on Home, with its
+    owner. "Done · Finished" with the summary. "Done · Closed, not finished"
+    with the cause and sentence. A plain **"Done"** for anything that reached
+    `done` before this amendment, with no words asked for.
+
+    **Nothing already complete has to be finished again.** A one-time
+    migration writes stage `done`, with an empty `end_kind`, on every project
+    that reads `done` the moment before it runs (every checkpoint reached, not
+    an idea). It runs **once**, marked as done in the settings row. Run on every
+    start, it would bring back the inference this amendment removes. A stored
+    `done` from before stays as it is and reads plain "Done", even though it
+    may have been a cancellation: nothing recorded which, and nothing is
+    guessed.
+
+    **Amendment 16's "Delivered"** becomes: stage `done` with `end_kind`
+    `finished`, or empty from before this amendment, on the last checkpoint's
+    `achieved_on`. A project closed without finishing is **never** delivered.
+    It is listed apart with its cause, and it never counts toward planning
+    accuracy (amendment 17).
+
+    **The person filter (overturns amendment 10's "no filter by owner").** The
+    Plan's timeline and Map take one person at a time. They show the projects
+    that person **owns** (`project.owner`) and those they **have open sprint
+    rows on** (a `D-` reference in a row naming them, read from the sprint
+    files as `/api/sprints/links` does), marked apart: a solid mark for owns, a
+    half mark for works on. It lives in the page's link, like the other
+    filters.
+
+    **What still holds, and each is where it would become the tracker:**
+
+    - **Nothing derives from how a project ended**, beyond the stage itself and
+      the review's Delivered above. No rule, date or warning reads `end_*`, and
+      **no rule, stage or button reads a deliverable tick** (non-negotiable 4):
+      the button asks a person to confirm the work. It does not check it.
+    - **No per-person total from the filter.** The chips count what the current
+      view shows. There is no tally or ranking of people by projects, no "my
+      projects" page, and no saved choice of person: the person is in the link,
+      and nothing remembers who looks.
+    - **The person filter stores nothing.** `deliverable` gains no assignee,
+      `person` gains no column, and "works on" is read from the files each time.
+    - **The summary is not a review.** No approval, no edit lock, no length
+      score. 200 characters is a limit, not a target.
 
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
