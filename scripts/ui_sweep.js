@@ -455,14 +455,15 @@ c('L2', 'drag a timeline bar a week: committed asks why', async page => {
 const shownLanes = page => page.$$eval('.rm-lane .pnm b', els => els.map(e => e.textContent));
 c('L3', 'track and status chips change rows and counts; Clear all restores', async page => {
   await page.go('#/plan');
-  eq((await shownLanes(page)).sort(), ['Design tokens', 'Search revamp'], 'default rows');
+  // Usage export reads ready (amendment 18): shown by default, so somebody finishes it.
+  eq((await shownLanes(page)).sort(), ['Design tokens', 'Search revamp', 'Usage export'], 'default rows');
   await page.click('[data-fc="track|Developer experience"]');
   eq(await shownLanes(page), ['Design tokens'], 'track filter');
   ok(/1/.test(await textOf(page, '[data-fc="status|active"] .c')) && /0/.test(await textOf(page, '[data-fc="status|overdue"] .c')), 'status counts did not follow the track');
-  await page.click('[data-fc="track|Developer experience"]'); await page.click('[data-fc="status|done"]');
-  ok((await shownLanes(page)).includes('Usage export'), 'Done chip did not add Usage export');
+  await page.click('[data-fc="track|Developer experience"]'); await page.click('[data-fc="status|ready"]');
+  ok(!(await shownLanes(page)).includes('Usage export'), 'Ready chip off did not hide Usage export');
   await page.click('[data-act="fclear"]');
-  eq((await shownLanes(page)).sort(), ['Design tokens', 'Search revamp'], 'Clear all');
+  eq((await shownLanes(page)).sort(), ['Design tokens', 'Search revamp', 'Usage export'], 'Clear all');
 });
 c('L4', 'more filters: tier, kind with counts', async page => {
   await page.go('#/plan');
