@@ -1020,7 +1020,9 @@ the text above, **the amendment wins** — the code follows the amendments.
     accepted.
 
     The project keeps how it ended in its own columns (`end_kind`: `finished`,
-    `closed` or empty; `end_note`; `end_cause`; the code PR names them). It does
+    `closed` or empty; `end_note`; `end_cause`; `end_on`, the day it was
+    ended, written by the same write and never typed; the code PR names
+    them). It does
     not use `item_version`, because a stage that read a version row would break
     amendment 8. They are planning data and travel in `/api/export`; the code PR
     claims the version. Both writes are logged in `item_version` as any field
@@ -1030,6 +1032,13 @@ the text above, **the amendment wins** — the code follows the amendments.
     owner. "Done · Finished" with the summary. "Done · Closed, not finished"
     with the cause and sentence. A plain **"Done"** for anything that reached
     `done` before this amendment, with no words asked for.
+
+    **The project list archives by itself.** A project ended more than two
+    weeks ago (14 days after `end_on`) moves from "Completed" to "Archive" in
+    the project list. It is grouping in a list, not a stage: nothing is
+    written, and it opens as before. A project done before this amendment has
+    no `end_on` and counts from its last checkpoint's `achieved_on`, or its
+    last change if it has none.
 
     **Nothing already complete has to be finished again.** A one-time
     migration writes stage `done`, with an empty `end_kind`, on every project
@@ -1057,7 +1066,8 @@ the text above, **the amendment wins** — the code follows the amendments.
     **What still holds, and each is where it would become the tracker:**
 
     - **Nothing derives from how a project ended**, beyond the stage itself and
-      the review's Delivered above. No rule, date or warning reads `end_*`, and
+      the review's Delivered above and the list's Archive. No rule, date or
+      warning reads `end_*`, and
       **no rule, stage or button reads a deliverable tick** (non-negotiable 4):
       the button asks a person to confirm the work. It does not check it.
     - **No per-person total from the filter.** The chips count what the current
