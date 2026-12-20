@@ -443,6 +443,13 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    A look back that nothing plans from — no capacity, forecast or velocity
    warning may read it, and that is the line to hold.
 
+   **The Sprint page's linked-versus-extra bar is the Total row split in two**
+   *(2026-12-20, PROMPT.md amendment 19)*: the SP of rows with a `D-` reference
+   against the rest, inside one sprint file. Nothing plans from it, it never
+   crosses files and never splits by person. Its "Due soon" panel and "at
+   risk" mark are readouts that write nothing, and "New sprint" copies the
+   unfinished rows someone ticks without writing to the ended sprint.
+
 ## How a change lands
 
 *(Added 2026-12-11. Several sessions run at once, one per idea, and the
