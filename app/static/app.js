@@ -63,8 +63,23 @@ const STAGE_BADGE = {
                   // last checkpoint still being aimed at
   overdue: "🔴",  // the runway has run out with phases still open, or a
                   // checkpoint is past its target date and unticked
-  done: "✅",     // every checkpoint reached, or closed by hand
+  ready: "🏁",    // every checkpoint reached, waiting for somebody to finish
+                  // it (amendment 18) -- it read `done` until then
+  done: "✅",     // finished or closed by a person, with their words
 };
+
+// What a rung is called on screen, where the one-word name is not enough.
+// `ready` is the only rung whose stored-word spelling would mislead, and a done
+// project says how it ended once it was ended with words (amendment 18). A plain
+// "done" is one that ended before words were asked for.
+const STAGE_WORD = { ready: "ready to finish" };
+const END_WORD = { finished: "done · finished", closed: "done · closed, not finished" };
+
+function stageWord(project) {
+  const stage = project.derived_stage;
+  if (stage === "done" && END_WORD[project.end_kind]) return END_WORD[project.end_kind];
+  return STAGE_WORD[stage] || stage;
+}
 
 // Still used on its own by the dependency and Future directions pickers, which
 // list projects rather than states: there the only distinction worth drawing is
@@ -645,6 +660,116 @@ function askReason(fields) {
   return reasonDialog.pending;
 }
 
+// --- how a project ended (amendment 18) ------------------------------------
+//
+// One dialog for the server's fourth refusal, `needs_end_note`: a project put to
+// `done` without its words. The stage picker's "done" sends the bare stage and
+// lands here, the way a moved date lands in `askReason`. Resolves with the three
+// end fields, or null when cancelled. Built on first use, like the reason
+// dialog, and wearing its skin.
+const END_NOTE_MAX = 200;
+// Amendment 17's baseline, used until `/api/causes` has answered (or if it
+// cannot): the picker always offers these.
+const END_CAUSES = ["Scope grew", "Estimate was off", "Waiting on another team",
+                    "People away", "Priority changed", "Other"];
+let endDialog = null;
+
+async function endCauses() {
+  try {
+    const answer = await fetch("/api/causes");
+    if (answer.ok) return (await answer.json()).causes || END_CAUSES;
+  } catch (_) { /* the baseline will do */ }
+  return END_CAUSES;
+}
+
+async function askEnd() {
+  if (!endDialog) {
+    const dialog = element("dialog", "reason-dialog");
+    const form = element("form");
+    form.method = "dialog";
+    const title = element("h3", "reason-title", "How did this project end?");
+    const what = element("p", "reason-what",
+      "Finished means the work was delivered. Closed means it stopped without "
+      + "finishing — cancelled or descoped.");
+    const kind = element("select", "reason-text");
+    for (const [value, label] of [["finished", "Finished — the work was delivered"],
+                                  ["closed", "Closed without finishing"]]) {
+      const option = element("option", null, label);
+      option.value = value;
+      kind.appendChild(option);
+    }
+    const causeLine = element("p", "reason-note");
+    const cause = element("select", "reason-text");
+    causeLine.append(element("span", null, "Cause"), cause);
+    const box = element("textarea", "reason-text");
+    box.rows = 3;
+    box.maxLength = END_NOTE_MAX;
+    const counter = element("p", "reason-note");
+    const buttons = element("div", "reason-buttons");
+    const cancel = element("button", "btn-ghost", "Cancel");
+    cancel.type = "button";
+    const save = element("button", "btn-primary", "Save");
+    save.type = "submit";
+    buttons.append(cancel, save);
+    form.append(title, what, kind, causeLine, box, counter, buttons);
+    dialog.appendChild(form);
+    document.body.appendChild(dialog);
+    endDialog = { dialog, kind, cause, causeLine, box, counter, save, settle: null,
+                  pending: null };
+    const refresh = () => {
+      const closed = kind.value === "closed";
+      causeLine.hidden = !closed;
+      box.placeholder = closed
+        ? "One sentence on why it stopped"
+        : "What was delivered — a summary, not a paragraph";
+      const length = box.value.trim().length;
+      counter.textContent = `${box.value.length}/${END_NOTE_MAX}`;
+      save.disabled = !length || (closed && !cause.value);
+    };
+    endDialog.refresh = refresh;
+    kind.onchange = refresh;
+    cause.onchange = refresh;
+    box.oninput = refresh;
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (save.disabled) return;
+      dialog.close();
+      const closed = kind.value === "closed";
+      endDialog.settle({ end_kind: kind.value, end_note: box.value.trim(),
+                         end_cause: closed ? cause.value : "" });
+    };
+    cancel.onclick = () => {
+      dialog.close();
+      endDialog.settle(null);
+    };
+    dialog.oncancel = () => endDialog.settle(null);
+  }
+  if (endDialog.pending) return endDialog.pending;
+  const causes = await endCauses();
+  endDialog.cause.innerHTML = "";
+  for (const one of causes) {
+    const option = element("option", null, one);
+    option.value = one;
+    endDialog.cause.appendChild(option);
+  }
+  // A project whose every checkpoint is reached is most likely being finished;
+  // anything else reaching `done` from the picker is most likely a close.
+  const project = state.plan && state.plan.project;
+  endDialog.kind.value = project && project.derived_stage === "ready" ? "finished" : "closed";
+  endDialog.box.value = "";
+  endDialog.refresh();
+  endDialog.pending = new Promise((resolve) => {
+    endDialog.settle = (value) => {
+      if (!endDialog.pending) return;
+      endDialog.pending = null;
+      resolve(value);
+    };
+    endDialog.dialog.showModal();
+    endDialog.box.focus();
+  });
+  return endDialog.pending;
+}
+
 async function api(path, options = {}) {
   const method = (options.method || "GET").toUpperCase();
   const response = await fetch(path, {
@@ -683,8 +808,22 @@ async function api(path, options = {}) {
       refused.detail = detail;
       throw refused;
     }
-    const error = new Error(
-      typeof detail === "string" ? detail : detail.error || response.statusText);
+    // Amendment 18: a project ended without its words. Asked the same way --
+    // once, then the same write again with the words on it.
+    if (response.status === 422 && detail && detail.code === "needs_end_note"
+        && options.body && !options.endAsked) {
+      const words = await askEnd();
+      if (words) {
+        const body = { ...JSON.parse(options.body), ...words };
+        return api(path, { ...options, body: JSON.stringify(body), endAsked: true });
+      }
+      const refused = new Error("Not saved — a project ends with a line on how it ended.");
+      refused.status = 409;
+      refused.detail = detail;
+      throw refused;
+    }
+    const error = new Error(typeof detail === "string" ? detail
+      : detail.error || detail.message || response.statusText);
     error.status = response.status;
     error.detail = detail;
     throw error;
@@ -2377,7 +2516,10 @@ function restoreSession() {
 // False where the tally is absent, which is what keeps a payload that does not
 // carry it drawing exactly as it did before.
 function isDelivered(project) {
+  // A close without finishing is never a delivery, whatever was ticked before
+  // it closed (amendment 18).
   return project.derived_stage === "done"
+    && project.end_kind !== "closed"
     && project.milestones_total > 0
     && project.milestones_reached === project.milestones_total;
 }
@@ -2431,7 +2573,7 @@ function renderProjectList() {
     // The words the marks stand for. A dot cannot say "planned, needs dates" and
     // a `?` cannot say "untiered", and this is where the legend went when the
     // `<select>` that used to carry it in a `title` was replaced.
-    row.title = `${project.name}\n${project.derived_stage} · ${TIER_LABEL[tier]}`;
+    row.title = `${project.name}\n${stageWord(project)} · ${TIER_LABEL[tier]}`;
 
     list.appendChild(row);
   }
@@ -2523,12 +2665,14 @@ function renderTopbar() {
   badge.hidden = false;
   badge.innerHTML = "";
   badge.appendChild(projectDot(project));
-  // The word stays `done` either way. The dot is what says which kind, the same
-  // as it does in the picker beside it -- a second vocabulary in the label would
-  // be a rung the ladder does not have.
-  badge.appendChild(element("span", null, project.derived_stage));
-  badge.title = "Worked out from the plan and today's date. Only idea, committed"
-    + " and closed are yours to set.";
+  // Amendment 18: a done project ended with words says how -- finished, or
+  // closed without finishing -- and its words are on the hover. A plain "done"
+  // ended before words were asked for. `ready` reads "ready to finish".
+  badge.appendChild(element("span", null, stageWord(project)));
+  badge.title = (project.end_note ? `${project.end_cause ? `${project.end_cause}: ` : ""}`
+      + `${project.end_note}\n\n` : "")
+    + "Worked out from the plan and today's date. Only idea, committed"
+    + " and done are yours to set.";
   const late = lateMark(project);
   if (late) badge.appendChild(late);
 
@@ -6369,7 +6513,7 @@ function lateMark(project) {
 function laneMeta(project, hue) {
   const meta = element("div", "lane-meta");
   const stage = element("span", `lane-stage stage-${project.derived_stage}`);
-  stage.append(projectDot(project), project.derived_stage);
+  stage.append(projectDot(project), stageWord(project));
   meta.appendChild(stage);
   const late = lateMark(project);
   if (late) meta.appendChild(late);
@@ -6685,7 +6829,7 @@ function renderWorkMix() {
         if (!count) continue;
         const part = element("span", `mix-seg stage-${rung}`);
         part.style.flexGrow = String(count);
-        part.title = `${count} ${rung}`;
+        part.title = `${count} ${STAGE_WORD[rung] || rung}`;
         bar.appendChild(part);
       }
       cell.appendChild(bar);
@@ -6701,7 +6845,7 @@ function renderWorkMix() {
 // segments of one bar always add up to the number above them -- a bar missing a
 // rung would be a bar that lied about its own count.
 const MIX_RUNGS = ["idea", "planning", "planned", "dated", "active", "overdue",
-                   "done"];
+                   "ready", "done"];
 
 // The dated checkpoints falling inside the horizon, in date order. Read off the
 // portfolio payload, which already carries every dated checkpoint on a committed
@@ -7070,7 +7214,7 @@ function laneSummary(project) {
     : "no dates yet";
   return `${project.name}\n${dates} · ${project.phase_count} phase(s) · `
     + `${project.total_points} pts\n${STAGE_BADGE[project.derived_stage] || ""} `
-    + `${project.derived_stage}`;
+    + `${stageWord(project)}`;
 }
 
 // Work that is estimated but undated, waiting to be dropped onto the grid. The
@@ -12119,7 +12263,7 @@ function projectNode(project, point, radius, place, branch) {
   // skin can separate the three kinds of thing they are. The name and stage are
   // the head, what somebody wrote about the project is the body, and the counts
   // are the rule of numbers under it.
-  const head = `${project.name} — ${project.derived_stage}${delivered ? ", delivered" : ""}`;
+  const head = `${project.name} — ${stageWord(project)}${delivered ? ", delivered" : ""}`;
   const said = [
     // What the node is filled to, and how that number was arrived at. On the
     // tooltip rather than the label: the map's label clearances are sized
@@ -12352,7 +12496,7 @@ function roadmapChip(project, column) {
   if (project.tier) {
     chip.appendChild(element("span", "roadmap-tier", String(project.tier)));
   }
-  chip.title = `${project.name}\n${project.derived_stage}`
+  chip.title = `${project.name}\n${stageWord(project)}`
     + `\n\nClick to open this project.`;
   chip.onclick = () => openProject(project.id);
   return chip;
@@ -16158,7 +16302,9 @@ function blameMadeWith(field, created, value) {
 // column holds -- an ISO date, a stage code, a 0/1 tick -- and a history that
 // read `2026-12-07 → 2026-12-14` beside a page that says "7 Dec 2026" made the
 // reader translate. Display only: nothing reads this back.
-const HISTORY_STAGE = { idea: "idea", planned: "committed", active: "committed", done: "closed" };
+// `done` read "closed" until amendment 18; now it is finished or closed, and
+// `end_kind` beside it in the history says which.
+const HISTORY_STAGE = { idea: "idea", planned: "committed", active: "committed", done: "done" };
 const HISTORY_NUMBERS = ["duration_weeks", "effort_points", "velocity_override"];
 
 function historyValue(field, value) {
@@ -16527,6 +16673,7 @@ const FIELD_LABELS = {
   duration_weeks: "Weeks", effort_points: "Points", status: "Status",
   stage: "Stage", track: "Track", tier: "Tier", kind: "Kind",
   velocity_override: "Velocity", done: "Done", achieved: "Achieved",
+  end_kind: "How it ended", end_note: "Ending note", end_cause: "Cause",
 };
 
 function labelOfField(field) {

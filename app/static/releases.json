@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "2026.12.4",
+      "date": "2026-12-20",
+      "changes": [
+        {
+          "title": "Ready to finish",
+          "text": "A project whose every checkpoint is reached now reads \"ready to finish\" instead of done. It is done once somebody says so: set Stage to done and say how it ended — finished, with a line (up to 200 characters) on what was delivered, or closed without finishing, with a cause and a sentence. Projects already complete stay done."
+        }
+      ]
+    },
+    {
       "version": "2026.12.3",
       "date": "2026-12-13",
       "changes": [
