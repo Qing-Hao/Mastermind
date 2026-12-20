@@ -139,6 +139,7 @@ function load() {
     totalRow, columnTotal, totalMenuItems, addTotalRow, moveGridRow, editSprintCell,
     isShortCell, sprintOutline,
     goalBoxes, composeGoal, carryGoalTyping, keepGoalDraft, applyGoalDraft,
+    commitSprintBlock,
   };`;
 
   vm.runInContext(
@@ -146,7 +147,7 @@ function load() {
     context,
     { filename: "sprint-frontend.js" },
   );
-  return { probe: context.probe, listeners };
+  return { probe: context.probe, listeners, context };
 }
 
 // --- the checks ---------------------------------------------------------------
@@ -165,8 +166,8 @@ const CAPACITY = {
   rows: [["@qh", "10", "on leave"], ["@sam", "8", ""]],
 };
 
-function run() {
-  const { probe, listeners } = load();
+async function run() {
+  const { probe, listeners, context } = load();
   const { state } = probe;
   state.sprint.number = 7;
 
@@ -534,6 +535,85 @@ function run() {
       document3().map((b, i) => (i === 0 ? { ...b, raw: "one, edited" } : b)),
     )).was.length === 1);
 
+  // **A paragraph edit and the cell clicked into next undid as one** (2026-12-20).
+  // A block commits on blur and is split by the server before its blocks change,
+  // and the click that blurred it enters the cell while that split is in the air.
+  // The cell's boundary sealed the commit's entry before anything had changed, so
+  // it was dropped -- and the cell's entry, opened on the document before the
+  // paragraph landed, took both back at once. Driven here in that order: the
+  // split is answered only after the cell has been entered.
+  reset();
+  let answerSplit = null;
+  context.fetch = () => new Promise((resolve) => { answerSplit = resolve; });
+  const committed = probe.commitSprintBlock(0, "one, edited");
+  probe.pushSprintUndo();                    // the click lands in a cell
+  answerSplit({
+    ok: true,
+    status: 200,
+    json: async () => ({ blocks: [{ type: "paragraph", raw: "one, edited", gap: "\n\n", html: "" }] }),
+  });
+  await committed;
+  context.fetch = () => Promise.reject(new Error("lock_check makes no requests"));
+  liveGrid().rows[1][0] = "@ada";            // typed in the cell
+  probe.pushSprintUndo();                    // and clicked away
+  probe.undoSprintEdit();
+  check("one Ctrl+Z after a paragraph and then a cell takes back only the cell",
+    liveGrid().rows[1][0] === "@sam" && state.sprint.blocks[0].raw === "one, edited",
+    `cell "${liveGrid().rows[1][0]}", paragraph "${state.sprint.blocks[0].raw}"`);
+  probe.undoSprintEdit();
+  check("and the second takes back the paragraph",
+    state.sprint.blocks[0].raw === "one" && liveGrid().rows[1][0] === "@sam",
+    `cell "${liveGrid().rows[1][0]}", paragraph "${state.sprint.blocks[0].raw}"`);
+
+  // **And what is typed in that cell has to land at all** (2026-12-20). The
+  // commit ends with a render, the render draws every cell as a view, and the
+  // cell the click had opened went with it -- the caret fell to the page, and the
+  // typing after it reached neither the grid nor the file. The cell is opened
+  // again after the render, found by its block: here the paragraph above splits
+  // in two, so the table is one row further down than when it was clicked.
+  reset();
+  const tableRow = new FakeNode(".sprint-row");
+  const openCell = tableRow.child(".sprint-cell");
+  openCell.classList.add("sprint-cell");
+  openCell.dataset.r = "1";
+  openCell.dataset.c = "2";
+  const viewNode = stubNode();
+  tableRow.querySelector = (query) =>
+    (query === '.sprint-cell-view[data-r="1"][data-c="2"]' ? viewNode : null);
+  const base = stubNode();
+  const fakeDoc = new Proxy(base, {
+    get: (target, key) => (key === "children" ? [new FakeNode(".sprint-row"), tableRow, tableRow, tableRow] : base[key]),
+    set: () => true,
+  });
+  const reopened = [];
+  const realEdit = context.editSprintCell;
+  const realGetById = context.document.getElementById;
+  context.editSprintCell = (host, block, at, r, column) => { reopened.push({ block, at, r, column }); return null; };
+  context.document.getElementById = (id) => (id === "sprint-document" ? fakeDoc : base);
+  Object.defineProperty(context.document, "activeElement", { get: () => openCell, configurable: true });
+  context.window.getSelection = () => null;
+  context.fetch = () => Promise.resolve({
+    ok: true,
+    status: 200,
+    json: async () => ({ blocks: [
+      { type: "paragraph", raw: "one", gap: "\n\n", html: "" },
+      { type: "paragraph", raw: "two", gap: "\n\n", html: "" },
+    ] }),
+  });
+  const table = state.sprint.blocks[1];
+  try {
+    await probe.commitSprintBlock(0, "one\n\ntwo");
+  } finally {
+    context.editSprintCell = realEdit;
+    context.document.getElementById = realGetById;
+    Object.defineProperty(context.document, "activeElement", { get: () => null, configurable: true });
+    context.fetch = () => Promise.reject(new Error("lock_check makes no requests"));
+  }
+  check("a cell clicked into while a paragraph commits is open again after the render",
+    reopened.length === 1 && reopened[0].block === table && reopened[0].at === 2
+      && reopened[0].r === 1 && reopened[0].column === 2,
+    JSON.stringify(reopened.map((one) => ({ at: one.at, r: one.r, column: one.column }))));
+
   // --- a Total row ------------------------------------------------------------
   //
   // Drawn, never typed, and never sent as an edit when only its sum moved. The
@@ -572,6 +652,40 @@ function run() {
   switchedOff.rows[4][1] = "";
   check("switching a Total cell off is an edit",
     probe.changedCells(sumWas, switchedOff).length === 1);
+
+  // **An edit in a table with a Total row could not be taken back once you had
+  // clicked into another cell** (2026-12-20). Leaving the cell closes the entry,
+  // with the Total cell still holding the sum the file had; the save then lands
+  // and writes the new sum into the grid. That sum is the server's, not an edit,
+  // but the restore read it as somebody having changed the table since and
+  // refused. Every table the template makes has a Total row, so in practice no
+  // cell edit survived a click into the next cell.
+  const totalDoc = () => [
+    { index: 0, type: "paragraph", raw: "one", gap: "\n\n", html: "" },
+    { index: 1, type: "table", raw: "| t |", gap: "\n", html: "", table: work() },
+  ];
+  state.sprint.number = 7;
+  state.sprint.blocks = totalDoc();
+  probe.clearSprintUndo(7);
+  const totalGrid = () => state.sprint.blocks[1].table;
+  probe.pushSprintUndo();                    // into the SP cell of Deploy
+  totalGrid().rows[1][1] = "8";
+  probe.pushSprintUndo();                    // click into another cell
+  probe.sealSprintUndo();                    // the save lands...
+  totalGrid().rows[4][1] = "15";             // ...and writes the server's sum
+  probe.undoSprintEdit();
+  check("a cell edit still undoes after the next cell is entered and the sum lands",
+    totalGrid().rows[1][1] === "3", `SP "${totalGrid().rows[1][1]}"`);
+
+  // The rule is the one `changedCells` keeps: only number-to-number is the sum
+  // arriving. Switching a column's sum off is still an edit, and still undoes.
+  state.sprint.blocks = totalDoc();
+  probe.clearSprintUndo(7);
+  probe.pushSprintUndo();
+  totalGrid().rows[4][1] = "";
+  probe.undoSprintEdit();
+  check("switching a column's sum off can still be taken back",
+    totalGrid().rows[4][1] === "0", `"${totalGrid().rows[4][1]}"`);
 
   check("a Total cell cannot be opened for typing",
     probe.editSprintCell(new FakeNode(".sprint-cell-host"), totalBlock, 0, 4, 1) === null);
@@ -694,8 +808,9 @@ function run() {
       && probe.composeGoal(flattened).includes("ship it"), probe.composeGoal(flattened));
 }
 
+async function main() {
 try {
-  run();
+  await run();
 } catch (failure) {
   console.error(`threw while checking: ${failure.stack}`);
   process.exit(1);
@@ -712,3 +827,6 @@ if (failures === 0) {
 console.log("");
 console.log(`${failures} check${failures === 1 ? "" : "s"} failed.`);
 process.exit(1);
+}
+
+main();
