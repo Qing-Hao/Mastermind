@@ -703,6 +703,12 @@ function slipBtn(p, plan) {
   if (!counted.length && !slip) return '<span style="color:var(--faint)">Never moved</span> <button type="button" class="linkb small2" data-act="slips">History</button>';
   return `<button type="button" class="slipbtn ${x ? 'hot' : ''}" data-act="slips" data-k="slips">${x ? ic('flag', 13, 2.2) + `Same cause ×${x.n} · ` : ''}${counted.length ? plural(counted.length, 'move') + ' · ' : ''}+${slip} d ›</button>`;
 }
+/* Notes sit beside the page, in view while the plan is read: handover context
+   is wanted while looking at the work, not after scrolling past it. Still the
+   one notes box of amendment 13 -- a panel, not a thread. */
+const notesBox = p => `<div class="sec-h"><h2>Notes</h2><button type="button" class="qbtn" aria-label="About notes" data-tip="Context for whoever picks this up next: decisions, contacts, what to watch. Anyone on the team can edit it; a conversation belongs in an issue.">?</button></div>
+      <textarea class="notes" data-pnotes="${p.id}" data-k="p-notes" data-was="${esc(p.notes || '')}" aria-label="Notes" placeholder="What the next person should know: decisions, contacts, what to watch out for" ${blameAt('project', p.id, 'notes')}>${esc(p.notes || '')}</textarea>`;
+
 function project() {
   const plan = S.plan, p = plan.project, stg = stageOf(p);
   try { localStorage.setItem('mm-calm-recent', p.id); } catch (e) {}
@@ -755,7 +761,7 @@ function project() {
   const stTag = closed ? '<span class="tag warn">Done · Closed, not finished</span>' : `<span class="tag ${TAG[stg] || 'plain'}">${esc(doneLabel(p))}${st.shot ? '' : ' · why?'}</span>`;
   const sp = A.weeks ? null : [A.s, A.e];
   const nUndated = phs.filter(q => !q.start_date).length;
-  return `<div class="page ${st.shot ? 'shot' : ''}">
+  return `<div class="pgrid"><div class="page ${st.shot ? 'shot' : ''}">
     <div class="crumb"><a href="#/plan">Plan${stg === 'idea' ? ' · Ideas' : ''}</a><span>/</span><span>${esc(p.track || 'No track')}</span></div>
     <h1 class="title" contenteditable="true" spellcheck="false" data-pname="${p.id}" data-k="p-name" data-was="${esc(p.name)}" aria-label="Project name" role="textbox" ${blameAt('project', p.id, 'name')}>${esc(p.name)}</h1>
     <dl class="props">
@@ -787,9 +793,8 @@ function project() {
     <section class="sec"><div class="sec-h"><h2>Linked work</h2></div>
       <div class="links">${waits.map(x => chip(x, x.predecessor_project_id, 'Waits on')).join('')}${blocks.map(x => chip(x, x.successor_project_id, 'Blocks')).join('')}
       ${!waits.length && !blocks.length ? '<span>Nothing linked.</span>' : ''}${st.shot ? '' : `<button type="button" class="ghost" data-act="link" data-k="link">${ic('plus', 16)}Link</button>`}</div></section>
-    <section class="sec notesec"><div class="sec-h"><h2>Notes</h2><button type="button" class="qbtn" aria-label="About notes" data-tip="Ideas and context anyone on the team can add">?</button></div>
-      <textarea class="notes" data-pnotes="${p.id}" data-k="p-notes" data-was="${esc(p.notes || '')}" aria-label="Notes" placeholder="A new idea, a link, something the next person should know" ${blameAt('project', p.id, 'notes')}>${esc(p.notes || '')}</textarea></section>
-  </div>${st.shot ? '<button type="button" class="btn soft shotexit" data-act="shot">Exit screenshot mode</button>' : ''}`;
+
+  </div>${st.shot ? '' : `<aside class="pnotes" aria-label="Notes">${notesBox(p)}</aside>`}</div>${st.shot ? '<button type="button" class="btn soft shotexit" data-act="shot">Exit screenshot mode</button>' : ''}`;
 }
 
 /* ---------- a moved date: the item, the later dates if wanted, then why ----------

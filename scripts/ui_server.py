@@ -111,8 +111,11 @@ def seed(base):
     d33 = deliverable(p3["id"], "Type scale")
     p4 = phase(tokens["id"], name="Rollout", start_date=iso(week0 + timedelta(weeks=2)),
                duration_weeks=2, effort_points=5)
+    # Due within a week after the next sprint ends (Sprint page, Due soon),
+    # whatever weekday the sweep runs on: the next sprint is 4 days before
+    # today + 2 weeks, so it ends about 24 days from today.
     milestone(tokens["id"], name="Tokens in the design kit",
-              target_date=iso(week0 + timedelta(weeks=4, days=4)))
+              target_date=iso(today + timedelta(days=27)))
     call(base, "PUT", f"/api/projects/{tokens['id']}", {"stage": "planned"})
     call(base, "POST", "/api/dependencies", {"predecessor_project_id": search["id"],
                                               "successor_project_id": tokens["id"]})

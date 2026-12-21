@@ -249,6 +249,16 @@ c('ARCH', 'a project ended over two weeks ago is in Archive by itself; one ended
   await until(async () => /Legacy importer/.test(await textOf(page, '#view h1')), 'an archived project does not open');
   ok(await page.$('#side .plist a.pli[aria-current][href="#/project/' + P().old + '"]'), 'Archive closed on the project it holds');
 });
+c('NOTES', 'notes sit in a panel on the right, in view without scrolling, and still save', async page => {
+  await page.go(`#/project/${P().search}`);
+  const box = await page.$('aside.pnotes textarea[data-pnotes]');
+  ok(box, 'Notes are not in the right-hand panel');
+  const r = await box.boundingBox(), vw = await page.evaluate(() => innerWidth), vh = await page.evaluate(() => innerHeight);
+  ok(r.x > vw / 2 && r.y < vh && r.y + 40 < vh, 'notes are not in view on the right: ' + JSON.stringify(r));
+  ok(!(await page.$('.page textarea[data-pnotes]')), 'a second notes box is still in the page');
+  await box.fill('Staging cluster is shared with Support.'); await page.keyboard.press('Tab');
+  await until(async () => (await proj(P().search)).project.notes === 'Staging cluster is shared with Support.', 'notes not saved');
+});
 c('P17', 'rename a phase, change points and weeks', async page => {
   await page.go(`#/project/${P().search}`);
   await page.click(`[data-tw="${Q().harness}"]`);

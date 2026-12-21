@@ -543,7 +543,7 @@ html[data-mode=dark] .chalflag{color:var(--warn)}
 .closedban{margin-top:22px;border-radius:var(--r);background:var(--warn-soft);padding:14px 18px;display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center}
 .closedban>span:first-child{color:var(--warn)}.closedban b{font-weight:650}.closedban small{display:block;color:var(--muted);font-size:13.5px;margin-top:2px}
 .vsp{grid-column:1/-1;font-size:11.5px;color:var(--faint);font-weight:650;padding:16px 8px 4px;text-transform:uppercase;letter-spacing:.05em}
-.page.shot .attn,.page.shot .todayline,.page.shot .todaytag,.page.shot .chalflag,.page.shot .ct,.page.shot .addline,.page.shot .tools,.page.shot .hintx,.page.shot .qbtn,.page.shot [data-act=layout],.page.shot .notesec,.page.shot .slipbtn{display:none!important}
+.page.shot .attn,.page.shot .todayline,.page.shot .todaytag,.page.shot .chalflag,.page.shot .ct,.page.shot .addline,.page.shot .tools,.page.shot .hintx,.page.shot .qbtn,.page.shot [data-act=layout],.page.shot .slipbtn{display:none!important}
 .shotexit{position:fixed;top:14px;right:16px;z-index:20}
 .knock{display:grid;gap:6px}
 .knock .kr{display:grid;grid-template-columns:18px 1fr;gap:8px;font-size:14px;padding:8px 10px;border-radius:10px;background:var(--late-soft)}
@@ -728,3 +728,10 @@ a{color:inherit;text-decoration:none}
 @media (max-width:1100px){.spwrap{grid-template-columns:minmax(0,1fr)}.sppanel{position:static}.sigband.s4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .sigband.s4 .sig .big{font-size:32px;white-space:nowrap}
 .nsdate .ffb{width:auto;flex:none}
+
+/* ---------- project page: Notes in a panel on the right, in view while the plan is read ---------- */
+.pgrid{display:grid;grid-template-columns:minmax(0,1fr) 320px;min-height:100vh}
+.pnotes{border-left:1px solid var(--hair);padding:30px 18px;position:sticky;top:0;align-self:start;height:100vh;display:flex;flex-direction:column}
+.pnotes .sec-h{margin-bottom:10px}
+.pnotes .notes{flex:1;min-height:200px;resize:none}
+@media (max-width:1180px){.pgrid{grid-template-columns:minmax(0,1fr)}.pnotes{position:static;height:auto;border-left:0;border-top:1px solid var(--hair);padding:24px clamp(18px,5vw,56px) 60px}.pnotes .notes{min-height:160px;resize:vertical}}

@@ -31,6 +31,10 @@
         {
           "title": "Finished projects archive themselves",
           "text": "In the new view's project list, a project moves from Completed into Archive two weeks after somebody marks it finished or closes it. Projects done before this release count from their last checkpoint. Archive opens with one click and nothing about the project changes."
+        },
+        {
+          "title": "Notes beside the project",
+          "text": "In the new view, a project's Notes sit in a panel on the right, in view while you read its plan, so what the next person should know is not at the bottom of the page. Same notes as before; nothing moved or changed in them."
         }
       ]
     },
