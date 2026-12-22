@@ -8,6 +8,32 @@ deleting one. A heading with nothing under it reads as "not checked".
 
 <!-- What this does and why, in words that need no memory of the session. -->
 
+## Where this sits
+
+<!-- The map, for a reader who has lost the thread. Goal on the left, then the parts of the
+app, then every PR of this piece of work, numbered in the order to merge. Move the blue
+"YOU ARE HERE" to this PR. The same map goes in every PR of the set: when one is added or
+dropped, update them all. A PR on its own keeps the map, with one box. -->
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 12, "wrappingWidth": 340, "padding": 8}}}%%
+flowchart LR
+  goal["What the whole piece of work<br/>is for, in a few words"]
+  goal --> a0(["Part of the app"])
+  a0 --> p1["1. What this PR does"]
+  a0 --> p2["YOU ARE HERE: 2. What this PR does"]
+  goal --> a1(["Another part"])
+  a1 --> p3["3. What this PR does"]
+  classDef here fill:#1f5eff,stroke:#1f5eff,color:#ffffff,font-weight:bold
+  class p2 here
+```
+
+The numbers are the order to merge in.
+
+- **Needs first:** <!-- link the PR below this one, or "nothing" -->
+- **Comes next:** <!-- link the PR above it, or "nothing" -->
+- **On the screen:** <!-- before, then after, in a user's words. "nothing" if not visible. -->
+
 ## Kind of PR
 
 <!-- Exactly one. See "How a change lands" in CLAUDE.md. -->
