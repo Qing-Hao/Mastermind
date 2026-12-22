@@ -340,9 +340,16 @@ c('P23', 'deliverables: add, rename, tick, remove with Undo', async page => {
   await page.check(`[data-dl="${D().backfill}"]`);
   await until(async () => { const z = (await phaseRow(P().search, Q().index)).deliverables.find(x => x.id === D().backfill); return z.name === 'Backfill job v2' && z.done; }, 'rename/tick not saved');
   await page.hover(`[data-row="deliverable:${D().reindex}"]`); await page.click(`[data-act="rmdl"][data-d="${D().reindex}"]`);
-  await until(async () => !(await phaseRow(P().search, Q().index)).deliverables.some(z => z.id === D().reindex), 'not removed');
-  await undo(page);
-  await until(async () => (await phaseRow(P().search, Q().index)).deliverables.some(z => z.name === 'Reindex script' && z.done), 'Undo did not bring it back');
+  await until(async () => !(await page.$(`[data-row="deliverable:${D().reindex}"]`)), 'still drawn');
+  await undo(page); await page.waitForSelector(`[data-row="deliverable:${D().reindex}"]`);
+  ok((await phaseRow(P().search, Q().index)).deliverables.some(z => z.id === D().reindex && z.done), 'Undo did not keep the same row');
+});
+c('GONE', 'a removal nobody undoes happens, after the wait and on leaving the page; an undone one keeps its number', async (page, extra) => {
+  const has = async () => (await phaseRow(P().search, Q().index)).deliverables.some(z => z.id === D().backfill), rm = async p => { await p.go(`#/project/${P().search}?phase=${Q().index}`); await p.hover(`[data-row="deliverable:${D().backfill}"]`); await p.click(`[data-act="rmdl"][data-d="${D().backfill}"]`); };
+  await rm(page); await undo(page); await page.waitForTimeout(300);
+  ok((await spPage(IDS.sprint)).rows.some(r => r.ref === D().backfill) && !(await spPage(IDS.sprint)).groups.groups.some(g => g.missing), 'the sprint row lost its link');
+  await rm(page); ok(await has(), 'sent before Undo was over'); await until(async () => !(await has()), 'never sent', 12000);
+  await reset(); const other = await extra(); await rm(other); await other.goto('about:blank'); await until(async () => !(await has()), 'leaving the page forgot the removal');
 });
 c('P24', 'reorder deliverables with Alt+Down', async page => {
   await page.go(`#/project/${P().search}`);
@@ -373,9 +380,9 @@ c('P27', 'reach a checkpoint, then undo it on the row', async page => {
 c('P28', 'remove a checkpoint, Undo brings it back', async page => {
   await page.go(`#/project/${P().search}`);
   await page.hover(`[data-row="milestone:${M().relevance}"]`); await page.click(`[data-act="rmms"][data-m="${M().relevance}"]`);
-  await until(async () => !(await proj(P().search)).milestones.some(m => m.id === M().relevance), 'not removed');
-  await undo(page);
-  await until(async () => (await proj(P().search)).milestones.some(m => m.name === 'Relevance beats the old box'), 'Undo did not bring it back');
+  await until(async () => !(await page.$(`[data-row="milestone:${M().relevance}"]`)), 'still drawn');
+  await undo(page); await page.waitForSelector(`[data-row="milestone:${M().relevance}"]`);
+  ok((await proj(P().search)).milestones.some(m => m.id === M().relevance), 'Undo did not keep the same row');
 });
 c('P29', 'link: waits on', async page => {
   await page.go(`#/project/${P().portal}`);
@@ -488,6 +495,28 @@ c('TWO', 'two people in one field: the second gets a 409 naming it, nothing over
   await pageB.waitForSelector('#layer [role=dialog]:has-text("Somebody else changed this first")');
   ok(/Notes/.test(await textOf(pageB, '#layer')), 'the 409 dialog does not name Notes');
   eq((await proj(P().search)).project.notes, 'A wrote this.', 'B overwrote A');
+});
+
+c('TWODATE', 'two people, one date: the second is refused, and so is an Undo over somebody else', async (page, extra) => {
+  const stale = await extra({allow: [/status of 409/, /^409 /]}), start = async () => (await phaseRow(P().search, Q().harness)).start_date, was = await start();
+  const byB = iso(add(d(was), 21)), theirs = v => api('PUT', `/api/phases/${Q().harness}`, {start_date: v, reason: 'B moved it.'});
+  await stale.go(`#/project/${P().search}?phase=${Q().harness}`); await stale.click(`[data-act="pkphstart"][data-q="${Q().harness}"]`); await stale.waitForSelector('.cal');
+  await theirs(byB); await stale.waitForTimeout(400);
+  await pickDay(stale, iso(add(d(was), 7))); await why(stale); await stale.click('#mv');
+  await stale.waitForSelector('#layer [role=dialog]:has-text("Somebody else changed this first")'); eq(await start(), byB, 'the first write was overwritten');
+  await stale.click('#layer .btn');
+  /* An Undo is a write like any other. */
+  const own = async () => (await proj(P().search)).project.tier, t0 = await own();
+  await stale.click('[data-act="pktier"]'); await stale.click('#pk .ddl button:has-text("Tier 3")'); await until(async () => await own() === 3, 'tier not saved');
+  await api('PUT', `/api/projects/${P().search}`, {tier: 2}); await stale.click('.toast button');
+  await stale.waitForSelector('#layer [role=dialog]:has-text("Somebody else changed this first")'); eq(await own(), 2, `Undo wrote ${t0} over somebody else's tier`);
+});
+c('REOPEN', 'opening a finished project again can be undone, words and all', async page => {
+  const end = async () => { const p = (await proj(P().recent)).project; return [p.stage, p.end_kind, p.end_note]; }, was = await end(); eq(was[0], 'done', 'seed');
+  await page.go(`#/project/${P().recent}`); await page.click('[data-act="pmenu"]'); await page.click('[data-act="reopen"]');
+  await until(async () => (await end())[0] === 'active', 'not opened');
+  if (was[1]) { await undo(page); await until(async () => JSON.stringify(await end()) === JSON.stringify(was), 'Undo lost how it ended'); }
+  else ok(!(await page.$('.toast button')), 'offers an Undo that can only fail');
 });
 
 /* ----- Plan ----- */

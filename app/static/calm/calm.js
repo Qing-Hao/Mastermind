@@ -184,9 +184,23 @@ async function refresh() { if (await load()) render(); }
 async function loadSettings(pid) {
   try { const p = await api(`/api/projects/${pid}`); S.settings = p.settings; } catch (e) {}
 }
+/* A delete waits as long as its Undo does and is only then sent, as in app.js. So
+   Undo forgets it: the row keeps its number, and with it every D- link in a
+   sprint file, its history and its first promise. */
+const UNDO_MS = 8000;
+const leaving = new Map();   // `kind:id` -> {path, timer}
+const stays = (kind, row) => !leaving.has(`${kind}:${row.id}`);
+const prune = plan => plan && ({...plan, milestones: plan.milestones.filter(m => stays('milestone', m)), phases: plan.phases.map(q => ({...q, deliverables: (q.deliverables || []).filter(z => stays('deliverable', z))}))});
+function removeLater(kind, row) {
+  const key = `${kind}:${row.id}`, path = `/api/${ENT_PATH[kind]}/${row.id}`, draw = () => { if (S.plan && S.planRead) S.plan = prune(S.planRead); render(true); };
+  const send = async () => { try { await api(path, {method: 'DELETE'}); } catch (e) { fail(e); } await load(); leaving.delete(key); if (S.planRead) S.plan = prune(S.planRead); render(); };
+  leaving.set(key, {path, timer: setTimeout(send, UNDO_MS)}); draw();
+  toast(`${row.name} removed.`, () => { const one = leaving.get(key); if (one) clearTimeout(one.timer); leaving.delete(key); draw(); });
+}
+window.addEventListener('pagehide', () => { for (const {path, timer} of leaving.values()) { clearTimeout(timer); fetch(path, {method: 'DELETE', keepalive: true}); } leaving.clear(); });
 async function loadProject(id) {
   const plan = await api(`/api/projects/${id}`);
-  S.plan = plan; S.planId = id; S.settings = plan.settings;
+  S.planRead = plan; S.plan = prune(plan); S.planId = id; S.settings = plan.settings;
   if (!S.people.length) api('/api/people').then(p => { S.people = p; drawMentions(); }).catch(() => {});
   loadBlame(plan); loadVersions(plan);
   return plan;
@@ -237,7 +251,7 @@ function toast(msg, undo, kind = '') {
   el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Undo</button>' : ''}`;
   document.body.appendChild(el);
   if (undo) el.querySelector('button').onclick = async () => { el.remove(); try { await undo(); } catch (e) { fail(e); } refresh(); };
-  setTimeout(() => el.remove(), undo ? 8000 : 4500);
+  setTimeout(() => el.remove(), undo ? UNDO_MS : 4500);
 }
 function fail(e) {
   if (!e) return;
@@ -939,14 +953,14 @@ async function moveFlow(spec) {
     close();
     const extra = needWhy ? {reason: why, cause} : {};
     try {
-      if (kind !== 'project') await api(`/api/${kind === 'phase' ? 'phases' : 'milestones'}/${row.id}`, {method: 'PUT', body: {[field]: value, ...extra}});
+      if (kind !== 'project') await api(`/api/${kind === 'phase' ? 'phases' : 'milestones'}/${row.id}`, {method: 'PUT', body: {[field]: value, expect: {[field]: old}, ...extra}});
       let shifted = null;
       if (picked.length) shifted = await api(`/api/projects/${pid}/shift`, {method: 'POST', body: {days: n, items: picked.map(x => ({kind: x.kind, id: x.id, expect: x.from})), ...(kind === 'phase' && needWhy ? {follows: row.id} : {}), ...extra}});
       const what = kind === 'project' ? `${p.name} moved ${sign(n)} days` : `${name} moved${picked.length ? `, ${plural(picked.length, 'later date')} with it` : ''}`;
       toast(`${what}.${needWhy ? ' Recorded with its cause.' : ''}`, async () => {
         const back = needWhy ? {reason: `Undone straight after: ${why}`, cause} : {};
         if (picked.length) await api(`/api/projects/${pid}/shift`, {method: 'POST', body: {days: -n, items: picked.map(x => ({kind: x.kind, id: x.id, expect: x.to})), ...back}});
-        if (kind !== 'project') await api(`/api/${kind === 'phase' ? 'phases' : 'milestones'}/${row.id}`, {method: 'PUT', body: {[field]: old, ...back}});
+        if (kind !== 'project') await api(`/api/${kind === 'phase' ? 'phases' : 'milestones'}/${row.id}`, {method: 'PUT', body: {[field]: old, expect: {[field]: value}, ...back}});
       });
       void shifted;
     } catch (e) { fail(e); }
@@ -955,12 +969,15 @@ async function moveFlow(spec) {
   draw();
 }
 /* One field, one call, with Undo. `expect` guards text a person typed. */
-async function writeField(kind, id, field, value, old, {msg, expect, undo = true} = {}) {
-  const path = `/api/${{project: 'projects', phase: 'phases', milestone: 'milestones', deliverable: 'deliverables'}[kind]}/${id}`;
-  const body = {[field]: value}; if (expect !== undefined) body.expect = {[field]: expect};
+/* A tick carries no expectation, here as in app.js: two people ticking one box agree. */
+const TICKS = ['done', 'achieved'];
+async function writeField(kind, id, field, value, old, {msg, undo = true} = {}) {
+  const path = `/api/${ENT_PATH[kind]}/${id}`, tick = TICKS.includes(field);
   try {
-    await api(path, {method: 'PUT', body});
-    toast(msg || 'Saved.', undo ? () => api(path, {method: 'PUT', body: {[field]: old}}) : null);
+    const saved = await api(path, {method: 'PUT', body: {[field]: value, ...(tick ? {} : {expect: {[field]: old}})}});
+    /* The server may tidy what it stores, so Undo expects what came back, not what was sent. */
+    const now = saved && field in saved ? saved[field] : value;
+    toast(msg || 'Saved.', undo ? () => api(path, {method: 'PUT', body: {[field]: old, ...(tick ? {} : {expect: {[field]: now}})}}) : null);
   } catch (e) { fail(e); }
   refresh();
 }
@@ -1382,8 +1399,8 @@ async function saveText(el) {
   el.dataset.was = w.value;
   const path = `/api/${ENT_PATH[w.kind]}/${w.id}`;
   try {
-    await api(path, {method: 'PUT', body: {[w.field]: w.value, expect: {[w.field]: was}}});
-    toast(`${FIELD_NAME[w.field] || w.field} saved.`, () => api(path, {method: 'PUT', body: {[w.field]: was, expect: {[w.field]: w.value}}}));
+    const saved = await api(path, {method: 'PUT', body: {[w.field]: w.value, expect: {[w.field]: was}}}), now = saved && w.field in saved ? saved[w.field] : w.value;
+    toast(`${FIELD_NAME[w.field] || w.field} saved.`, () => api(path, {method: 'PUT', body: {[w.field]: was, expect: {[w.field]: now}}}));
   } catch (e) { el.dataset.was = was; fail(e); return true; }
   refresh();
   return true;
@@ -1483,8 +1500,7 @@ function projectSettings() {
   const p = S.plan.project, dv = (S.settings || {}).default_velocity_points_per_sprint;
   form({title: 'Project settings', sub: esc(p.name), ok: 'Save', fields: [{k: 'v', label: `Velocity (points a sprint; empty uses the team's ${dv ?? ''})`, type: 'number', value: p.velocity_override ?? '', min: 0, full: 1}],
     onOk: async v => { const val = v.v === '' ? null : +v.v; if (val === (p.velocity_override ?? null)) return;
-      await api(`/api/projects/${p.id}`, {method: 'PUT', body: {velocity_override: val}});
-      toast('Velocity saved.', () => api(`/api/projects/${p.id}`, {method: 'PUT', body: {velocity_override: p.velocity_override ?? null}})); refresh(); } });
+      await writeField('project', p.id, 'velocity_override', val, p.velocity_override ?? null, {msg: 'Velocity saved.'}); } });
 }
 async function layout() {
   const p = S.plan.project;
@@ -1501,7 +1517,7 @@ function delProject() {
 }
 function pickProp(btn, field) {
   const p = S.plan.project, cur = p[field] ?? '';
-  const put = v => { if (String(v) === String(cur)) return; writeField('project', p.id, field, field === 'tier' ? +v : v, cur, {msg: `${FIELD_NAME[field]} saved.`, expect: cur}); };
+  const put = v => { if (String(v) === String(cur)) return; writeField('project', p.id, field, field === 'tier' ? +v : v, cur, {msg: `${FIELD_NAME[field]} saved.`}); };
   if (field === 'owner') return loadPeople().then(() => pick(btn, {opts: [{v: '', label: 'Nobody yet'}, ...S.people.map(x => ({v: x.handle, label: x.handle, html: who(x.handle), sub: x.display_name || ''}))], cur, free: true, ph: 'Pick, or type a name', onPick: put}));
   if (field === 'track') return pick(btn, {opts: [{v: '', label: 'No track'}, ...trackOpts()], cur, free: true, ph: 'Pick, or type a/b for a sub-track', onPick: put});
   if (field === 'kind') return pick(btn, {opts: [{v: '', label: 'Empty'}, ...[...new Set([...KINDS, ...S.projects.map(x => x.kind).filter(Boolean)])].map(k => ({v: k, label: k}))], cur, free: true, ph: 'Pick, or type a word', onPick: put});
@@ -1913,7 +1929,7 @@ const ACT = {
   ladder: b => ladderPop(b), anatomy: b => anatomyPop(b),
   pkowner: b => pickProp(b, 'owner'), pktrack: b => pickProp(b, 'track'), pkkind: b => pickProp(b, 'kind'), pktier: b => pickProp(b, 'tier'),
   pkdates: b => { const p = S.plan.project, A = planAxis(S.plan); pickDate(b, {cur: iso(A.s), onPick: v => { if (!v) return; moveFlow({p, kind: 'project', from: A.s, to: d(v), name: p.name}); }}); },
-  pkphst: b => { const q = phaseOf(+b.dataset.q); pick(b, {opts: Object.entries(STATUS_LABEL).map(([v, label]) => ({v, label})), cur: q.status, onPick: v => v !== q.status && writeField('phase', q.id, 'status', v, q.status, {msg: `${q.name}: ${STATUS_LABEL[v]}.`, expect: q.status})}); },
+  pkphst: b => { const q = phaseOf(+b.dataset.q); pick(b, {opts: Object.entries(STATUS_LABEL).map(([v, label]) => ({v, label})), cur: q.status, onPick: v => v !== q.status && writeField('phase', q.id, 'status', v, q.status, {msg: `${q.name}: ${STATUS_LABEL[v]}.`})}); },
   pkphstart: b => { const q = phaseOf(+b.dataset.q); pickDate(b, {cur: q.start_date, clear: !committed(S.plan.project), onPick: v => {
     if (v === (q.start_date || '')) return;
     if (!v || !q.start_date) return writeField('phase', q.id, 'start_date', v, q.start_date || '', {msg: v ? `${q.name} starts ${fmt(d(v))}.` : `${q.name} has no date now.`});
@@ -1924,10 +1940,8 @@ const ACT = {
     moveFlow({p, kind: 'milestone', row: m, field: 'target_date', value: v, old: m.target_date, from: d(m.target_date), to: d(v), name: m.name, slip: (m.variance && m.variance.slip) || 0}); }}); },
   reach: b => { const m = msOf(+b.dataset.m); writeField('milestone', m.id, 'achieved', !m.achieved, !!m.achieved, {msg: m.achieved ? `${m.name} not reached.` : `${m.name} reached.`}); },
   msopen: b => { const id = +b.dataset.m; st.msOpen.has(id) ? st.msOpen.delete(id) : st.msOpen.add(id); render(true); },
-  rmdl: async b => { const id = +b.dataset.d, q = S.plan.phases.find(x => x.deliverables.some(z => z.id === id)), z = q.deliverables.find(z2 => z2.id === id);
-    try { await api(`/api/deliverables/${id}`, {method: 'DELETE'}); toast(`${z.name} removed.`, () => api(`/api/phases/${q.id}/deliverables`, {method: 'POST', body: {name: z.name, description: z.description || '', done: !!z.done}})); } catch (e) { fail(e); } refresh(); },
-  rmms: async b => { const m = msOf(+b.dataset.m);
-    try { await api(`/api/milestones/${m.id}`, {method: 'DELETE'}); toast(`${m.name} removed.`, () => api(`/api/projects/${m.project_id}/milestones`, {method: 'POST', body: {name: m.name, description: m.description || '', target_date: m.target_date || '', achieved: !!m.achieved}})); } catch (e) { fail(e); } refresh(); },
+  rmdl: b => { const id = +b.dataset.d, z = S.plan.phases.flatMap(q => q.deliverables).find(x => x.id === id); if (z) removeLater('deliverable', z); },
+  rmms: b => { const m = msOf(+b.dataset.m); if (m) removeLater('milestone', m); },
   rmphase: b => { const q = phaseOf(+b.dataset.q), n = (q.deliverables || []).length;
     form({title: `Remove ${q.name}?`, sub: n ? `Its ${plural(n, 'deliverable')} go with it.` : 'It has no deliverables.', ok: 'Remove', danger: true, fields: [],
       onOk: async () => { await api(`/api/phases/${q.id}`, {method: 'DELETE'}); toast(`${q.name} removed.`); refresh(); }}); },
@@ -1935,7 +1949,11 @@ const ACT = {
   dlcancel: () => { st.adding = 0; render(true); },
   addphase: addPhase, addms: addMs, addpc: b => menu(b, [['Phase', 'addphase'], ['Checkpoint', 'addms']]),
   pmenu: b => pmenu(b), psettings: projectSettings, delproj: delProject, closeproj: () => closeDlg(S.plan.project),
-  reopen: () => { const p = S.plan.project; writeField('project', p.id, 'stage', 'active', p.stage, {msg: `${p.name} is open again.`}); },
+  reopen: async () => { const p = S.plan.project, path = `/api/projects/${p.id}`;
+    /* Done takes its words back with it (amendment 18). One that ended before words were asked for has none, so there is no Undo. */
+    const back = p.end_kind ? () => api(path, {method: 'PUT', body: {stage: 'done', end_kind: p.end_kind, end_note: p.end_note, end_cause: p.end_cause, expect: {stage: 'active'}}}) : null;
+    try { await api(path, {method: 'PUT', body: {stage: 'active', expect: {stage: p.stage}}}); toast(`${p.name} is open again.`, back); } catch (e) { fail(e); }
+    refresh(); },
   promote: () => { const p = S.plan.project; writeField('project', p.id, 'stage', 'planned', p.stage, {msg: `${p.name} is on the roadmap. A moved date now asks why.`}); },
   layout, link: b => linkMenu(b),
   linkto: async b => { const p = S.plan.project, to = +b.dataset.to;

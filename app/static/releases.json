@@ -5,6 +5,10 @@
       "date": "2026-12-20",
       "changes": [
         {
+          "title": "Safer saves in the new view",
+          "text": "If somebody moves a date while you have it open, the new view now says so and saves nothing, instead of writing over theirs; the same goes for Undo. A deliverable or checkpoint you remove and bring back is the same one, still linked from its sprint rows."
+        },
+        {
           "title": "Link a task that is already there",
           "text": "On the new view's Sprint page, press the grey \"extra\" tag in front of a task to pick the deliverable it serves; it moves under that project. Press a blue D- tag to pick another, or to make the task extra work again."
         },
