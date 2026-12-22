@@ -7822,6 +7822,12 @@ def test_the_calm_front_end_is_gated_like_the_shell(client, realm):
     assert page.headers["location"].startswith("/auth/signin")
 
 
+def test_a_project_cannot_be_made_already_done(client):
+    refused = client.post("/api/projects", json={"name": "Born done", "stage": "done"})
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "needs_end_note"
+    assert client.get("/api/projects").json() == []
+
+
 # --- the cause of a moved date (PROMPT.md amendment 17) --------------------------
 
 

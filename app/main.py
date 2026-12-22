@@ -1843,6 +1843,9 @@ def read_projects():
 
 @app.post("/api/projects", status_code=201)
 def add_project(request: Request, body: ProjectIn):
+    # Done is reached by a write that says how (amendment 18), and this one has no
+    # words to carry: made first, then finished or closed.
+    require_end_words({}, {"stage": body.stage})
     project = db.create_project(
         author=signed_in_name(request),
         name=body.name,
