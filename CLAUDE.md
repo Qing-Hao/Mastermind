@@ -450,6 +450,11 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    risk" mark are readouts that write nothing, and "New sprint" copies the
    unfinished rows someone ticks without writing to the ended sprint.
 
+   **The Sprint page is drawn in the file's own sections** *(2026-12-22,
+   PROMPT.md amendment 20)*: each task table under its own heading, projects as
+   parents inside it, subtasks as further lines of the task cell. A heading is
+   never read for meaning, and a subtask is counted nowhere.
+
 ## How a change lands
 
 *(Added 2026-12-11. Several sessions run at once, one per idea, and the
