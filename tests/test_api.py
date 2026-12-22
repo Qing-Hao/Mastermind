@@ -6219,6 +6219,16 @@ def test_mine_carries_the_rows_points_priority_and_partners(client, realm, sprin
     assert rows["Map legend"]["others"] == [{"handle": "bernard", "role": "pic"}]
 
 
+def test_mine_names_the_deliverables_a_row_serves_in_whichever_cell(client, realm, sprints):
+    client.put("/api/sso", json={"issuer": STUB_ISSUER, "client_id": "mastermind",
+                                 "identity_claim": "preferred_username",
+                                 "allowlist": "qinghao", "mode": "allowlist"})
+    write_sprint(sprints, "01.md", "# Sprint 1 \u00b7 2026-08-03 \u2192 2026-08-17\n\n"
+                 "| Task | PIC | Remarks |\n|---|---|---|\n| Auth [#D-7] | @QingHao | after D-4, [#M-2] |\n"
+                 "| Plain | @QingHao | |\n\n- [ ] @QingHao ships D-9\n")
+    assert [row["refs"] for row in client.get("/api/mine?handle=qinghao").json()["rows"]] == [[4, 7], [], [9]]
+
+
 def test_the_capacity_and_carry_over_tables_are_not_read_as_work(client, realm, sprints):
     """Neither has a PIC column, and that is exactly the test -- both name
     people and neither assigns anything."""

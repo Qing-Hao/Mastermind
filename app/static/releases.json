@@ -5,6 +5,10 @@
       "date": "2026-12-20",
       "changes": [
         {
+          "title": "Home and Plan agree with the Sprint page",
+          "text": "In the new view, a task on Home opens the new Sprint page; on the day a new sprint starts, Home shows that one; unfinished platform and unplanned work stays in its own section when you start the next sprint; and the Plan's person filter counts a deliverable named in any column."
+        },
+        {
           "title": "Why a date moved is kept with its cause",
           "text": "The new view asks for a cause when a committed date moves; it is now kept, shown in the project's slip history, and a project that keeps slipping for the same one is listed on Home. A move you undo does not count."
         },

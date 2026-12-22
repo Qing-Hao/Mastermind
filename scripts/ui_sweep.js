@@ -692,6 +692,27 @@ c('H7', 'coming up', async page => {
   ok(/Tokens in the design kit/.test(await textOf(page, '.cols3b')), 'not coming up');
 });
 
+c('H8', 'a task on Home, and a sprint found by search, open on this page and not the classic one', async page => {
+  await page.go('#/home?as=jordan', '[data-k="mine-0"]');
+  for (const k of ['mine-0', 'sig-mine']) ok(/^#\/sprint/.test(await page.getAttribute(`[data-k="${k}"]`, 'href')), k + ' leaves for the classic view');
+  await page.click('[data-k="mine-0"]'); await page.waitForSelector('.sptab[data-sec]');
+});
+c('H9', 'on the day one sprint hands over to the next, Home shows the one the Sprint page does', async page => {
+  const list = await GET('/api/sprints'), end = d(list.find(s => s.number === IDS.sprint).window.end);
+  await page.clock.setFixedTime(new Date(end.getFullYear(), end.getMonth(), end.getDate(), 10)); await page.go('#/home');
+  ok(new RegExp(`Sprint ${IDS.next_sprint}, day 1`).test(await textOf(page, '[data-k="sig-sprint"]')), 'Home: ' + await textOf(page, '[data-k="sig-sprint"]'));
+});
+c('L14', 'the person filter sees a deliverable made since the page opened, and one named in another column', async page => {
+  const shown = async () => (await page.$$eval('.rm-lane .pnm b', els => els.map(e => e.textContent)));
+  await keepFile(IDS.next_sprint, async () => {
+    await page.go('#/plan?person=riley'); eq(await shown(), [], 'riley before');
+    const z = await api('POST', `/api/phases/${(await proj(P().usage)).phases[0].id}/deliverables`, {name: 'Fresh one'}), f = await GET(`/api/sprints/${IDS.next_sprint}`);
+    const row = f.text.split(/\r?\n/).find(l => /Upgrade CI runners/.test(l)), cells = row.split('|'); cells[cells.length - 3] = ` after D-${z.id} `;
+    await api('PUT', `/api/sprints/${IDS.next_sprint}`, {text: f.text.replace(row, cells.join('|')), mtime: f.mtime});
+    await until(async () => (await shown()).join() === 'Usage export', 'not shown without a reload: ' + (await shown()).join());
+  });
+});
+
 /* ----- Settings ----- */
 c('SET', 'settings: one field each, template guarded, export downloads', async page => {
   await page.go('#/home');

@@ -2978,6 +2978,8 @@ def row_people(row, head, person_columns, status_at, section, handles):
         {"handle": handle, "role": role, "task": task, "section": section,
          "status": status, "state": state, "points": points, "priority": priority,
          "task_col": task_col, "status_col": status_at,
+         # Every deliverable the row names, in whichever cell: what "works on" reads.
+         "refs": sorted({one_id for (kind, one_id), _ in row_references(row) if kind == "D"}),
          "others": [{"handle": other, "role": other_role}
                     for other, other_role in seen.items()
                     if other != handle and other_role]}
@@ -3061,6 +3063,9 @@ def sprint_task_people(text, handles):
                               "state": task_state(status), "points": "",
                               "priority": "", "others": [],
                               "task_col": -1, "status_col": -1, "head": None,
+                              "refs": sorted({number for kind, number in
+                                              (_ref_key(ref) for ref in DELIVERABLE_REF.finditer(body))
+                                              if kind == "D"}),
                               "block": at, "row": None})
     return found
 
