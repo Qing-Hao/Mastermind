@@ -7825,7 +7825,7 @@ def test_the_calm_front_end_is_gated_like_the_shell(client, realm):
 # --- the Sprint page (PROMPT.md amendment 19) ----------------------------------
 
 TEMPLATE_BLANK_ROW = ("|           |     |          |     | HIGH / MEDIUM / LOW "
-                      "| Not Started |                      |        |\n")
+                      "| Not Started |                      |        |")
 
 
 def sprint_page_plan(client):
@@ -7842,8 +7842,10 @@ def sprint_page_plan(client):
 def write_rows(client, number, rows, goal=None):
     found = client.get(f"/api/sprints/{number}").json()
     text = found["text"]
+    # Without its line ending: a Windows checkout has the template as CRLF.
     for row in rows:
-        text = text.replace(TEMPLATE_BLANK_ROW, row + "\n", 1)
+        assert TEMPLATE_BLANK_ROW in text
+        text = text.replace(TEMPLATE_BLANK_ROW, row, 1)
     if goal:
         text = text.replace("**Sprint Goal:**", f"**Sprint Goal:** {goal}", 1)
     text = text.replace("| @QingHao  |                |", "| @sam      | 6              |")
@@ -7929,4 +7931,5 @@ def test_carrying_a_row_that_moved_refuses_and_creates_nothing(client, sprints):
 def test_a_new_sprint_without_carry_is_the_template_as_before(client, sprints):
     created = start_sprint(client)
     assert created["carried"] == 0
-    assert (sprints / created["name"]).read_text(encoding="utf-8").partition("\n")[2] == template_body()
+    # Bytes, not read_text: that would turn a CRLF checkout's endings into LF.
+    assert (sprints / created["name"]).read_bytes().decode("utf-8").partition("\n")[2] == template_body()
