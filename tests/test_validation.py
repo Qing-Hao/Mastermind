@@ -2430,6 +2430,7 @@ from app.validation import (  # noqa: E402
     subtasks,
     touched_phases,
     carry_row,
+    carry_table,
 )
 
 SPRINT_WINDOW = {"start": "2027-01-04", "end": "2027-01-18"}
@@ -2605,6 +2606,18 @@ def test_the_sprint_goal_is_read_like_a_templated_label():
     # The template as copied: the label is followed by another label, so no goal.
     assert sprint_goal(["## 1. Sprint Goal", "What outcome?", "**Sprint Goal:**", "**Why now:**"]) == ""
     assert sprint_goal(["**Sprint Goal:**", "## 2. Capacity"]) == ""
+
+
+def test_a_carried_row_goes_under_its_own_heading_only_where_nothing_would_be_lost():
+    full = {"task": 0, "pic": 1, "sp": 3, "priority": 4, "status": 5}
+    no_points = {"task": 1, "pic": 3, "sp": -1, "priority": -1, "status": -1}
+    targets = [{"heading": "3. Product Work", "positions": full}, {"heading": "4. Platform **Work**", "positions": full},
+               {"heading": "5. Unplanned", "positions": no_points}]
+    land = lambda heading, positions: carry_table({"heading": heading, "positions": positions}, targets)
+    assert land("7) platform work", full) is targets[1]
+    assert land("Unplanned", no_points) is targets[2]
+    # Its points have nowhere to go under that heading; no such heading; no heading at all.
+    assert land("Unplanned", full) is None and land("Hiring", full) is None and land("", full) is None
 
 
 def test_carried_rows_fill_blank_rows_first_then_go_above_the_total():
