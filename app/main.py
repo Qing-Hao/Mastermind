@@ -119,6 +119,7 @@ from app.validation import (
     end_on_write,
     end_writes,
     carry_row,
+    carry_table,
     cell_lines,
     deliverable_choices,
     deliverable_groups,
@@ -3928,8 +3929,9 @@ def first_task_table(text):
 def carried_into(text, number, picked):
     """`text` with the picked unfinished rows of sprint `number` copied into it.
 
-    The rows land in the new file's first task table -- one with a task, PIC, SP
-    and Status column -- filling the template's blank rows first. Each picked row
+    A row lands under the heading it had (`validation.carry_table`), or in the
+    new file's first task table -- one with a task, PIC, SP and Status column --
+    where there is none, filling the template's blank rows first. Each picked row
     must still be where the dialog saw it, with the same task, and not done; any
     that is not refuses the whole create (409) rather than copying the wrong
     row. **The earlier file is only read.**
@@ -3940,6 +3942,8 @@ def carried_into(text, number, picked):
     by_place = {(row["block"], row["row"]): row for row in rows}
     in_task = {(table["block"], at): flag for table in tables
                for at, flag in enumerate(table["ref_in_task"])}
+    shape = {table["block"]: {"heading": table["section"], "positions": task_positions(table["head"])}
+             for table in tables}
     copies = []
     for one in picked:
         row = by_place.get((one.block, one.row))
@@ -3949,21 +3953,32 @@ def carried_into(text, number, picked):
         if row["state"] == "done":
             raise HTTPException(status_code=409, detail=(
                 f"“{row['task']}” is done in sprint {number} now. Nothing was created."))
-        copies.append(carry_row(row, in_task.get((one.block, one.row), False)))
+        copies.append((shape[one.block], carry_row(row, in_task.get((one.block, one.row), False))))
 
-    found = first_task_table(text)
-    if found:
-        one, positions = found
+    targets = [{"heading": one["section"], "positions": task_positions(one["head"]), "table": one}
+               for one in review_tables(text)]
+    first = first_task_table(text)
+    landing, homeless = {}, []
+    for source, copy in copies:
+        target = carry_table(source, targets)
+        if target is None and first:
+            target = {"positions": first[1], "table": first[0]}
+        if target is None:
+            homeless.append(copy)
+            continue
+        landing.setdefault(target["table"]["block"], (target, []))[1].append(copy)
+    # One block replaced by one block each time, so no other block's place moves.
+    for index, (target, rows_for) in landing.items():
         blocks = split_blocks(text)
-        index = one["block"]
-        table = rows_into_table(one["table"], positions, copies)
-        spliced, _ = splice_blocks(text, index, [blocks[index]["raw"]],
-                                   [{"raw": serialise_table(table), "gap": blocks[index]["gap"]}])
-        return spliced, len(copies)
+        table = rows_into_table(target["table"]["table"], target["positions"], rows_for)
+        text, _ = splice_blocks(text, index, [blocks[index]["raw"]],
+                                [{"raw": serialise_table(table), "gap": blocks[index]["gap"]}])
+    if not homeless:
+        return text, len(copies)
 
     # A template with no task table: the rows go in one of their own at the end.
     table = rows_into_table({"head": ["Task", "PIC", "SP", "Priority", "Status"], "align": [], "rows": []},
-                            {"task": 0, "pic": 1, "sp": 2, "priority": 3, "status": 4}, copies)
+                            {"task": 0, "pic": 1, "sp": 2, "priority": 3, "status": 4}, homeless)
     ending = "" if text.endswith("\n") else "\n"
     return f"{text}{ending}\n{serialise_table(table)}\n", len(copies)
 

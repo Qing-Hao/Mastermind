@@ -7980,6 +7980,24 @@ def test_a_new_sprint_copies_the_ticked_unfinished_rows_and_leaves_the_old_file_
     ]
 
 
+def test_a_carried_row_keeps_the_section_it_was_written_in(client, sprints):
+    old = start_sprint(client, "2026-08-03")
+    write_rows(client, old["number"], ["| Backfill | @sam | | 3 | HIGH | Development | | |"])
+    found = client.get(f"/api/sprints/{old['number']}").json()
+    before, heading, platform = found["text"].partition("## 4.")
+    platform = platform.replace(TEMPLATE_BLANK_ROW, "| CI runners | @riley | | 4 | LOW | Testing | | |", 1)
+    platform = platform.replace("|  |  |  |  |  |  |", "| 4 Aug | Outage | support | @jo | 3h | |", 1)
+    client.put(f"/api/sprints/{old['number']}", json={"text": before + heading + platform, "mtime": found["mtime"]})
+    carry = client.get(f"/api/sprints/{old['number']}/page").json()["carry"]
+    made = client.post("/api/sprints", json={"start": "2026-08-17", "carry_from": old["number"], "carry": [
+        {"block": row["block"], "row": row["row"], "task": row["task"]} for row in carry]}).json()
+    assert made["carried"] == 3
+    page = client.get(f"/api/sprints/{made['number']}/page").json()
+    assert [[page["rows"][at]["task"] for at in one["extra"]] for one in page["sections"]] == [
+        ["Backfill"], ["CI runners"], ["Outage"]]
+    assert next(row for row in page["rows"] if row["task"] == "CI runners")["sp_raw"] == "4"
+
+
 def test_carrying_a_row_that_moved_refuses_and_creates_nothing(client, sprints):
     old = start_sprint(client, "2026-08-03")
     write_rows(client, old["number"], ["| Verify counts | @sam | | 3 | | Development | | |"])

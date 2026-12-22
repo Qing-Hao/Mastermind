@@ -3138,6 +3138,30 @@ def carry_row(row, ref_in_task):
             "priority": row["priority"], "status": CARRY_STATUS}
 
 
+def _section_name(heading):
+    """A heading compared by its words: `## 4. Platform **Work**` and `Platform work` are one."""
+    bare = re.sub(r"[*_`#]", "", str(heading or ""))
+    return " ".join(re.sub(r"^\s*\d+[.)]\s*", "", bare).split()).lower()
+
+
+def carry_table(source, targets):
+    """Which of a new file's task tables a row carried from `source` lands in, or None.
+
+    The one under the same heading, so platform work stays platform work
+    (amendment 20: a row keeps the section it was written in). Headings are
+    compared with each other and never read for what they mean. It must have
+    every column the row brings something for, or the row's points would be lost
+    on the way; None sends it to the first task table, as before. `source` and
+    each of `targets` carry `heading` and `positions`.
+    """
+    name = _section_name(source["heading"])
+    if not name:
+        return None
+    needed = [key for key in ("pic", "sp", "status") if source["positions"].get(key, -1) >= 0]
+    return next((one for one in targets if _section_name(one["heading"]) == name
+                 and all(one["positions"].get(key, -1) >= 0 for key in ["task", "pic"] + needed)), None)
+
+
 def rows_into_table(table, positions, new_rows):
     """`table` with `new_rows` written into it: blank rows first, then above the Total.
 
