@@ -1566,14 +1566,11 @@ function spDuring(P) {
 function sprintView() {
   const P = S.spage;
   if (!P) return `<div class="page wide"><div class="crumb">Sprint</div><h1 class="title">No sprint yet</h1><p class="lede">A sprint is a markdown file; the first one starts from the template.</p><p style="margin-top:20px"><button type="button" class="btn" data-act="srnew" data-k="srnew">${ic('plus', 16, 2)}New sprint</button></p></div>`;
-  const mode = spMode(), list = S.sprints, at = list.findIndex(s => s.number === P.number);
-  const prev = list[at - 1], next = list[at + 1];
+  const mode = spMode();
   return `<div class="page wide spage">
     <div class="crumb">Sprint</div>
-    <div class="sphead"><div><h1 class="title">Sprint ${P.number}</h1><p class="dates">${esc(spDates(P))}</p></div>
+    <div class="sphead"><div><h1 class="title"><button type="button" class="sppick" data-act="sppick" data-k="sppick" aria-haspopup="listbox" aria-label="Sprint ${P.number}, choose another sprint">Sprint ${P.number}${ic('chev', 24, 2.2)}</button></h1><p class="dates">${esc(spDates(P))}</p></div>
       <div class="sptools">
-        <a class="ghost" href="${prev ? '#/sprint/' + prev.number : '#'}" ${prev ? '' : 'aria-disabled="true" tabindex="-1"'} aria-label="Previous sprint" data-k="spprev">‹</a>
-        <a class="ghost" href="${next ? '#/sprint/' + next.number : '#'}" ${next ? '' : 'aria-disabled="true" tabindex="-1"'} aria-label="Next sprint" data-k="spnext">›</a>
         <a class="ghost" href="/#/sprint/${P.number}" data-k="speditor" data-tip="The whole file, as markdown, in the classic Sprint tab">Open in editor ↗</a>
         <button type="button" class="btn" data-act="srnew" data-k="srnew">${ic('plus', 16, 2)}New sprint</button></div></div>
     <div class="seg spmode" role="group" aria-label="Mode"><button type="button" data-smode="planning" aria-pressed="${mode === 'planning'}">Planning</button><button type="button" data-smode="during" aria-pressed="${mode === 'during'}">During the sprint</button></div>
@@ -1587,6 +1584,15 @@ function dueNote(c) {
   if (c.days == null) return {t: `phase not dated${c.planned ? '' : ' · not planned'}`, cls: ''};
   const t = `phase ${c.days < 0 ? `ended ${plural(-c.days, 'day')} ago` : c.days === 0 ? 'ends today' : `ends in ${c.days} d`}${c.planned ? '' : ' · not planned'}`;
   return {t, cls: !c.planned && c.days <= 14 ? 'late' : ''};
+}
+/* The title is the way to another sprint: newest first, each with its dates and where it stands. */
+const sprintState = s => { if (!s.window) return ''; const t = iso(TODAY), next = (S.sprints || []).filter(x => x.window && x.window.start > t).sort((a, b) => a.window.start < b.window.start ? -1 : 1)[0];
+  return t >= s.window.end ? 'ended' : t >= s.window.start ? 'current' : next && next.number === s.number ? 'next' : 'later'; };
+function sprintPick(btn) {
+  const tag = {current: 'ok', next: 'date', later: 'plain', ended: 'plain'};
+  pick(btn, {cur: S.spage.number, ph: 'Which sprint?', onPick: v => { location.hash = '#/sprint/' + v; },
+    opts: [...S.sprints].reverse().map(s => { const k = sprintState(s); return {v: s.number, label: `Sprint ${s.number} ${k}`,
+      html: `<b class="spn">Sprint ${s.number}</b><span class="muted small2">${s.window ? `${fmt(d(s.window.start))} → ${fmtY(d(s.window.end))}` : 'no dates'}</span>${k ? `<span class="px ${tag[k]}">${k}</span>` : ''}`}; })});
 }
 /* Adding a row asks which deliverable first; extra work is the last choice. */
 function linkFirst(btn, block) {
@@ -1715,7 +1721,7 @@ async function newSprint() {
 const ACT = {
   search, mode: () => { st.mode = st.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mm-calm-mode', st.mode); } catch (e) {} render(true); },
   settings: () => settingsSheet(), newproj: () => newProject(), pickme: b => pickMe(b),
-  sradd: b => linkFirst(b, +b.dataset.block), srsub: b => addSub(b), srnew: () => newSprint(), srstatus: b => statusPick(b),
+  sradd: b => linkFirst(b, +b.dataset.block), srsub: b => addSub(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srstatus: b => statusPick(b),
   sraddref: b => { const P = S.spage, c = P.choices.find(x => x.id === +b.dataset.d); if (P.task_table == null) { toast('This file has no task table to add to. Open it in the editor.', null, 'bad'); return; } addRow(P.task_table, +b.dataset.d, c ? c.name : 'D-' + b.dataset.d); },
   jumpattn: (b, e) => { e.preventDefault(); $('#attn')?.scrollIntoView({behavior: 'smooth'}); $('#attn a')?.focus({preventScroll: true}); },
   arch: () => { st.arch = !st.arch; render(); },

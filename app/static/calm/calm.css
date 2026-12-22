@@ -673,7 +673,9 @@ a{color:inherit;text-decoration:none}
 .sphead{display:flex;align-items:flex-start;gap:16px}
 .sphead .dates{color:var(--muted);margin-top:6px}
 .sptools{margin-left:auto;display:flex;gap:4px;align-items:center}
-.sptools a[aria-disabled=true]{opacity:.35;pointer-events:none}
+.sppick{display:inline-flex;align-items:center;gap:8px;font:inherit;letter-spacing:inherit;border-radius:10px;padding:0 8px;margin:0 -8px}
+.sppick:hover{background:var(--hover)}.sppick svg{color:var(--muted);transform:rotate(90deg)}
+.ddl .spn{min-width:72px}.ddl button .px{margin-left:auto}.ddl button .px+.tick{margin-left:0}
 .spmode{margin-top:18px}
 .spgoal{font-size:18px;margin:20px 0 6px;max-width:70ch}
 .spgoal small{display:block;font-size:12.5px;color:var(--faint)}

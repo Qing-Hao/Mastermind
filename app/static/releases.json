@@ -5,6 +5,10 @@
       "date": "2026-12-20",
       "changes": [
         {
+          "title": "Change sprint from its title",
+          "text": "In the new view, press the sprint's name at the top of the page for a list of every sprint with its dates, marked current, next or ended. It replaces the two small arrows."
+        },
+        {
           "title": "The Sprint page in three sections, by project",
           "text": "The new view's Sprint page now keeps the file's own sections apart: Product Work, Platform Work and Unplanned Work, always shown, so work that turns up mid-sprint has a place to go. Inside each, tasks sit under the project they serve. Subtasks are drawn under their task: tick them, rename them, or point at a row and press Subtask to add one. A task whose phase is about to end says \"at risk\" on its own tag."
         },
