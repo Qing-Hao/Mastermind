@@ -1142,6 +1142,46 @@ the text above, **the amendment wins** — the code follows the amendments.
     - **The deliverable tick is untouched** (non-negotiable 4): at risk reads
       row statuses and the phase's date, never the tick.
 
+20. **The Sprint page is drawn in the file's own sections, with projects as
+    parents inside them.** *(Added 2026-12-22. Replaces one paragraph of
+    amendment 19, "At risk, during the sprint", which grouped rows under their
+    deliverable. The rest of 19 stands. No non-negotiable is touched.)*
+
+    The requester, after trying the page: *"i thought there is still the parent
+    children design? because we can separate different work project more
+    cleanly, and also like platform work and unplanned work"*, then *"group by
+    project"* and *"i want it these 3 distinct sections as well"*.
+
+    **Sections are the file's task tables.** Each table with a PIC column is one
+    section, in file order, under its own heading: with the shipped template,
+    Product Work, Enablement / Platform Work and Unplanned / Interrupt Work.
+    All of them are drawn in both modes, an empty one included, so there is
+    always somewhere to put unplanned work. The heading is a label and is still
+    never read for meaning: a team that renames or adds a table gets that
+    section, and nothing depends on the three names.
+
+    **Projects are the parents inside a section.** A row with a `D-` reference
+    sits under the project that deliverable belongs to; a row with none sits
+    after them as extra work. A row never leaves the table it was written in,
+    so a linked row in the platform table is under its project *there*. A
+    reference to a deliverable no longer in the plan is grouped and named so.
+
+    **At risk moves to the row.** The rule is amendment 19's, unchanged. What
+    changes is where it reads: on the row's own `D-` tag, with the count beside
+    the project's name, instead of on a deliverable's heading.
+
+    **Subtasks are the children of a row.** The editor already writes them, as
+    further lines of the task cell. The page draws them under the task, each
+    with its tick, and writes one line at a time: the other lines of the cell
+    go back exactly as they were read. A subtask is text in a cell. It has no
+    status, points, date or PIC of its own, and is not counted anywhere. A line
+    naming a `D-` or `M-` is shown and not ticked here, because that tick
+    belongs to the plan.
+
+    **What still holds:** no SP per project or per section is shown, the one bar
+    is still linked against extra inside one file, nothing sums across files or
+    per person, and non-negotiable 4 stands: a deliverable gains nothing.
+
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
 
