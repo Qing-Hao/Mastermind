@@ -283,7 +283,7 @@ async function run() {
     ["target_date", "2027-01-15", "15 Jan 2027"],
     ["stage", "planned", "committed"],
     ["stage", "active", "committed"],
-    ["stage", "done", "closed"],
+    ["stage", "done", "done"],
     ["tier", "0", "untiered"],
     ["tier", "2", "tier 2"],
     ["kind", "new", "new build"],

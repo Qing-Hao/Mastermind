@@ -84,6 +84,7 @@
   --stage-dated-fill: #d5e6f7;    --stage-dated-line: #5c6bc0;
   --stage-active-fill: #a5d6a7;   --stage-active-line: #2e7d32;
   --stage-overdue-fill: #ffccbc;  --stage-overdue-line: #d84315;
+  --stage-ready-fill: #e8f5e9;    --stage-ready-line: #1b5e20;
   --stage-done-fill: #cfd8dc;     --stage-done-line: #90a4ae;
   --stage-delivered-fill: #2e7d32; --stage-delivered-line: #1b5e20;
 
@@ -346,6 +347,7 @@
 .project-dot.stage-dated { background: var(--stage-dated-fill); border-color: var(--stage-dated-line); }
 .project-dot.stage-active { background: var(--stage-active-fill); border-color: var(--stage-active-line); }
 .project-dot.stage-overdue { background: var(--stage-overdue-fill); border-color: var(--stage-overdue-line); border-width: 2.5px; }
+.project-dot.stage-ready { background: var(--stage-ready-fill); border-color: var(--stage-ready-line); border-width: 2.5px; }
 .project-dot.stage-done { background: var(--stage-done-fill); border-color: var(--stage-done-line); }
 /* The eighth entry, not an eighth rung: `done` is reached two ways and only
    "every checkpoint achieved" earns the green. The map drew this split alone
@@ -2232,6 +2234,7 @@ td input { width: 100%; min-width: 80px; }
 .mix-seg.stage-dated { background: var(--stage-dated-fill); }
 .mix-seg.stage-active { background: var(--stage-active-fill); }
 .mix-seg.stage-overdue { background: var(--stage-overdue-fill); }
+.mix-seg.stage-ready { background: var(--stage-ready-line); }
 .mix-seg.stage-done { background: var(--stage-done-fill); }
 
 /* --- the checkpoint horizon ------------------------------------------------
@@ -3169,6 +3172,7 @@ table.deliverables tr.dragging .grip-handle { cursor: grabbing; }
 .lane-stage.stage-dated { background: var(--stage-dated-fill); border-color: var(--stage-dated-line); }
 .lane-stage.stage-active { background: var(--stage-active-fill); border-color: var(--stage-active-line); color: #1b5e20; }
 .lane-stage.stage-overdue { background: var(--stage-overdue-fill); border-color: var(--stage-overdue-line); color: #bf360c; }
+.lane-stage.stage-ready { background: var(--stage-ready-fill); border-color: var(--stage-ready-line); color: #1b5e20; }
 .lane-stage.stage-done { background: var(--stage-done-fill); border-color: var(--stage-done-line); color: #455a64; }
 /* "1 phase late" beside the rung. The overdue line colour, because it says the
    same thing about the data one level down (V6); never a rung of its own. */
@@ -5917,6 +5921,13 @@ body.resizing-column { cursor: col-resize; user-select: none; }
 .map-node.stage-done circle:not(.map-pip) {
   fill: var(--stage-done-fill);
   stroke: var(--stage-done-line);
+}
+/* Every checkpoint reached, waiting for a person to finish it (amendment 18):
+   pale with the delivered line, so it reads as nearly there, not yet green. */
+.map-node.stage-ready circle:not(.map-pip) {
+  fill: var(--stage-ready-fill);
+  stroke: var(--stage-ready-line);
+  stroke-width: 2.5;
 }
 /* `done` covers two states: every phase finished, and a manual close on work
    that stopped -- which the data model is explicit is "closed without

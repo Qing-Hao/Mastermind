@@ -76,6 +76,10 @@ CREATE TABLE IF NOT EXISTS settings (
     sso_redirect_uri                  TEXT    NOT NULL DEFAULT '',
     sso_allow_http                    INTEGER NOT NULL DEFAULT 0
                                       CHECK (sso_allow_http IN (0, 1)),
+    -- 1 once `migrate_ready_stage` has run on this file (amendment 18). Named
+    -- `migrated_` so `settings_for_export` strips it: it is this file's
+    -- history, not the dataset, and an import never writes it.
+    migrated_ready_stage              INTEGER NOT NULL DEFAULT 0,
     -- The repositories the Issues page reads, as a JSON list: provider, base
     -- URL, owner, name, label, and a per-repo token. One column rather than a
     -- table because it is a handful of connection settings edited on one page
@@ -177,6 +181,19 @@ CREATE TABLE IF NOT EXISTS {name} (
     -- comment, and comments are a separate decision. Nothing derives from it.
     -- PROMPT.md amendment 13.
     notes             TEXT NOT NULL DEFAULT '',
+    -- How the project ended, PROMPT.md amendment 18: 'finished' (with
+    -- `end_note` saying what was delivered), 'closed' without finishing (with
+    -- `end_cause` and `end_note`), or '' -- not ended, or ended before the
+    -- amendment with no words. Set only by the write that puts `stage` to
+    -- 'done' and cleared by the write that takes it away. Nothing derives from
+    -- these beyond the review's Delivered.
+    end_kind          TEXT NOT NULL DEFAULT '',
+    end_note          TEXT NOT NULL DEFAULT '',
+    end_cause         TEXT NOT NULL DEFAULT '',
+    -- The day it was ended (YYYY-MM-DD), written with `stage` going to or from
+    -- 'done' and never typed. '' for a project not ended, or ended before
+    -- amendment 18. The page's project list archives two weeks after it.
+    end_on            TEXT NOT NULL DEFAULT '',
     created_at        TEXT NOT NULL,
     updated_at        TEXT NOT NULL
 );
@@ -422,6 +439,9 @@ CREATE TABLE IF NOT EXISTS issues_audit (
 -- the row it explains; nothing derives from it. The comment sits up here rather
 -- than beside the column because SQLite 3.45 and older cut a last column's
 -- DROP COLUMN at a comma inside the comment above it.
+--
+-- `cause` is what sort of thing moved it, picked beside the reason (amendment
+-- 17). Empty is "no cause recorded": a move from before it, or one that gave none.
 CREATE TABLE IF NOT EXISTS item_version (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     entity    TEXT NOT NULL,
@@ -431,7 +451,8 @@ CREATE TABLE IF NOT EXISTS item_version (
     new_value TEXT NOT NULL DEFAULT '',
     author    TEXT NOT NULL DEFAULT '',
     at        TEXT NOT NULL,
-    reason    TEXT NOT NULL DEFAULT ''
+    reason    TEXT NOT NULL DEFAULT '',
+    cause     TEXT NOT NULL DEFAULT ''
 );
 
 -- Who saved a sprint file, when, and what the save replaced. **The other half of
@@ -480,7 +501,8 @@ SCHEMA = SETTINGS_TABLE + PROJECT_TABLE.format(name="project") + REST_OF_SCHEMA
 # retired in some earlier release is left behind rather than failing the copy.
 PROJECT_COLUMNS = (
     "id", "name", "description", "goal", "start_date", "velocity_override",
-    "stage", "track", "tier", "kind", "owner", "notes", "created_at", "updated_at",
+    "stage", "track", "tier", "kind", "owner", "notes",
+    "end_kind", "end_note", "end_cause", "end_on", "created_at", "updated_at",
 )
 
 # Phase-level dependency rows, translated up to the projects they belonged to.
@@ -572,6 +594,20 @@ ADDED_COLUMNS = [
     ("milestone", "baseline_target", "TEXT NOT NULL DEFAULT ''"),
     ("milestone", "achieved_on", "TEXT NOT NULL DEFAULT ''"),
     ("item_version", "reason", "TEXT NOT NULL DEFAULT ''"),
+    ("item_version", "cause", "TEXT NOT NULL DEFAULT ''"),
+    # Amendment 18. Existing projects arrive with no words on how they ended:
+    # a `done` from before reads plain "Done", because nothing recorded whether
+    # it was finished or cancelled and nothing is guessed.
+    ("project", "end_kind", "TEXT NOT NULL DEFAULT ''"),
+    ("project", "end_note", "TEXT NOT NULL DEFAULT ''"),
+    ("project", "end_cause", "TEXT NOT NULL DEFAULT ''"),
+    # A project done before this has no day it ended; the list falls back to
+    # its last checkpoint, or its last change.
+    ("project", "end_on", "TEXT NOT NULL DEFAULT ''"),
+    # Whether `migrate_ready_stage` has run on this file. Named `migrated_` so
+    # `settings_for_export` strips it: it describes this file's history, not
+    # the dataset, and `import_all` never writes it.
+    ("settings", "migrated_ready_stage", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 # Columns retired after the first release. Deliverables stopped carrying their
@@ -594,6 +630,11 @@ DROPPED_COLUMNS = [
 ]
 
 STAGES = ("idea", "planned", "active", "done")
+# The **baseline** causes -- amendment 17's list, offered by every picker that
+# asks why. A close without finishing (amendment 18) picks one; the team may type
+# any other word, picked like a track, and `list_causes` offers it after.
+CAUSES = ("Scope grew", "Estimate was off", "Waiting on another team",
+          "People away", "Priority changed", "Other")
 # 0 is "untiered", not a fourth tier -- see the column comment.
 TIERS = (0, 1, 2, 3)
 # The **baseline** kinds -- the six every picker offers whether or not a project
@@ -739,6 +780,42 @@ def migrate(connection):
             connection.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
 
     migrate_dependencies_to_projects(connection)
+    migrate_ready_stage(connection)
+
+
+# Every committed project the ladder read `done` from its checkpoints alone, the
+# moment before amendment 18: not an idea, not already stored `done`, at least
+# one checkpoint, every checkpoint reached. `validation.project_stage` before the
+# amendment, spelled in SQL so it can run over a whole table in one statement.
+STORE_READY_AS_DONE = """
+UPDATE project SET stage = 'done'
+ WHERE stage NOT IN ('idea', 'done')
+   AND EXISTS (SELECT 1 FROM milestone m WHERE m.project_id = project.id)
+   AND NOT EXISTS (SELECT 1 FROM milestone m
+                    WHERE m.project_id = project.id AND NOT m.achieved)
+"""
+
+
+def migrate_ready_stage(connection):
+    """Write stored `done` on every project that read `done` before amendment 18.
+
+    **Once per file, and the marker is the point.** Amendment 18 made every
+    checkpoint reached read `ready` rather than `done`, and finishing a write.
+    Projects that were already complete stay complete: they arrive as a stored
+    `done` with an empty `end_kind`, which reads plain "Done", and nobody is asked
+    for words about work that ended before words were asked for. Run on every
+    start instead, this would bring back the very inference the amendment
+    removed -- every `ready` project would finish itself at the next restart.
+
+    Not a person's edit, so nothing goes in `item_version` and `updated_at` is
+    left alone. A brand-new file runs it too, finds nothing and marks itself.
+    """
+    row = connection.execute(
+        "SELECT migrated_ready_stage FROM settings WHERE id = 1").fetchone()
+    if row is None or row[0]:
+        return
+    connection.execute(STORE_READY_AS_DONE)
+    connection.execute("UPDATE settings SET migrated_ready_stage = 1 WHERE id = 1")
 
 
 def migrate_stage_check(connection):
@@ -870,7 +947,7 @@ def get_settings():
 # inside `issues_repos`. A prefix test is why they are named this way, and it is
 # the single line standing between them and the JSON that gets emailed -- a
 # column of either kind added without its prefix walks straight into the file.
-PRIVATE_PREFIXES = ("sso_", "issues_")
+PRIVATE_PREFIXES = ("sso_", "issues_", "migrated_")
 
 
 def settings_for_export(settings):
@@ -1035,29 +1112,30 @@ def changed_fields(before, after, columns):
 
 
 def record_version(connection, entity, entity_id, changes, author, stamp=None,
-                   reason=""):
+                   reason="", cause=""):
     """Log field changes on an open connection, inside the caller's transaction.
 
     `changes` is what `changed_fields` returns. One row per field, all sharing a
     stamp, so grouping by (entity, entity_id, at) recovers the whole edit.
     `reason` lands on every row of the edit -- a date and the weeks moved
-    together for one cause, and the tip on either should say it.
+    together for one cause, and the tip on either should say it -- and so does
+    `cause`, the word picked beside it.
     """
     if not changes or entity not in VERSIONED:
         return 0
     stamp = stamp or now_iso()
     connection.executemany(
         "INSERT INTO item_version (entity, entity_id, field, old_value, new_value,"
-        "                          author, at, reason) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        [(entity, entity_id, field, old, new, author or "", stamp, reason or "")
+        "                          author, at, reason, cause) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [(entity, entity_id, field, old, new, author or "", stamp, reason or "", cause or "")
          for field, old, new in changes],
     )
     return len(changes)
 
 
 def update_versioned(table, entity, row_id, updates, author, touch_updated_at=False,
-                     reason=""):
+                     reason="", cause=""):
     """UPDATE one row and log what actually moved, in a single transaction.
 
     The before-state is read on the connection the write lands on. That is the
@@ -1085,7 +1163,7 @@ def update_versioned(table, entity, row_id, updates, author, touch_updated_at=Fa
             f"UPDATE {table} SET {assignments} WHERE id = ?",
             list(written.values()) + [row_id],
         )
-        record_version(connection, entity, row_id, changes, author, reason=reason)
+        record_version(connection, entity, row_id, changes, author, reason=reason, cause=cause)
 
 
 # The `field` a creation is logged under. Empty, so it can never collide with a
@@ -1177,7 +1255,7 @@ def blame(entity, entity_ids):
             [entity] + ids,
         ).fetchall()
         rows = connection.execute(
-            "SELECT entity_id, field, author, at, old_value, new_value, reason "
+            "SELECT entity_id, field, author, at, old_value, new_value, reason, cause "
             "FROM item_version WHERE id IN ("
             "    SELECT MAX(id) FROM item_version "
             f"    WHERE entity = ? AND entity_id IN ({holes}) "
@@ -1395,6 +1473,21 @@ def list_projects(stages=None):
     return [project for project in projects if project["stage"] in wanted]
 
 
+def list_causes():
+    """The baseline causes, then any other the team has used.
+
+    The way a picker offers tracks: what exists is what the rows spell, on a
+    project closed without finishing or on a moved date. Nothing is counted -- a
+    cause is a word to pick, not a tally.
+    """
+    with connect() as connection:
+        rows = connection.execute(
+            "SELECT end_cause AS cause FROM project WHERE end_cause <> '' "
+            "UNION SELECT cause FROM item_version WHERE cause <> '' "
+            "ORDER BY cause").fetchall()
+    return list(CAUSES) + [row[0] for row in rows if row[0] not in CAUSES]
+
+
 def get_project(project_id):
     with connect() as connection:
         row = connection.execute("SELECT * FROM project WHERE id = ?", (project_id,)).fetchone()
@@ -1419,13 +1512,14 @@ def create_project(name, start_date, description="", goal="", velocity_override=
     return get_project(project_id)
 
 
-def update_project(project_id, fields, author="", reason=""):
+def update_project(project_id, fields, author="", reason="", cause=""):
     allowed = {"name", "description", "goal", "start_date", "velocity_override",
-               "stage", "track", "tier", "kind", "owner", "notes"}
+               "stage", "track", "tier", "kind", "owner", "notes",
+               "end_kind", "end_note", "end_cause", "end_on"}
     updates = {key: value for key, value in fields.items() if key in allowed}
     if updates:
         update_versioned("project", "project", project_id, updates, author,
-                         touch_updated_at=True, reason=reason)
+                         touch_updated_at=True, reason=reason, cause=cause)
     return get_project(project_id)
 
 
@@ -1523,13 +1617,13 @@ def create_phase(project_id, name, start_date, duration_weeks, effort_points,
     return get_phase(phase_id)
 
 
-def update_phase(phase_id, fields, author="", reason=""):
+def update_phase(phase_id, fields, author="", reason="", cause=""):
     allowed = {"name", "description", "start_date", "duration_weeks",
                "effort_points", "status", "sort_order", "challenge",
                "baseline_start", "baseline_end", "delivered_on"}
     updates = {key: value for key, value in fields.items() if key in allowed}
     if updates:
-        update_versioned("phase", "phase", phase_id, updates, author, reason=reason)
+        update_versioned("phase", "phase", phase_id, updates, author, reason=reason, cause=cause)
     return get_phase(phase_id)
 
 
@@ -1704,7 +1798,7 @@ def create_milestone(project_id, name, description="", target_date="",
     return get_milestone(milestone_id)
 
 
-def update_milestone(milestone_id, fields, author="", reason=""):
+def update_milestone(milestone_id, fields, author="", reason="", cause=""):
     allowed = {"name", "description", "target_date", "achieved", "sort_order",
                "baseline_target", "achieved_on"}
     updates = {key: value for key, value in fields.items() if key in allowed}
@@ -1712,14 +1806,14 @@ def update_milestone(milestone_id, fields, author="", reason=""):
         updates["achieved"] = as_flag(updates["achieved"])
     if updates:
         update_versioned("milestone", "milestone", milestone_id, updates, author,
-                         reason=reason)
+                         reason=reason, cause=cause)
     return get_milestone(milestone_id)
 
 
 SHIFT_COLUMNS = {"phase": "start_date", "milestone": "target_date"}
 
 
-def shift_dates(project_id, moves, author="", orders=(), reason="", fill=None):
+def shift_dates(project_id, moves, author="", orders=(), reason="", fill=None, cause=""):
     """Re-date several rows of one project in one transaction, or none of them.
 
     `moves` is a list of (kind, id, expected, new): `kind` is "phase" or
@@ -1766,7 +1860,7 @@ def shift_dates(project_id, moves, author="", orders=(), reason="", fill=None):
                 f"UPDATE {kind} SET {assignments} WHERE id = ?",
                 list(written.values()) + [row_id])
             record_version(connection, kind, row_id, changes, author, stamp,
-                           reason=reason)
+                           reason=reason, cause=cause)
         if not stale:
             for kind, row_id, sort_order in orders:
                 connection.execute(
@@ -1777,7 +1871,7 @@ def shift_dates(project_id, moves, author="", orders=(), reason="", fill=None):
     return stale
 
 
-def set_baselines(project_id, baselines, author="", reason=""):
+def set_baselines(project_id, baselines, author="", reason="", cause=""):
     """Write baseline columns on many rows of one project, in one transaction.
 
     `baselines` is a list of (kind, id, columns). The caller decides which rows
@@ -1805,12 +1899,12 @@ def set_baselines(project_id, baselines, author="", reason=""):
                 f"UPDATE {kind} SET {assignments} WHERE id = ?",
                 list(columns.values()) + [row_id])
             record_version(connection, kind, row_id, changes, author, stamp,
-                           reason=reason)
+                           reason=reason, cause=cause)
             written += 1
     return written
 
 
-def log_project_event(project_id, field, new_value, author="", reason=""):
+def log_project_event(project_id, field, new_value, author="", reason="", cause=""):
     """One version row on a project that is not a column write: a re-baseline.
 
     Logged so the project's own history says when the promise was reset, by
@@ -1818,7 +1912,7 @@ def log_project_event(project_id, field, new_value, author="", reason=""):
     """
     with connect() as connection:
         record_version(connection, "project", project_id,
-                       [(field, "", new_value)], author, reason=reason)
+                       [(field, "", new_value)], author, reason=reason, cause=cause)
 
 
 def delete_milestone(milestone_id):
@@ -2008,7 +2102,12 @@ def export_all():
         # landed, which is the plan's own record. A pre-15 file arrives with no
         # baseline and no actual date, the honest reading. The reasons do not
         # travel: they live in `item_version`, which never does.
-        "version": 15,
+        # 16 added project.end_kind / end_note / end_cause / end_on (amendment 18), and
+        # changed what every checkpoint reached means: it read `done` before and
+        # reads `ready` now. A pre-16 file is converted on the way in by
+        # `import_all` -- the same one-time step `migrate_ready_stage` runs on a
+        # live file -- so an old backup restores as it was shown when made.
+        "version": 16,
         "exported_at": now_iso(),
         # Sign-in configuration is stripped rather than exported. It describes
         # this deployment's gate, not the dataset -- an issuer and an allowlist
@@ -2083,6 +2182,14 @@ def project_dependencies_from(payload):
     ]
 
 
+def export_version(payload):
+    """The `version` an export says it is, or 0 when it says nothing readable."""
+    try:
+        return int(payload.get("version") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def import_all(payload):
     """Replace the entire dataset with `payload`. Destructive by design.
 
@@ -2143,8 +2250,9 @@ def import_all(payload):
             connection.execute(
                 """INSERT INTO project (id, name, description, goal, start_date,
                                         velocity_override, stage, track, tier,
-                                        kind, owner, notes, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                        kind, owner, notes, end_kind, end_note,
+                                        end_cause, end_on, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     project["id"], project["name"], project.get("description", ""),
                     project.get("goal", ""),
@@ -2164,6 +2272,11 @@ def import_all(payload):
                     project.get("owner") or "",
                     # Anything from before notes existed had none.
                     project.get("notes") or "",
+                    # Anything before 16 recorded no words on how it ended.
+                    project.get("end_kind") or "",
+                    project.get("end_note") or "",
+                    project.get("end_cause") or "",
+                    project.get("end_on") or "",
                     # A version-9 file carries `draft_complete`. It is read and
                     # discarded rather than translated: the milestone list is
                     # what answers that question now, and inventing a checkpoint
@@ -2255,4 +2368,10 @@ def import_all(payload):
                     dependency["successor_project_id"],
                 ),
             )
+        # A pre-16 file was made when every checkpoint reached read `done`.
+        # Converted here, as `migrate_ready_stage` converts a live file, so the
+        # restore reads as the file did when it was made. Never for a current
+        # file: there, `ready` is a state somebody is about to finish.
+        if export_version(payload) < 16:
+            connection.execute(STORE_READY_AS_DONE)
         connection.execute("PRAGMA foreign_keys = ON")

@@ -1,6 +1,80 @@
 {
   "releases": [
     {
+      "version": "2026.12.4",
+      "date": "2026-12-20",
+      "changes": [
+        {
+          "title": "Home and Plan agree with the Sprint page",
+          "text": "In the new view, a task on Home opens the new Sprint page; on the day a new sprint starts, Home shows that one; unfinished platform and unplanned work stays in its own section when you start the next sprint; and the Plan's person filter counts a deliverable named in any column."
+        },
+        {
+          "title": "Why a date moved is kept with its cause",
+          "text": "The new view asks for a cause when a committed date moves; it is now kept, shown in the project's slip history, and a project that keeps slipping for the same one is listed on Home. A move you undo does not count."
+        },
+        {
+          "title": "Safer saves in the new view",
+          "text": "If somebody moves a date while you have it open, the new view now says so and saves nothing, instead of writing over theirs; the same goes for Undo. A deliverable or checkpoint you remove and bring back is the same one, still linked from its sprint rows."
+        },
+        {
+          "title": "Link a task that is already there",
+          "text": "On the new view's Sprint page, press the grey \"extra\" tag in front of a task to pick the deliverable it serves; it moves under that project. Press a blue D- tag to pick another, or to make the task extra work again."
+        },
+        {
+          "title": "Plan a sprint from the keyboard, and remove what you added",
+          "text": "On the new view's Sprint page, Enter on a task goes into its subtasks and Enter again starts the next one; Enter on an empty one moves on to PIC, SP and Status. Shift+Enter starts the next task, the arrows move up and down. Every task and subtask has a cross to remove it, or press Backspace once it is empty; Undo brings it back. Removing a task takes it out of the sprint only, never out of the project's plan."
+        },
+        {
+          "title": "Name someone in Notes",
+          "text": "In the new view, type @ in a project's Notes to pick a teammate; the name is drawn as a chip. It is only a name in the note: nobody is notified."
+        },
+        {
+          "title": "A clearer Plan page",
+          "text": "In the new view, Timeline, Board and Map are three large tabs that each say what they show. The filters fold behind one Filter button; what is switched on stays listed beside it, with how many projects you are seeing."
+        },
+        {
+          "title": "Change sprint from its title",
+          "text": "In the new view, press the sprint's name at the top of the page for a list of every sprint with its dates, marked current, next or ended. It replaces the two small arrows."
+        },
+        {
+          "title": "The Sprint page in three sections, by project",
+          "text": "The new view's Sprint page now keeps the file's own sections apart: Product Work, Platform Work and Unplanned Work, always shown, so work that turns up mid-sprint has a place to go. Inside each, tasks sit under the project they serve. Subtasks are drawn under their task: tick them, rename them, or point at a row and press Subtask to add one. A task whose phase is about to end says \"at risk\" on its own tag."
+        },
+        {
+          "title": "A Sprint page in the new view",
+          "text": "Sprint in the new view's sidebar now opens a page for one sprint. Before it starts: adding a row asks which deliverable it serves, soonest phase end first, with \"No deliverable, it's extra work\" last; a Due soon panel lists phases ending before the sprint does and their deliverables no sprint plans yet, each with + Add row; capacity shows each person's available days beside their open rows. During it: days, SP done and deliverables at risk at a glance, and the phases the sprint touches. New sprint lists the last sprint's unfinished rows, all ticked, and copies the ticked ones in with their link; the last sprint's file is left as it was. Task, PIC, SP and Status edit in place; Open in editor still opens the whole file."
+        },
+        {
+          "title": "Ready to finish",
+          "text": "A project whose every checkpoint is reached now reads \"ready to finish\" instead of done. It is done once somebody says so: set Stage to done and say how it ended — finished, with a line (up to 200 characters) on what was delivered, or closed without finishing, with a cause and a sentence. Projects already complete stay done."
+        },
+        {
+          "title": "Undo in a table with a Total row",
+          "text": "Ctrl+Z takes back a table cell edit after you have clicked into another cell or block. Before, an edit in any table with a Total row could no longer be taken back once you moved on and the sum was saved."
+        },
+        {
+          "title": "Typing in a cell straight after a paragraph",
+          "text": "Click from a paragraph you have just edited into a table cell and start typing: what you type now stays in the cell and is saved. Before, the cell could close under you, so the typing never reached the file."
+        },
+        {
+          "title": "One Ctrl+Z, one edit",
+          "text": "Editing a paragraph and then typing in a table cell are two edits to take back, one Ctrl+Z each. Before, a single Ctrl+Z could take back both."
+        },
+        {
+          "title": "Project details save when you move quickly between them",
+          "text": "Typing in one project field and clicking straight into the next could lose one of the edits, usually Owner, Velocity or Notes. Every field you leave now saves, and the page catches up once you click outside the fields."
+        },
+        {
+          "title": "Finished projects archive themselves",
+          "text": "In the new view's project list, a project moves from Completed into Archive two weeks after somebody marks it finished or closes it. Projects done before this release count from their last checkpoint. Archive opens with one click and nothing about the project changes."
+        },
+        {
+          "title": "Notes beside the project",
+          "text": "In the new view, a project's Notes sit in a panel on the right, in view while you read its plan, so what the next person should know is not at the bottom of the page. Same notes as before; nothing moved or changed in them."
+        }
+      ]
+    },
+    {
       "version": "2026.12.3",
       "date": "2026-12-13",
       "changes": [

@@ -115,6 +115,30 @@ from app.validation import (
     FOLLOWED_MARK,
     uncommit_needs_reason,
     DATED_FIELDS,
+    end_problem,
+    end_on_write,
+    end_writes,
+    carry_row,
+    carry_table,
+    cell_lines,
+    deliverable_choices,
+    deliverable_groups,
+    due_soon,
+    link_split,
+    phase_due,
+    rows_into_table,
+    sprint_capacity,
+    sprint_day,
+    sprint_goal,
+    sprint_mode,
+    sprint_rows,
+    sprint_sections,
+    subtasks,
+    touched_phases,
+    SPRINT_PIC_COLUMNS,
+    SPRINT_POINTS_COLUMNS,
+    SPRINT_PRIORITY_COLUMNS,
+    SPRINT_TASK_COLUMNS,
 )
 
 # At import rather than in `lifespan`, so anything reading the environment during
@@ -971,10 +995,18 @@ class ProjectPatch(BaseModel):
     kind: str | None = None
     owner: str | None = None
     notes: str | None = None
+    # How the project ended, amendment 18. Sent with `stage: 'done'`: 'finished'
+    # with `end_note` (what was delivered), or 'closed' with `end_cause` and
+    # `end_note`. Missing words are a 422 `needs_end_note`; leaving `done`
+    # clears all three.
+    end_kind: str | None = None
+    end_note: str | None = None
+    end_cause: str | None = None
     expect: Expectation = None
     # Why, when this write moves a committed date or takes the project back to
     # an idea. Required then, ignored by nothing: amendment 15.
     reason: str | None = None
+    cause: str | None = None
 
 
 class TrackInsert(BaseModel):
@@ -1017,6 +1049,7 @@ class PhasePatch(BaseModel):
     delivered_on: str | None = None
     expect: Expectation = None
     reason: str | None = None
+    cause: str | None = None
 
 
 class ShiftItem(BaseModel):
@@ -1050,10 +1083,12 @@ class ShiftIn(BaseModel):
     # Undo, which sends no `follows` -- `reason` is required (amendment 15).
     follows: int | None = None
     reason: str | None = None
+    cause: str | None = None
 
 
 class Rebaseline(BaseModel):
     reason: str = ""
+    cause: str = ""
 
 
 class DeliverableIn(BaseModel):
@@ -1092,6 +1127,7 @@ class MilestonePatch(BaseModel):
     achieved_on: str | None = None
     expect: Expectation = None
     reason: str | None = None
+    cause: str | None = None
 
 
 class QuarterGoalPatch(BaseModel):
@@ -1111,11 +1147,25 @@ class DependencyIn(BaseModel):
     successor_project_id: int
 
 
+class CarryIn(BaseModel):
+    # One unfinished row of the sprint being carried from, by where it sits and
+    # the task it believes is there -- a position alone would copy whatever row
+    # moved into that place since the dialog was drawn.
+    block: int
+    row: int
+    task: str = ""
+
+
 class SprintIn(BaseModel):
     # The fortnight the file is for. Its number is **not** here: the server
     # derives it from what is already on disk, so nothing a request says can
     # name a path. Empty means the fortnight containing today.
     start: str = ""
+    # PROMPT.md amendment 19: rows of an earlier sprint to copy into the new
+    # file. Both empty is the old behaviour exactly. The earlier file is read,
+    # never written.
+    carry_from: int | None = None
+    carry: list[CarryIn] = []
 
 
 class SprintSave(BaseModel):
@@ -1350,6 +1400,23 @@ def clean_reason(value):
     return text
 
 
+CAUSE_MAX_LENGTH = 60
+
+
+def clean_cause(value):
+    """The cause picked beside a reason: a word or two, spelled as the list spells it.
+
+    Amendment 17. Kept when it is given. A missing one is not refused yet: the
+    classic page does not ask for it, and it reads "no cause recorded".
+    """
+    text = " ".join(str(value or "").split())
+    if len(text) > CAUSE_MAX_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Keep the cause under {CAUSE_MAX_LENGTH} characters -- the sentence says the rest.")
+    return next((one for one in db.list_causes() if one.lower() == text.lower()), text) if text else ""
+
+
 def require_reason(fields, reason):
     """Refuse a write that moves a committed date without saying why.
 
@@ -1371,13 +1438,37 @@ def require_reason(fields, reason):
         )
 
 
+def require_end_words(project, fields):
+    """Refuse a project ended without its words; then settle the end fields.
+
+    **Non-negotiable 2's fourth refusal**, added by amendment 18. It refuses a
+    write that is missing a sentence, never one whose ending is a judgement --
+    any summary at all is accepted. `needs_end_note` is the code a page keys on.
+    The check itself is `validation.end_problem`; this only carries it to HTTP
+    and folds `validation.end_writes` back into `fields`, which trims the note,
+    clears a cause a finish does not carry, and clears all three when the write
+    takes the project out of `done`.
+    """
+    problem = end_problem(project, fields)
+    if problem:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "needs_end_note", "message": problem},
+        )
+    writes = end_writes(project, fields)
+    for field in ("end_kind", "end_note", "end_cause"):
+        fields.pop(field, None)
+    fields.update(writes)
+    fields.update(end_on_write(project, fields, date.today()))
+
+
 def moves_a_date(entity, before, fields):
     """Does this write change any of the entity's date-bearing fields?"""
     return any(field in fields and not same_stored_value(before.get(field), fields[field])
                for field in DATED_FIELDS.get(entity, ()))
 
 
-def fill_empty_baselines(project_id, author="", reason=""):
+def fill_empty_baselines(project_id, author="", reason="", cause=""):
     """Record the promise for every dated row of a project that has none yet.
 
     Run when a project crosses the commit line in either direction -- see
@@ -1388,7 +1479,7 @@ def fill_empty_baselines(project_id, author="", reason=""):
     rows += [("milestone", one) for one in db.list_milestones(project_id)]
     baselines = [(kind, row["id"], baseline_of(kind, row)) for kind, row in rows
                  if not has_baseline(kind, row) and any(baseline_of(kind, row).values())]
-    return db.set_baselines(project_id, baselines, author=author, reason=reason)
+    return db.set_baselines(project_id, baselines, author=author, reason=reason, cause=cause)
 
 
 def followed_reason(project_id, phase_id):
@@ -1692,6 +1783,11 @@ def with_milestone_tally(projects, milestones):
         reached, total = milestone_tally(milestones, project["id"])
         project["milestones_reached"] = reached
         project["milestones_total"] = total
+        # The latest day a checkpoint was reached: the day a project done before
+        # amendment 18, with no `end_on`, is read as ended, for the list's Archive.
+        project["last_reached_on"] = max(
+            (m.get("achieved_on") or "" for m in milestones.get(project["id"], [])
+             if m["achieved"]), default="")
     return projects
 
 
@@ -1724,11 +1820,11 @@ def read_projects():
     It rides on the list rather than the single-project payload because the
     point of it is comparing projects before opening one.
 
-    Finished work is re-sorted to the bottom here rather than in `db`, because
-    only the ladder knows a project is finished: `db.list_projects` can sort on
-    the stored stage, which now says 'done' only for a manual close. A project
-    whose every phase is done is done too, and it should not sit in the middle
-    of the picker among work in flight.
+    Finished work is re-sorted to the bottom here rather than in `db`, which
+    sorts on the stored stage too. Since amendment 18 only the stored stage reads
+    `done`, so the two agree; a project reading `ready` -- every checkpoint
+    reached, nobody has finished it yet -- stays among the work in flight,
+    because finishing it is still a thing somebody has to do.
     """
     phases = db.phases_by_project()
     deliverables = db.deliverables_by_project()
@@ -1747,6 +1843,9 @@ def read_projects():
 
 @app.post("/api/projects", status_code=201)
 def add_project(request: Request, body: ProjectIn):
+    # Done is reached by a write that says how (amendment 18), and this one has no
+    # words to carry: made first, then finished or closed.
+    require_end_words({}, {"stage": body.stage})
     project = db.create_project(
         author=signed_in_name(request),
         name=body.name,
@@ -2451,12 +2550,17 @@ def add_sprint(body: SprintIn):
             detail=f"No sprint template at {SPRINT_TEMPLATE}.",
         )
 
+    text = fill_sprint_heading(template, number, window)
+    carried = 0
+    if body.carry_from is not None and body.carry:
+        text, carried = carried_into(text, body.carry_from, body.carry)
+
     os.makedirs(SPRINTS_DIR, exist_ok=True)
     try:
         # "x" rather than a prior existence check: the guard and the write are
         # then the same operation, so nothing can slip in between them.
         with open(path, "x", encoding="utf-8", newline="") as handle:
-            handle.write(fill_sprint_heading(template, number, window))
+            handle.write(text)
     except FileExistsError:
         raise HTTPException(
             status_code=409,
@@ -2471,6 +2575,7 @@ def add_sprint(body: SprintIn):
         "name": name,
         "path": f"{os.path.basename(SPRINTS_DIR)}/{name}",
         "window": window,
+        "carried": carried,
     }
 
 
@@ -2873,6 +2978,8 @@ def row_people(row, head, person_columns, status_at, section, handles):
         {"handle": handle, "role": role, "task": task, "section": section,
          "status": status, "state": state, "points": points, "priority": priority,
          "task_col": task_col, "status_col": status_at,
+         # Every deliverable the row names, in whichever cell: what "works on" reads.
+         "refs": sorted({one_id for (kind, one_id), _ in row_references(row) if kind == "D"}),
          "others": [{"handle": other, "role": other_role}
                     for other, other_role in seen.items()
                     if other != handle and other_role]}
@@ -2956,6 +3063,9 @@ def sprint_task_people(text, handles):
                               "state": task_state(status), "points": "",
                               "priority": "", "others": [],
                               "task_col": -1, "status_col": -1, "head": None,
+                              "refs": sorted({number for kind, number in
+                                              (_ref_key(ref) for ref in DELIVERABLE_REF.finditer(body))
+                                              if kind == "D"}),
                               "block": at, "row": None})
     return found
 
@@ -3519,6 +3629,15 @@ def build_review(year, subject, today=None):
                     "undated": work["undated"]},
     }
 
+    def closed_apart(rows):
+        # Amendment 18: a project closed without finishing is never delivered
+        # (`validation.project_delivery`) and is listed apart with its cause.
+        # Planning accuracy per quarter (amendment 17) is not built yet; when it
+        # is, a closed project must not count toward it either.
+        return [{"id": one["id"], "name": one["name"], "owner": one["owner"],
+                 "end_cause": one["end_cause"], "end_note": one["end_note"]}
+                for one in rows if one["closed"]]
+
     if (subject or REVIEW_SUBJECT_TEAM).lower() == REVIEW_SUBJECT_TEAM:
         delivered = [one for one in in_year if one["delivered"]]
         kinds = {}
@@ -3549,6 +3668,7 @@ def build_review(year, subject, today=None):
                           "no_day": sum(1 for one in delivered if not one["delivered_on"]),
                           **delivery_tally([{"late": one["delivered_late"]}
                                             for one in delivered])},
+            "closed": closed_apart(in_year),
             "phases": {**delivery_tally(phase_rows), "list": phase_rows},
             "checkpoints": {**delivery_tally(checkpoint_rows), "list": checkpoint_rows},
             "quarter_goals": quarter_goal_tally(list(db.quarter_goals_by_period().values()), year),
@@ -3576,6 +3696,7 @@ def build_review(year, subject, today=None):
         "owned": {"count": len(owned), "big": sum(1 for one in owned if one["big"]),
                   "small": sum(1 for one in owned if not one["big"]),
                   "delivered": sum(1 for one in owned if one["delivered"])},
+        "closed": closed_apart(owned),
         "phases": {**delivery_tally(own_phases), "list": own_phases},
         "slips": [one for one in slips if one["project_id"] in owned_ids],
         "problems": [one for one in work["problems"] if person["handle"] in one["handles"]],
@@ -3734,6 +3855,223 @@ def read_sprint_links(number: int):
     """
     path = found_sprint(number)
     return resolved_links(read_sprint_file(path))
+
+
+# --- the Sprint page (PROMPT.md amendment 19) ----------------------------------
+#
+# The calm front end's Sprint page reads one file and the plan, and the rules it
+# draws are `validation.py`'s: which rows are linked, what is almost due, what is
+# at risk, whose days are free. This is assembly only. Nothing here is stored,
+# and the one write it adds -- copying unfinished rows into a new file -- reads
+# the earlier file and never writes to it.
+
+
+def sprint_page_tables(text):
+    """Every table of a sprint file, in the shape `validation.sprint_rows` reads.
+
+    Each row's deliverable references (`D` only: a checkpoint reference does not
+    make a row linked), the first line of its task cell with references taken
+    out, the lines under it, and whether a reference sits in the task cell at
+    all -- a copy moves one parked elsewhere into it.
+    """
+    tables = []
+    for one in review_tables(text):
+        table = one["table"]
+        task_at = next((at for at, name in enumerate(one["head"]) if name in SPRINT_TASK_COLUMNS), 0)
+        refs, labels, in_task, under = [], [], [], []
+        for row in table["rows"]:
+            ids = []
+            for (kind, one_id), _ in row_references(row):
+                if kind == "D" and one_id not in ids:
+                    ids.append(one_id)
+            refs.append(ids)
+            cell = row[task_at] if task_at < len(row) else ""
+            labels.append(" ".join(DELIVERABLE_REF.sub("", cell_lines(cell)[0]).split()))
+            under.append([{**one, "refs": [f"{kind}-{number}" for kind, number in
+                                           (_ref_key(found) for found in DELIVERABLE_REF.finditer(one["text"]))],
+                           "text": " ".join(DELIVERABLE_REF.sub("", one["text"]).split())}
+                          for one in subtasks(cell)])
+            in_task.append(any(_ref_key(found)[0] == "D" for found in DELIVERABLE_REF.finditer(cell)))
+        tables.append({"block": one["block"], "head": one["head"], "head_raw": list(table["head"]),
+                       "section": one["section"],
+                       "rows": table["rows"], "total": one["total"], "refs": refs,
+                       "labels": labels, "subtasks": under, "ref_in_task": in_task})
+    return tables
+
+
+def planned_deliverables():
+    """Every deliverable some row or line of some sprint file references."""
+    found = set()
+    for _, name in sprint_files(SPRINTS_DIR):
+        try:
+            text = read_sprint_file(os.path.join(SPRINTS_DIR, name))
+        except (OSError, UnicodeDecodeError):
+            continue
+        found.update(one["id"] for one in sprint_task_refs(text) if one["kind"] == "D")
+    return found
+
+
+def task_positions(head):
+    """Where a task table's columns are, by their matched names. -1 where absent."""
+    def at(names):
+        return next((index for index, name in enumerate(head) if name in names), -1)
+    return {"task": at(SPRINT_TASK_COLUMNS), "pic": at(SPRINT_PIC_COLUMNS),
+            "sp": at(SPRINT_POINTS_COLUMNS), "priority": at(SPRINT_PRIORITY_COLUMNS),
+            "status": at(("status",))}
+
+
+def first_task_table(text):
+    """The file's first table with a task, PIC, SP and Status column, and its positions.
+
+    Where a carried row and a row added from the Due soon panel land. A column
+    is matched by name, never by the heading above the table. None if there is
+    no such table.
+    """
+    for one in review_tables(text):
+        positions = task_positions(one["head"])
+        if min(positions["task"], positions["pic"], positions["sp"], positions["status"]) >= 0:
+            return one, positions
+    return None
+
+
+def carried_into(text, number, picked):
+    """`text` with the picked unfinished rows of sprint `number` copied into it.
+
+    A row lands under the heading it had (`validation.carry_table`), or in the
+    new file's first task table -- one with a task, PIC, SP and Status column --
+    where there is none, filling the template's blank rows first. Each picked row
+    must still be where the dialog saw it, with the same task, and not done; any
+    that is not refuses the whole create (409) rather than copying the wrong
+    row. **The earlier file is only read.**
+    """
+    source = read_sprint_file(found_sprint(number))
+    tables = sprint_page_tables(source)
+    rows = sprint_rows(tables)
+    by_place = {(row["block"], row["row"]): row for row in rows}
+    in_task = {(table["block"], at): flag for table in tables
+               for at, flag in enumerate(table["ref_in_task"])}
+    shape = {table["block"]: {"heading": table["section"], "positions": task_positions(table["head"])}
+             for table in tables}
+    copies = []
+    for one in picked:
+        row = by_place.get((one.block, one.row))
+        if row is None or (one.task and row["task"] != one.task.strip()):
+            raise HTTPException(status_code=409, detail=(
+                f"Sprint {number} changed since its rows were listed. Nothing was created."))
+        if row["state"] == "done":
+            raise HTTPException(status_code=409, detail=(
+                f"“{row['task']}” is done in sprint {number} now. Nothing was created."))
+        copies.append((shape[one.block], carry_row(row, in_task.get((one.block, one.row), False))))
+
+    targets = [{"heading": one["section"], "positions": task_positions(one["head"]), "table": one}
+               for one in review_tables(text)]
+    first = first_task_table(text)
+    landing, homeless = {}, []
+    for source, copy in copies:
+        target = carry_table(source, targets)
+        if target is None and first:
+            target = {"positions": first[1], "table": first[0]}
+        if target is None:
+            homeless.append(copy)
+            continue
+        landing.setdefault(target["table"]["block"], (target, []))[1].append(copy)
+    # One block replaced by one block each time, so no other block's place moves.
+    for index, (target, rows_for) in landing.items():
+        blocks = split_blocks(text)
+        table = rows_into_table(target["table"]["table"], target["positions"], rows_for)
+        text, _ = splice_blocks(text, index, [blocks[index]["raw"]],
+                                [{"raw": serialise_table(table), "gap": blocks[index]["gap"]}])
+    if not homeless:
+        return text, len(copies)
+
+    # A template with no task table: the rows go in one of their own at the end.
+    table = rows_into_table({"head": ["Task", "PIC", "SP", "Priority", "Status"], "align": [], "rows": []},
+                            {"task": 0, "pic": 1, "sp": 2, "priority": 3, "status": 4}, homeless)
+    ending = "" if text.endswith("\n") else "\n"
+    return f"{text}{ending}\n{serialise_table(table)}\n", len(copies)
+
+
+@app.get("/api/sprints/{number}/page")
+def read_sprint_page(number: int):
+    """The Sprint page's whole read: one file's rows, and the plan around them.
+
+    Derived on read and stored nowhere, the `/api/late` genus. `mode` is today
+    against the file's own dates. `carry` is this file's unfinished rows, which
+    the New sprint dialog offers when this is the latest file.
+    """
+    path = found_sprint(number)
+    text = read_sprint_file(path)
+    today = date.today()
+    window = sprint_window_from_heading(text.partition("\n")[0])
+    tables = sprint_page_tables(text)
+    rows = sprint_rows(tables)
+    first = first_task_table(text)
+
+    projects = {one["id"]: one for one in db.list_projects()}
+    live = {pid for pid, one in projects.items() if one.get("stage") not in (STAGE_IDEA, STAGE_DONE)}
+    phases = {}
+    for one in db.list_all_phases():
+        phases[one["id"]] = {
+            "id": one["id"], "name": one["name"], "project_id": one["project_id"],
+            "project_name": projects.get(one["project_id"], {}).get("name", ""),
+            "status": one.get("status", ""), "start": as_optional_date(one.get("start_date")),
+            "due": phase_due(one), "slip": phase_variance(one)["slip"],
+        }
+    deliverables = []
+    for one in deliverable_index().values():
+        phase = phases.get(one["phase_id"], {})
+        deliverables.append({**one, "done": bool(one["done"]), "phase_name": phase.get("name", ""),
+                             "project_name": phase.get("project_name", "")})
+    milestones = [{**one, "achieved": bool(one["achieved"]),
+                   "project_name": projects.get(one["project_id"], {}).get("name", "")}
+                  for rows_of in db.milestones_by_project().values() for one in rows_of
+                  if one["project_id"] in live]
+    planned = planned_deliverables()
+    by_id = {one["id"]: one for one in deliverables}
+    info = {one["id"]: {"name": one["name"], "phase_name": one["phase_name"],
+                        "project_id": one["project_id"],
+                        "due": phases.get(one["phase_id"], {}).get("due")}
+            for one in deliverables}
+    groups = deliverable_groups(rows, info, window or {"end": today})
+    page = {
+        "number": number, "name": os.path.basename(path), "mtime": os.path.getmtime(path),
+        "window": window, "today": today.isoformat(),
+        "goal": sprint_goal([block["raw"] for block in split_blocks(text)]),
+        "tables": [{"block": one["block"], "head": one["head_raw"], "heading": one["section"],
+                    "work": task_positions(one["head"])["pic"] >= 0,
+                    "positions": task_positions(one["head"])} for one in tables],
+        "task_table": first[0]["block"] if first else None,
+        "rows": rows,
+        "split": link_split(rows),
+        "capacity": sprint_capacity(tables, rows),
+        "choices": deliverable_choices(
+            [one for one in deliverables if one["project_id"] in live],
+            {pid: one["due"] for pid, one in phases.items()}, planned, today),
+        "carry": [row for row in rows if row["state"] != "done"],
+        "mode": None, "day": 0, "days": 0,
+        "due_soon": {"phases": [], "checkpoints": []}, "touches": [],
+        "groups": groups,
+        "sections": sprint_sections(
+            rows, [{"block": one["block"], "heading": one["section"]} for one in tables
+                   if task_positions(one["head"])["pic"] >= 0],
+            groups["groups"], {pid: one["name"] for pid, one in projects.items()}),
+    }
+    for row in page["carry"]:
+        found = info.get(row["ref"]) if row["ref"] is not None else None
+        row["due"] = found["due"].isoformat() if found and found["due"] else ""
+    if window:
+        page["mode"] = sprint_mode(window, today)
+        page["day"], page["days"] = sprint_day(window, today)
+        live_phases = [one for one in phases.values() if one["project_id"] in live]
+        page["due_soon"] = due_soon(window, live_phases,
+                                    [one for one in deliverables if one["project_id"] in live],
+                                    milestones, planned, today)
+        linked_phases = {by_id[row["ref"]]["phase_id"] for row in rows
+                         if row["ref"] is not None and row["ref"] in by_id}
+        page["touches"] = touched_phases(
+            window, [one for one in phases.values()
+                     if one["project_id"] in live or one["id"] in linked_phases], linked_phases)
+    return page
 
 
 @app.put("/api/sprints/{number}")
@@ -4289,6 +4627,7 @@ def apply_shift(request: Request, project_id: int, body: ShiftIn):
     if (not body.items or body.days == 0) and not body.order:
         return {"moved": 0, "reordered": []}
     reason = clean_reason(body.reason)
+    cause = clean_cause(body.cause)
     # Every item here is dated (an undated one is refused below), so on a
     # committed project every one of them is a promise moving.
     if body.days and body.items and is_committed(project["stage"]):
@@ -4314,7 +4653,7 @@ def apply_shift(request: Request, project_id: int, body: ShiftIn):
 
     stale = db.shift_dates(
         project_id, moves, author=signed_in_name(request), orders=orders,
-        reason=reason,
+        reason=reason, cause=cause,
         fill=lambda kind, before, after: baseline_fill(
             kind, project["stage"], before, after))
     if stale:
@@ -4342,16 +4681,23 @@ def rebaseline_project(request: Request, project_id: int, body: Rebaseline):
     """
     require_project(project_id)
     reason = clean_reason(body.reason)
+    cause = clean_cause(body.cause)
     require_reason(["baseline"], reason)
     author = signed_in_name(request)
     rows = [("phase", one) for one in db.list_phases(project_id)]
     rows += [("milestone", one) for one in db.list_milestones(project_id)]
     reset = db.set_baselines(
         project_id, [(kind, row["id"], baseline_of(kind, row)) for kind, row in rows],
-        author=author, reason=reason)
-    db.log_project_event(project_id, "baseline", "reset", author=author, reason=reason)
+        author=author, reason=reason, cause=cause)
+    db.log_project_event(project_id, "baseline", "reset", author=author, reason=reason, cause=cause)
     announce_roadmap()
     return {"reset": reset}
+
+
+@app.get("/api/causes")
+def read_causes():
+    """The causes a moved date or a close without finishing can pick (amendments 17 and 18)."""
+    return {"causes": db.list_causes()}
 
 
 @app.put("/api/projects/{project_id}")
@@ -4360,6 +4706,7 @@ def edit_project(request: Request, project_id: int, body: ProjectPatch):
     fields = body.model_dump(exclude_unset=True)
     require_unchanged(project, fields.pop("expect", None), "project")
     reason = clean_reason(fields.pop("reason", None))
+    cause = clean_cause(fields.pop("cause", None))
     if "start_date" in fields:
         fields["start_date"] = clean_date(fields["start_date"])
     # Promoting a future direction is this same edit with stage='planned': the
@@ -4373,6 +4720,7 @@ def edit_project(request: Request, project_id: int, body: ProjectPatch):
     if "stage" in fields and uncommit_needs_reason(project["stage"], fields["stage"]):
         needed.append("stage")
     require_reason(needed, reason)
+    require_end_words(project, fields)
     if "tier" in fields:
         fields["tier"] = clean_tier(fields["tier"])
     if "kind" in fields:
@@ -4380,9 +4728,9 @@ def edit_project(request: Request, project_id: int, body: ProjectPatch):
     if "owner" in fields:
         fields["owner"] = clean_owner(fields["owner"])
     author = signed_in_name(request)
-    updated = db.update_project(project_id, fields, author=author, reason=reason)
+    updated = db.update_project(project_id, fields, author=author, reason=reason, cause=cause)
     if "stage" in fields and crosses_commitment(project["stage"], fields["stage"]):
-        fill_empty_baselines(project_id, author=author, reason=reason)
+        fill_empty_baselines(project_id, author=author, reason=reason, cause=cause)
     announce_roadmap()
     return updated
 
@@ -4432,6 +4780,7 @@ def edit_phase(request: Request, phase_id: int, body: PhasePatch):
     fields = body.model_dump(exclude_unset=True)
     require_unchanged(phase, fields.pop("expect", None), "phase")
     reason = clean_reason(fields.pop("reason", None))
+    cause = clean_cause(fields.pop("cause", None))
     if "start_date" in fields:
         fields["start_date"] = clean_date(fields["start_date"])
     if "challenge" in fields:
@@ -4451,7 +4800,7 @@ def edit_phase(request: Request, phase_id: int, body: PhasePatch):
             fields["delivered_on"] = actual
     updated = with_end_date(
         db.update_phase(phase_id, fields, author=signed_in_name(request),
-                        reason=reason))
+                        reason=reason, cause=cause))
     announce_roadmap()
     return updated
 
@@ -4612,6 +4961,7 @@ def edit_milestone(request: Request, milestone_id: int, body: MilestonePatch):
     fields = body.model_dump(exclude_unset=True)
     require_unchanged(milestone, fields.pop("expect", None), "checkpoint")
     reason = clean_reason(fields.pop("reason", None))
+    cause = clean_cause(fields.pop("cause", None))
     if "target_date" in fields:
         fields["target_date"] = clean_date(fields["target_date"])
     if "achieved_on" in fields:
@@ -4627,7 +4977,7 @@ def edit_milestone(request: Request, milestone_id: int, body: MilestonePatch):
         if actual is not None:
             fields["achieved_on"] = actual
     updated = db.update_milestone(milestone_id, fields,
-                                  author=signed_in_name(request), reason=reason)
+                                  author=signed_in_name(request), reason=reason, cause=cause)
     announce_roadmap()
     return with_variance(updated)
 
@@ -5066,6 +5416,16 @@ def import_dataset(payload: dict):
 @app.get("/")
 def index():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+
+@app.get("/calm")
+def calm_index():
+    """The second front end, at its own path. Gated exactly as `/` is: the
+    middleware decides for every path it does not exempt, and this is not one."""
+    page = os.path.join(STATIC_DIR, "calm", "index.html")
+    if not os.path.isfile(page):
+        raise HTTPException(status_code=404, detail="The calm front end is not installed.")
+    return FileResponse(page)
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

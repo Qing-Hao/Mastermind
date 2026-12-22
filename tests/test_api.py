@@ -21,6 +21,13 @@ from app import auth, db, issues, main
 from app.main import app
 
 
+# The manual close as amendment 18 has it: a cause and a sentence. A bare
+# `{"stage": "done"}` is now the fourth write-time refusal.
+CLOSE_WITHOUT_FINISHING = {"stage": "done", "end_kind": "closed",
+                           "end_cause": "Priority changed",
+                           "end_note": "Dropped for the platform work."}
+
+
 @pytest.fixture
 def client(tmp_path):
     db.set_db_path(str(tmp_path / "test.db"))
@@ -1044,7 +1051,7 @@ def test_the_project_list_carries_the_ladder_through_the_whole_lifecycle(client)
     client.post(f"/api/projects/{project['id']}/layout")
     assert stages_of(client)[0] == {"Payments": "dated"}
 
-    client.put(f"/api/projects/{project['id']}", json={"stage": "done"})
+    client.put(f"/api/projects/{project['id']}", json=CLOSE_WITHOUT_FINISHING)
     assert stages_of(client)[0] == {"Payments": "done"}
 
 
@@ -1053,7 +1060,7 @@ def test_a_dated_project_reads_active_or_overdue_from_the_calendar(client):
     make_phase(client, project["id"], "Design", "2026-01-05", 4, 40)
     assert stages_of(client)[0] == {"Payments": "overdue"}
 
-    client.put(f"/api/projects/{project['id']}", json={"stage": "done"})
+    client.put(f"/api/projects/{project['id']}", json=CLOSE_WITHOUT_FINISHING)
     assert stages_of(client)[0] == {"Payments": "done"}
 
 
@@ -1085,20 +1092,27 @@ def test_finished_work_sorts_below_ideas_and_ideas_below_live_work(client):
     client.post("/api/projects", json={
         "name": "Caching", "start_date": "", "stage": "idea",
     })
-    client.put(f"/api/projects/{finished['id']}", json={"stage": "done"})
+    client.put(f"/api/projects/{finished['id']}", json=CLOSE_WITHOUT_FINISHING)
 
     assert stages_of(client)[1] == ["Payments", "Caching", "Ledger"]
 
 
-def test_a_project_finished_by_its_milestones_sorts_last_too(client):
-    """`db.list_projects` can only sort on the stored stage, which now says done
-    for a manual close alone. The list re-sorts on the ladder for this reason."""
+def test_a_project_ready_to_finish_stays_with_live_work_until_it_is_finished(client):
+    """Amendment 18: every checkpoint reached reads `ready`, and finishing it is
+    still a thing somebody has to do -- so it sorts among the work in flight
+    until it is finished, and last after."""
     make_project(client, "Payments", start="2099-01-05")
     finished = make_project(client, "Ledger", start="2026-01-05")
     make_phase(client, finished["id"], "Design", "2026-01-05", 4, 40)
     reached = created(db.create_milestone(finished["id"], "Launch"))
     db.update_milestone(reached["id"], {"achieved": True})
 
+    listed, order = stages_of(client)
+    assert listed["Ledger"] == "ready"
+    assert order == ["Ledger", "Payments"]
+
+    client.put(f"/api/projects/{finished['id']}", json={
+        "stage": "done", "end_kind": "finished", "end_note": "Ledger live."})
     listed, order = stages_of(client)
     assert listed["Ledger"] == "done"
     assert order == ["Payments", "Ledger"]
@@ -1416,7 +1430,7 @@ def test_kind_survives_a_round_trip(client):
     })
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 15
+    assert exported["version"] == 16
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
     assert client.post("/api/import", json=exported).status_code == 200
@@ -1519,7 +1533,7 @@ def test_owner_and_challenge_survive_a_round_trip(client):
     client.put(f"/api/phases/{phase['id']}", json={"challenge": "Keys late"})
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 15
+    assert exported["version"] == 16
     assert exported["projects"][0]["owner"] == "Aisha Rahman"
     assert exported["phases"][0]["challenge"] == "Keys late"
 
@@ -1840,7 +1854,7 @@ def test_planned_sorts_between_live_work_and_ideas(client):
         "name": "Telemetry", "start_date": "", "stage": "idea",
     })
     finished = make_project(client, "Ledger", start="2026-01-05")
-    client.put(f"/api/projects/{finished['id']}", json={"stage": "done"})
+    client.put(f"/api/projects/{finished['id']}", json=CLOSE_WITHOUT_FINISHING)
 
     assert [project["name"] for project in client.get("/api/projects").json()] \
         == ["Payments", "Caching", "Telemetry", "Ledger"]
@@ -2106,7 +2120,7 @@ def test_quarter_goals_survive_the_export_round_trip(client):
         "goal": "One platform.", "target": "Released.", "achieved": True,
     })
     export = client.get("/api/export").json()
-    assert export["version"] == 15
+    assert export["version"] == 16
     assert export["quarter_goals"][0]["period"] == "2026-Q3"
 
     assert client.post("/api/import", json=export).status_code == 200
@@ -2176,7 +2190,7 @@ def test_stage_track_and_department_survive_a_round_trip(client):
     make_direction(client, "Build caching", track="Developer experience")
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 15
+    assert exported["version"] == 16
 
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
@@ -2226,7 +2240,7 @@ def test_a_version_9_export_imports_and_drops_its_drafting_flag(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 15
+    assert exported["version"] == 16
     assert "draft_complete" not in exported["projects"][0]
     assert exported["milestones"] == []
     # A plan that was flagged drafted arrives with nothing to aim at, so the
@@ -2309,7 +2323,7 @@ def test_a_version_4_export_imports_with_every_deliverable_ongoing(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 15
+    assert exported["version"] == 16
     # Even under a phase marked done -- the tick is the user's to set, and a
     # phase status is not evidence about any particular deliverable.
     assert exported["deliverables"][0]["done"] == 0
@@ -4599,7 +4613,7 @@ def test_ticking_the_last_milestone_through_the_route_finishes_the_project(clien
     assert stages_of(client)[0]["Payments"] == "overdue"
 
     client.put(f"/api/milestones/{launch['id']}", json={"achieved": True})
-    assert stages_of(client)[0]["Payments"] == "done"
+    assert stages_of(client)[0]["Payments"] == "ready"
 
     # Untick one and the project is unfinished again -- nothing latches.
     client.put(f"/api/milestones/{launch['id']}", json={"achieved": False})
@@ -4608,13 +4622,14 @@ def test_ticking_the_last_milestone_through_the_route_finishes_the_project(clien
     # And deleting the only unreached one finishes it, which is the same rule
     # read the other way: what is left to aim at is all that counts.
     client.delete(f"/api/milestones/{launch['id']}")
-    assert stages_of(client)[0]["Payments"] == "done"
+    assert stages_of(client)[0]["Payments"] == "ready"
 
 
 def test_the_graph_carries_the_milestone_tally_the_map_colours_from(client):
-    """The map's green splits `done` into delivered and merely closed. The ladder
-    derives `done` from checkpoints, so the split reads checkpoints too -- reading
-    the phase tally would be wrong in both directions."""
+    """The map's colour reads the checkpoint tally. The ladder derives `ready`
+    (it was `done` before amendment 18) from checkpoints, so the tally reads
+    checkpoints too -- reading the phase tally would be wrong in both
+    directions."""
     project = make_project(client, start="2026-01-05")
     make_phase(client, project["id"], "Design", "2026-01-05", 4, 40)
     beta = client.post(f"/api/projects/{project['id']}/milestones",
@@ -4627,7 +4642,7 @@ def test_the_graph_carries_the_milestone_tally_the_map_colours_from(client):
     client.put(f"/api/milestones/{beta['id']}", json={"achieved": True})
     node = client.get("/api/graph").json()["projects"][0]
     assert (node["milestones_reached"], node["milestones_total"]) == (1, 1)
-    assert node["derived_stage"] == "done"
+    assert node["derived_stage"] == "ready"
     # The phase is still open, and the node is still green -- reaching what the
     # plan aimed at is the delivery, not the phase bookkeeping under it.
     assert (node["phases_done"], node["phases_total"]) == (0, 1)
@@ -4678,7 +4693,7 @@ def test_a_manual_close_carries_no_milestones_to_earn_the_green(client):
     """The case the split exists for: closed without finishing stays grey."""
     project = make_project(client, start="2026-01-05")
     make_phase(client, project["id"], "Design", "2026-01-05", 4, 40)
-    client.put(f"/api/projects/{project['id']}", json={"stage": "done"})
+    client.put(f"/api/projects/{project['id']}", json=CLOSE_WITHOUT_FINISHING)
 
     node = client.get("/api/graph").json()["projects"][0]
     assert node["derived_stage"] == "done"
@@ -6204,6 +6219,16 @@ def test_mine_carries_the_rows_points_priority_and_partners(client, realm, sprin
     assert rows["Map legend"]["others"] == [{"handle": "bernard", "role": "pic"}]
 
 
+def test_mine_names_the_deliverables_a_row_serves_in_whichever_cell(client, realm, sprints):
+    client.put("/api/sso", json={"issuer": STUB_ISSUER, "client_id": "mastermind",
+                                 "identity_claim": "preferred_username",
+                                 "allowlist": "qinghao", "mode": "allowlist"})
+    write_sprint(sprints, "01.md", "# Sprint 1 \u00b7 2026-08-03 \u2192 2026-08-17\n\n"
+                 "| Task | PIC | Remarks |\n|---|---|---|\n| Auth [#D-7] | @QingHao | after D-4, [#M-2] |\n"
+                 "| Plain | @QingHao | |\n\n- [ ] @QingHao ships D-9\n")
+    assert [row["refs"] for row in client.get("/api/mine?handle=qinghao").json()["rows"]] == [[4, 7], [], [9]]
+
+
 def test_the_capacity_and_carry_over_tables_are_not_read_as_work(client, realm, sprints):
     """Neither has a PIC column, and that is exactly the test -- both name
     people and neither assigns anything."""
@@ -7278,7 +7303,7 @@ def test_promises_and_deliveries_survive_a_round_trip(client):
     client.put(f"/api/phases/{phase['id']}", json={
         "status": "done", "delivered_on": "2026-01-15", "reason": "Finished on the 15th"})
     exported = client.get("/api/export").json()
-    assert exported["version"] == 15
+    assert exported["version"] == 16
     assert client.post("/api/import", json=exported).status_code == 200
     back = plan_of(client, project["id"])["phases"][0]
     assert (back["baseline_end"], back["delivered_on"]) == ("2026-01-16", "2026-01-15")
@@ -7390,6 +7415,13 @@ def test_delivery_and_slips_with_their_reasons(client, sprints):
     client.put(f"/api/milestones/{gate['id']}",
                json={"achieved": True, "achieved_on": "2026-04-06",
                      "reason": "Went live on the 6th"})
+
+    # Every checkpoint reached is `ready`, not yet delivered (amendment 18).
+    review = client.get("/api/review?year=2026").json()
+    assert review["delivered"]["count"] == 0
+    assert client.put(f"/api/projects/{project['id']}", json={
+        "stage": "done", "end_kind": "finished",
+        "end_note": "Payments live."}).status_code == 200
 
     review = client.get("/api/review?year=2026").json()
     assert review["delivered"]["count"] == 1
@@ -7559,3 +7591,442 @@ def test_ticking_today_needs_no_reason_but_back_dating_does(client):
                          json={"achieved": True, "achieved_on": "2026-03-02"})
     assert refused.status_code == 422
     assert refused.json()["detail"]["fields"] == ["achieved_on"]
+
+
+# --- a project is finished by a person (PROMPT.md amendment 18) --------------
+
+
+def ready_project(client, name="Payments"):
+    """A dated project with its one checkpoint reached: reads `ready`."""
+    project = make_project(client, name, start="2026-01-05")
+    make_phase(client, project["id"], "Build", "2026-01-05", 4, 40)
+    launch = client.post(f"/api/projects/{project['id']}/milestones",
+                         json={"name": "Launch"}).json()
+    client.put(f"/api/milestones/{launch['id']}", json={"achieved": True})
+    return project
+
+
+def end_refusal(response):
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["code"] == "needs_end_note"
+    assert detail["message"]
+    return detail
+
+
+def test_marking_a_ready_project_finished_stores_what_was_delivered(client):
+    project = ready_project(client)
+    assert stages_of(client)[0]["Payments"] == "ready"
+
+    response = client.put(f"/api/projects/{project['id']}", json={
+        "stage": "done", "end_kind": "finished",
+        "end_note": "  Card payments live in all three markets.  "})
+    assert response.status_code == 200
+    stored = response.json()
+    assert (stored["stage"], stored["end_kind"], stored["end_note"], stored["end_cause"]) == (
+        "done", "finished", "Card payments live in all three markets.", "")
+    assert stages_of(client)[0]["Payments"] == "done"
+
+    # On every project payload.
+    listed = client.get("/api/projects").json()[0]
+    assert listed["end_kind"] == "finished"
+    assert plan_of(client, project["id"])["project"]["end_note"].startswith("Card")
+    portfolio = client.get("/api/portfolio").json()
+    assert portfolio["projects"][0]["end_kind"] == "finished"
+
+    # Logged like any other field.
+    rows = client.get(f"/api/versions/project/{project['id']}").json()["rows"]
+    assert {"stage", "end_kind", "end_note"} <= {row["field"] for row in rows}
+
+
+def test_closing_without_finishing_needs_a_cause_and_a_sentence(client):
+    project = make_project(client)
+    response = client.put(f"/api/projects/{project['id']}", json=CLOSE_WITHOUT_FINISHING)
+    assert response.status_code == 200
+    stored = response.json()
+    assert (stored["stage"], stored["end_kind"], stored["end_cause"]) == (
+        "done", "closed", "Priority changed")
+    assert stored["end_note"] == "Dropped for the platform work."
+
+
+def test_ending_a_project_records_the_day_and_reopening_clears_it(client):
+    project = make_project(client)
+    url = f"/api/projects/{project['id']}"
+    stored = client.put(url, json=CLOSE_WITHOUT_FINISHING).json()
+    assert stored["end_on"] == date.today().isoformat()
+    assert client.get("/api/projects").json()[0]["end_on"] == stored["end_on"]
+    # A day sent by the page is not a write it can make.
+    assert client.put(url, json={"end_on": "2020-01-01"}).json()["end_on"] == stored["end_on"]
+    assert client.put(url, json={"stage": "active"}).json()["end_on"] == ""
+
+
+def test_a_project_ended_without_its_words_is_refused_and_nothing_is_saved(client):
+    project = ready_project(client)
+    url = f"/api/projects/{project['id']}"
+    end_refusal(client.put(url, json={"stage": "done"}))
+    end_refusal(client.put(url, json={"stage": "done", "end_kind": "finished"}))
+    end_refusal(client.put(url, json={"stage": "done", "end_kind": "finished",
+                                      "end_note": "   "}))
+    end_refusal(client.put(url, json={"stage": "done", "end_kind": "finished",
+                                      "end_note": "x" * 201}))
+    end_refusal(client.put(url, json={"stage": "done", "end_kind": "closed",
+                                      "end_note": "Dropped"}))
+    end_refusal(client.put(url, json={"stage": "done", "end_kind": "closed",
+                                      "end_cause": "Other"}))
+    end_refusal(client.put(url, json={"stage": "done", "end_kind": "closed",
+                                      "end_cause": "Other", "end_note": "y" * 201}))
+    assert client.get(url).json()["project"]["stage"] == "active"
+    # Exactly 200 is accepted.
+    assert client.put(url, json={"stage": "done", "end_kind": "finished",
+                                 "end_note": "z" * 200}).status_code == 200
+
+
+def test_leaving_done_clears_how_it_ended(client):
+    project = make_project(client)
+    client.put(f"/api/projects/{project['id']}", json=CLOSE_WITHOUT_FINISHING)
+    reopened = client.put(f"/api/projects/{project['id']}", json={"stage": "planned"})
+    assert reopened.status_code == 200
+    stored = reopened.json()
+    assert (stored["stage"], stored["end_kind"], stored["end_note"], stored["end_cause"]) == (
+        "planned", "", "", "")
+
+
+def test_the_causes_offered_are_the_baseline_and_any_the_team_used(client):
+    project = make_project(client)
+    client.put(f"/api/projects/{project['id']}", json={
+        **CLOSE_WITHOUT_FINISHING, "end_cause": "Vendor folded"})
+    causes = client.get("/api/causes").json()["causes"]
+    assert causes[:6] == list(db.CAUSES)
+    assert causes[6:] == ["Vendor folded"]
+
+
+def test_how_a_project_ended_travels_in_the_export(client):
+    project = make_project(client)
+    client.put(f"/api/projects/{project['id']}", json=CLOSE_WITHOUT_FINISHING)
+    exported = client.get("/api/export").json()
+    assert exported["version"] == 16
+    row = exported["projects"][0]
+    assert (row["end_kind"], row["end_cause"]) == ("closed", "Priority changed")
+    # The migration marker is this file's history, not the dataset.
+    assert not any(key.startswith("migrated_") for key in exported["settings"])
+
+    assert client.post("/api/import", json=exported).status_code == 200
+    again = client.get(f"/api/projects/{project['id']}").json()["project"]
+    assert (again["stage"], again["end_kind"], again["end_note"]) == (
+        "done", "closed", "Dropped for the platform work.")
+
+
+def test_a_current_export_keeps_a_ready_project_ready(client):
+    ready_project(client)
+    exported = client.get("/api/export").json()
+    client.post("/api/import", json=exported)
+    assert stages_of(client)[0]["Payments"] == "ready"
+
+
+def test_an_old_export_restores_complete_projects_as_done(client):
+    """A pre-16 file was made when every checkpoint reached read `done`, so it
+    arrives as stored `done` with no words -- as it was shown when made."""
+    ready_project(client, "Shipped")
+    open_one = make_project(client, "Open", start="2026-01-05")
+    client.post(f"/api/projects/{open_one['id']}/milestones", json={"name": "Beta"})
+    idea = client.post("/api/projects", json={"name": "Someday", "stage": "idea"}).json()
+    client.post(f"/api/projects/{idea['id']}/milestones", json={"name": "Maybe"})
+    maybe = client.get(f"/api/projects/{idea['id']}/milestones").json()[0]
+    client.put(f"/api/milestones/{maybe['id']}", json={"achieved": True})
+    exported = client.get("/api/export").json()
+    exported["version"] = 15
+    for row in exported["projects"]:
+        for field in ("end_kind", "end_note", "end_cause"):
+            row.pop(field)
+    # Importing must not write the marker either way.
+    exported["settings"]["migrated_ready_stage"] = 0
+
+    assert client.post("/api/import", json=exported).status_code == 200
+    listed = {row["name"]: row for row in client.get("/api/projects").json()}
+    assert (listed["Shipped"]["stage"], listed["Shipped"]["end_kind"]) == ("done", "")
+    assert listed["Shipped"]["derived_stage"] == "done"
+    assert listed["Open"]["stage"] == "active"
+    assert listed["Someday"]["stage"] == "idea"
+    assert db.get_settings()["migrated_ready_stage"] == 1
+
+
+def test_the_ready_stage_migration_runs_once_on_a_scratch_file(tmp_path):
+    """Proved on a scratch file, as a destructive step must be: a file from
+    before amendment 18 has its complete projects stored `done`, once."""
+    path = tmp_path / "old.db"
+    try:
+        db.set_db_path(str(path))
+        db.init_db()
+        done_one = db.create_project(name="Shipped", start_date="2026-01-05")
+        reached = db.create_milestone(done_one["id"], "Launch")
+        db.update_milestone(reached["id"], {"achieved": True})
+        unreached = db.create_project(name="Open", start_date="2026-01-05")
+        db.create_milestone(unreached["id"], "Beta")
+        empty = db.create_project(name="No checkpoints", start_date="2026-01-05")
+        idea = db.create_project(name="Idea", start_date="", stage="idea")
+        db.create_milestone(idea["id"], "Someday")
+        with db.connect() as connection:
+            connection.execute("UPDATE milestone SET achieved = 1 WHERE project_id = ?",
+                               (idea["id"],))
+            # As a file from before the amendment: never migrated.
+            connection.execute("UPDATE settings SET migrated_ready_stage = 0")
+            before_versions = connection.execute(
+                "SELECT COUNT(*) FROM item_version").fetchone()[0]
+            before_updated = connection.execute(
+                "SELECT updated_at FROM project WHERE id = ?", (done_one["id"],)).fetchone()[0]
+
+        db.init_db()
+        stages = {row["name"]: (row["stage"], row["end_kind"]) for row in db.list_projects()}
+        assert stages == {"Shipped": ("done", ""), "Open": ("active", ""),
+                          "No checkpoints": ("active", ""), "Idea": ("idea", "")}
+        assert db.get_settings()["migrated_ready_stage"] == 1
+        with db.connect() as connection:
+            # Not a person's edit: no history row, no touched timestamp.
+            assert connection.execute(
+                "SELECT COUNT(*) FROM item_version").fetchone()[0] == before_versions
+            assert connection.execute(
+                "SELECT updated_at FROM project WHERE id = ?",
+                (done_one["id"],)).fetchone()[0] == before_updated
+
+        # Once: reopen it, restart, and it stays reopened -- `ready`, not `done`.
+        db.update_project(done_one["id"], {"stage": "active"})
+        db.init_db()
+        assert db.get_project(done_one["id"])["stage"] == "active"
+    finally:
+        db.set_db_path(db.DEFAULT_DB_PATH)
+
+
+def test_a_fresh_file_marks_itself_migrated_without_changing_anything(tmp_path):
+    try:
+        db.set_db_path(str(tmp_path / "fresh.db"))
+        db.init_db()
+        assert db.get_settings()["migrated_ready_stage"] == 1
+        assert db.list_projects() == []
+    finally:
+        db.set_db_path(db.DEFAULT_DB_PATH)
+
+
+def test_the_review_never_counts_a_closed_project_as_delivered(client, sprints):
+    project, _ = review_plan(client, sprints)
+    gate = client.post(f"/api/projects/{project['id']}/milestones",
+                       json={"name": "Go-live", "target_date": "2026-03-27"}).json()
+    client.put(f"/api/milestones/{gate['id']}",
+               json={"achieved": True, "achieved_on": "2026-03-27"})
+    client.put(f"/api/projects/{project['id']}", json=CLOSE_WITHOUT_FINISHING)
+
+    review = client.get("/api/review?year=2026").json()
+    assert review["delivered"]["count"] == 0
+    assert review["closed"] == [{
+        "id": project["id"], "name": "Payments v2", "owner": "@QingHao",
+        "end_cause": "Priority changed", "end_note": "Dropped for the platform work."}]
+    mine = client.get("/api/review?year=2026&subject=QingHao").json()
+    assert mine["owned"]["delivered"] == 0
+    assert [one["id"] for one in mine["closed"]] == [project["id"]]
+
+
+def test_the_calm_front_end_is_gated_like_the_shell(client, realm):
+    sign_in(client, realm, arm=True)
+    client.cookies.clear()
+    page = client.get("/calm", follow_redirects=False)
+    assert page.status_code == 303
+    assert page.headers["location"].startswith("/auth/signin")
+
+
+def test_a_project_cannot_be_made_already_done(client):
+    refused = client.post("/api/projects", json={"name": "Born done", "stage": "done"})
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "needs_end_note"
+    assert client.get("/api/projects").json() == []
+
+
+# --- the cause of a moved date (PROMPT.md amendment 17) --------------------------
+
+
+def test_a_moved_date_keeps_its_cause_on_every_row_the_reason_lands_on(client):
+    project = make_project(client, "Search", "2027-01-04")
+    client.put(f"/api/projects/{project['id']}", json={"stage": "planned"})
+    phase = make_phase(client, project["id"], "Index", "2027-01-04", 2, 5)
+    gate = client.post(f"/api/projects/{project['id']}/milestones",
+                       json={"name": "Beta", "target_date": "2027-02-01"}).json()
+    why = {"reason": "The vendor slipped.", "cause": " waiting on  another team "}
+    assert client.put(f"/api/phases/{phase['id']}", json={"start_date": "2027-01-11", **why}).status_code == 200
+    assert client.put(f"/api/milestones/{gate['id']}", json={"target_date": "2027-02-08", **why}).status_code == 200
+    assert client.post(f"/api/projects/{project['id']}/shift", json={
+        "days": 7, "items": [{"kind": "milestone", "id": gate["id"], "expect": "2027-02-08"}], **why}).status_code == 200
+
+    def newest(entity, row_id, field):
+        return next(row for row in client.get(f"/api/versions/{entity}/{row_id}").json()["rows"]
+                    if row["field"] == field)
+    # Spelled as the list spells it, so one cause is one word.
+    assert newest("phase", phase["id"], "start_date")["cause"] == "Waiting on another team"
+    assert newest("milestone", gate["id"], "target_date")["new_value"] == "2027-02-15"
+    assert newest("milestone", gate["id"], "target_date")["cause"] == "Waiting on another team"
+    tip = client.get(f"/api/blame/phase?ids={phase['id']}").json()["blame"][str(phase["id"])]["start_date"]
+    assert tip["cause"] == "Waiting on another team"
+
+
+def test_a_missing_cause_is_not_refused_and_a_new_one_is_offered_after(client):
+    project = make_project(client, "Search", "2027-01-04")
+    client.put(f"/api/projects/{project['id']}", json={"stage": "planned"})
+    phase = make_phase(client, project["id"], "Index", "2027-01-04", 2, 5)
+    move = lambda day, **more: client.put(f"/api/phases/{phase['id']}", json={
+        "start_date": day, "reason": "Agreed.", **more}).status_code
+    assert move("2027-01-11") == 200
+    assert client.get(f"/api/versions/phase/{phase['id']}").json()["rows"][0]["cause"] == ""
+    assert move("2027-01-18", cause="Holiday freeze") == 200
+    assert client.get("/api/causes").json()["causes"][-1] == "Holiday freeze"
+    assert move("2027-01-25", cause="x" * 61) == 422
+    # Amendment 8's bound: the log never travels, and its cause with it.
+    assert "Holiday freeze" not in client.get("/api/export").text
+
+
+# --- the Sprint page (PROMPT.md amendment 19) ----------------------------------
+
+TEMPLATE_BLANK_ROW = ("|           |     |          |     | HIGH / MEDIUM / LOW "
+                      "| Not Started |                      |        |")
+
+
+def sprint_page_plan(client):
+    """A committed project with a phase due inside the sprint below, two deliverables."""
+    today = date.today()
+    project = make_project(client, "Search", (today - timedelta(days=30)).isoformat())
+    client.put(f"/api/projects/{project['id']}", json={"stage": "planned"})
+    phase = make_phase(client, project["id"], "Index", (today - timedelta(days=14)).isoformat(), 3, 5)
+    backfill = client.post(f"/api/phases/{phase['id']}/deliverables", json={"name": "Backfill"}).json()
+    reindex = client.post(f"/api/phases/{phase['id']}/deliverables", json={"name": "Reindex"}).json()
+    return project, phase, backfill, reindex
+
+
+def write_rows(client, number, rows, goal=None):
+    found = client.get(f"/api/sprints/{number}").json()
+    text = found["text"]
+    # Without its line ending: a Windows checkout has the template as CRLF.
+    for row in rows:
+        assert TEMPLATE_BLANK_ROW in text
+        text = text.replace(TEMPLATE_BLANK_ROW, row, 1)
+    if goal:
+        text = text.replace("**Sprint Goal:**", f"**Sprint Goal:** {goal}", 1)
+    text = text.replace("| @QingHao  |                |", "| @sam      | 6              |")
+    response = client.put(f"/api/sprints/{number}", json={"text": text, "mtime": found["mtime"]})
+    assert response.status_code == 200, response.text
+
+
+def test_the_sprint_page_reads_links_risk_goal_and_capacity_from_one_file(client, sprints):
+    _, _, backfill, reindex = sprint_page_plan(client)
+    sprint = start_sprint(client, (date.today() - timedelta(days=2)).isoformat())
+    write_rows(client, sprint["number"], [
+        f"| Backfill [#D-{backfill['id']}] | @sam | | 3 | HIGH | Development | | |",
+        "| Flaky test | @sam | | 2 | LOW | Done | | |",
+    ], goal="Search beta in ten teams")
+    page = client.get(f"/api/sprints/{sprint['number']}/page").json()
+    assert page["mode"] == "during" and page["goal"] == "Search beta in ten teams"
+    assert page["split"]["linked_sp"] == 3 and page["split"]["extra_sp"] == 2
+    assert [(row["task"], row["linked"]) for row in page["rows"]] == [("Backfill", True), ("Flaky test", False)]
+    group = page["groups"]["groups"][0]
+    assert group["id"] == backfill["id"] and group["at_risk"]
+    assert page["capacity"][0] == {"person": "@sam", "available": "6", "leave": "", "open": ["Backfill"]}
+    # The picker: open deliverables, the unplanned one says so.
+    assert {(one["id"], one["planned"]) for one in page["choices"]} == {(backfill["id"], True), (reindex["id"], False)}
+    assert [row["task"] for row in page["carry"]] == ["Backfill"]
+
+
+def test_due_soon_names_the_unplanned_deliverable_of_a_phase_ending_in_the_sprint(client, sprints):
+    _, phase, backfill, reindex = sprint_page_plan(client)
+    sprint = start_sprint(client, (date.today() + timedelta(days=1)).isoformat())
+    write_rows(client, sprint["number"], [f"| Backfill D-{backfill['id']} | @sam | | 3 | | | | |"])
+    page = client.get(f"/api/sprints/{sprint['number']}/page").json()
+    assert page["mode"] == "planning"
+    found = page["due_soon"]["phases"]
+    assert [one["id"] for one in found] == [phase["id"]]
+    assert found[0]["unplanned"] == [{"id": reindex["id"], "name": "Reindex"}]
+
+
+def test_the_sprint_page_answers_sections_projects_and_subtasks(client, sprints):
+    project, _, backfill, _ = sprint_page_plan(client)
+    sprint = start_sprint(client)
+    write_rows(client, sprint["number"], [
+        f"| Backfill [#D-{backfill['id']}]<br>  ☐ Dry run<br>  ☑ Index [#D-{backfill['id']}] | @sam | | 3 | | | | |"])
+    page = client.get(f"/api/sprints/{sprint['number']}/page").json()
+    assert [one["heading"].split(". ")[-1] for one in page["sections"]] == [
+        "Product Work", "Enablement / Platform Work", "Unplanned / Interrupt Work"]
+    assert [(one["id"], one["name"], one["rows"]) for one in page["sections"][0]["projects"]] == [
+        (project["id"], "Search", [0])]
+    row = page["rows"][0]
+    # The task is its first line; carrying it still copies the whole cell.
+    assert row["task"] == "Backfill" and "Dry run" in row["task_raw"]
+    assert [(one["text"], one["done"], one["refs"]) for one in row["subtasks"]] == [
+        ("Dry run", False, []), ("Index", True, [f"D-{backfill['id']}"])]
+    made = client.post("/api/sprints", json={
+        "start": "2026-08-17", "carry_from": sprint["number"],
+        "carry": [{"block": row["block"], "row": row["row"], "task": row["task"]}]}).json()
+    carried = client.get(f"/api/sprints/{made['number']}/page").json()["rows"][0]
+    assert carried["task_raw"] == row["task_raw"]
+
+
+def test_the_sprint_page_writes_nothing(client, sprints):
+    sprint_page_plan(client)
+    sprint = start_sprint(client)
+    path = sprints / sprint["name"]
+    before = path.read_bytes()
+    assert client.get(f"/api/sprints/{sprint['number']}/page").status_code == 200
+    assert path.read_bytes() == before
+
+
+def test_a_new_sprint_copies_the_ticked_unfinished_rows_and_leaves_the_old_file_alone(client, sprints):
+    _, _, backfill, reindex = sprint_page_plan(client)
+    old = start_sprint(client, "2026-08-03")
+    write_rows(client, old["number"], [
+        f"| Verify counts | @sam | | 3 | HIGH | Development | D-{backfill['id']} | |",
+        f"| Reindex [#D-{reindex['id']}] | @avery | | 1 | LOW | Not Started | | |",
+        "| Upgrade CI | @riley | | 4 | | Testing | | |",
+    ])
+    before = (sprints / old["name"]).read_bytes()
+    page = client.get(f"/api/sprints/{old['number']}/page").json()
+    picked = [{"block": row["block"], "row": row["row"], "task": row["task"]}
+              for row in page["carry"] if row["linked"]]
+    response = client.post("/api/sprints", json={"start": "2026-08-17", "carry_from": old["number"],
+                                                 "carry": picked})
+    assert response.status_code == 201, response.text
+    assert response.json()["carried"] == 2
+    assert (sprints / old["name"]).read_bytes() == before
+    new = client.get(f"/api/sprints/{response.json()['number']}/page").json()
+    assert [(row["task"], row["pic"], row["sp_raw"], row["priority"], row["status"], row["ref"])
+            for row in new["rows"]] == [
+        ("Verify counts", "@sam", "3", "HIGH", "Not Started", backfill["id"]),
+        ("Reindex", "@avery", "1", "LOW", "Not Started", reindex["id"]),
+    ]
+
+
+def test_a_carried_row_keeps_the_section_it_was_written_in(client, sprints):
+    old = start_sprint(client, "2026-08-03")
+    write_rows(client, old["number"], ["| Backfill | @sam | | 3 | HIGH | Development | | |"])
+    found = client.get(f"/api/sprints/{old['number']}").json()
+    before, heading, platform = found["text"].partition("## 4.")
+    platform = platform.replace(TEMPLATE_BLANK_ROW, "| CI runners | @riley | | 4 | LOW | Testing | | |", 1)
+    platform = platform.replace("|  |  |  |  |  |  |", "| 4 Aug | Outage | support | @jo | 3h | |", 1)
+    client.put(f"/api/sprints/{old['number']}", json={"text": before + heading + platform, "mtime": found["mtime"]})
+    carry = client.get(f"/api/sprints/{old['number']}/page").json()["carry"]
+    made = client.post("/api/sprints", json={"start": "2026-08-17", "carry_from": old["number"], "carry": [
+        {"block": row["block"], "row": row["row"], "task": row["task"]} for row in carry]}).json()
+    assert made["carried"] == 3
+    page = client.get(f"/api/sprints/{made['number']}/page").json()
+    assert [[page["rows"][at]["task"] for at in one["extra"]] for one in page["sections"]] == [
+        ["Backfill"], ["CI runners"], ["Outage"]]
+    assert next(row for row in page["rows"] if row["task"] == "CI runners")["sp_raw"] == "4"
+
+
+def test_carrying_a_row_that_moved_refuses_and_creates_nothing(client, sprints):
+    old = start_sprint(client, "2026-08-03")
+    write_rows(client, old["number"], ["| Verify counts | @sam | | 3 | | Development | | |"])
+    row = client.get(f"/api/sprints/{old['number']}/page").json()["carry"][0]
+    response = client.post("/api/sprints", json={
+        "start": "2026-08-17", "carry_from": old["number"],
+        "carry": [{"block": row["block"], "row": row["row"], "task": "Something else"}]})
+    assert response.status_code == 409
+    assert sorted(path.name for path in sprints.iterdir() if path.suffix == ".md") == [old["name"]]
+
+
+def test_a_new_sprint_without_carry_is_the_template_as_before(client, sprints):
+    created = start_sprint(client)
+    assert created["carried"] == 0
+    # Bytes, not read_text: that would turn a CRLF checkout's endings into LF.
+    assert (sprints / created["name"]).read_bytes().decode("utf-8").partition("\n")[2] == template_body()

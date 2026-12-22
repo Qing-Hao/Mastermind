@@ -5015,8 +5015,10 @@ async function runSprintCommit(index, text) {
   }
 
   // Below here the block is changing, so this is the boundary -- above it the two
-  // early returns leave the file exactly as it was.
-  pushSprintUndo();
+  // early returns leave the file exactly as it was. Pending until the split lands
+  // -- see `landSprintUndo`.
+  const entry = pushSprintUndo();
+  if (entry) entry.pending = true;
 
   let fresh;
   try {
@@ -5025,6 +5027,7 @@ async function runSprintCommit(index, text) {
       body: JSON.stringify({ text }),
     })).blocks;
   } catch (failure) {
+    if (entry) dropSprintUndo(entry);
     // Keep what was typed on screen and say why it did not take. Throwing the
     // text away because a localhost fetch failed would be the worse bug.
     sprint.editing = index;
@@ -5044,8 +5047,12 @@ async function runSprintCommit(index, text) {
   // `gap` is document structure, not block content: whatever the edit turned
   // into, what separated this block from the next one still separates them.
   if (fresh.length) fresh[fresh.length - 1].gap = original.gap;
+  // Read before the splice, while the rows on screen still line up with `blocks`.
+  const cell = openSprintCell();
+  const pre = undoBlocks(sprint.blocks);
   sprint.blocks.splice(index, 1, ...fresh);
   sprint.blocks.forEach((block, position) => { block.index = position; });
+  if (entry) landSprintUndo(entry, pre, undoBlocks(sprint.blocks));
 
   // The person may already be in the next block: the click that opened it is what
   // blurred this one, and it landed while the split was in the air. Their caret is
@@ -5058,7 +5065,38 @@ async function runSprintCommit(index, text) {
   }
 
   renderSprintDocument();
+  if (cell) reopenSprintCell(cell);
   scheduleSprintSave();
+}
+
+// **The cell the click went to, kept open across the render a commit ends with.**
+// Clicking a cell is what blurs the block, so the cell is already open when the
+// split lands -- and the render draws every cell as a view, so it took the cell
+// away and the focus with it. What was typed next went nowhere: on screen for a
+// moment, never in the grid, never in the file. The block-to-block case already
+// survives this through `sprint.editing`; a cell is not recorded in the state, so
+// it is read off the DOM and opened again where it was.
+function openSprintCell() {
+  const active = document.activeElement;
+  if (!active || !active.classList || !active.classList.contains("sprint-cell")) return null;
+  const row = active.closest(".sprint-row");
+  const at = row ? Array.prototype.indexOf.call($("sprint-document").children, row) : -1;
+  const block = state.sprint.blocks[at];
+  if (!block || !block.table) return null;
+  return {
+    block, r: Number(active.dataset.r), column: Number(active.dataset.c), caret: inlineCaret(active),
+  };
+}
+
+function reopenSprintCell(open) {
+  // By the block, not its old position: the paragraph above may have split in two.
+  const at = state.sprint.blocks.indexOf(open.block);
+  const row = $("sprint-document").children[at];
+  const view = row && row.querySelector(
+    `.sprint-cell-view[data-r="${open.r}"][data-c="${open.column}"]`);
+  if (!view) return;
+  const area = editSprintCell(view.parentElement, open.block, at, open.r, open.column);
+  if (area) setInlineCaret(area, open.caret);
 }
 
 // --- saving -----------------------------------------------------------------
@@ -5927,11 +5965,26 @@ const undoBlocks = (blocks) => blocks.map((block) => ({
   table: block.table ? copyGrid(block.table) : null,
 }));
 
+// **A summed Total cell is compared by whether it sums, never by the sum** --
+// `changedCells`'s rule, for the reason the `raw` below is skipped: the number is
+// the server's, written into the grid when a save lands. Comparing it meant that
+// leaving a cell closed the entry on the old sum, the save then wrote the new one,
+// and the entry read as a table somebody else had changed since -- so `Ctrl+Z`
+// refused it. Found by driving the real page: edit SP, click the next cell, and
+// the edit could not be taken back. Number to blank is still an edit.
 function sameUndoGrid(one, two) {
   if (!one || !two) return one === two;
   if (!sameGridShape(one, two)) return false;
+  const total = totalRow(two);
+  const sameCell = (r, column) => {
+    const value = one.rows[r][column];
+    const other = two.rows[r][column];
+    if (sameCellText(value, other)) return true;
+    return r === total && r === totalRow(one) && column > 0
+      && isTotalNumber(value) && isTotalNumber(other);
+  };
   return one.head.every((value, column) => sameCellText(value, two.head[column]))
-    && one.rows.every((row, r) => row.every((value, column) => sameCellText(value, two.rows[r][column])));
+    && one.rows.every((row, r) => row.every((_, column) => sameCell(r, column)));
 }
 
 // **A table is compared by its grid and never by its `raw`, and that is the whole
@@ -5967,11 +6020,52 @@ function pushSprintUndo() {
   if (sprint.number === null) return;
   if (sprintUndo.key !== sprint.number) clearSprintUndo(sprint.number);
   sealSprintUndo();
-  sprintUndo.done.push({ before: undoBlocks(sprint.blocks), after: null });
+  const entry = { before: undoBlocks(sprint.blocks), after: null };
+  sprintUndo.done.push(entry);
   if (sprintUndo.done.length > SPRINT_UNDO_LIMIT) sprintUndo.done.shift();
   // A redo only means something against the document an undo left behind. A fresh
   // edit is a different document, so what was undone is not coming back.
   sprintUndo.undone.length = 0;
+  return entry;
+}
+
+// **A block's commit opens its entry before the split and changes the blocks
+// after it**, and the click that blurred the block lands in between: entering a
+// cell pushed its own boundary while the split was in the air. That sealed the
+// commit's entry before anything had changed, so it was dropped as empty -- and
+// the cell's entry, opened on the pre-edit document, then took the paragraph back
+// with the cell. One `Ctrl+Z` undid two edits. Found by driving the real page.
+//
+// So a commit's entry is `pending` until its blocks land: a seal leaves it open,
+// and landing closes it on exactly the run the commit replaced, then carries that
+// run into every entry opened above it, so theirs no longer remembers the block
+// before this edit.
+function landSprintUndo(entry, pre, post) {
+  entry.pending = false;
+  const at = sprintUndo.done.indexOf(entry);
+  if (at < 0) return;
+  const { head, was, now } = undoRun(pre, post);
+  const carry = (blocks) => (blocks && blocks.length === pre.length
+    ? blocks.slice(0, head).concat(now, blocks.slice(head + was.length))
+    : blocks);
+  entry.after = carry(entry.before);
+  // The document changed length in the air, so positions no longer line up. Left
+  // open on top it seals as before; under a newer entry it can never be sealed.
+  if (entry.after === entry.before) {
+    entry.after = null;
+    if (at !== sprintUndo.done.length - 1) dropSprintUndo(entry);
+  }
+  for (const later of sprintUndo.done.slice(at + 1)) {
+    later.before = carry(later.before);
+    later.after = carry(later.after);
+  }
+}
+
+// A commit that never landed changed nothing, so its entry goes -- wherever it is
+// in the stack, because a cell may have been entered above it meanwhile.
+function dropSprintUndo(entry) {
+  const at = sprintUndo.done.indexOf(entry);
+  if (at >= 0) sprintUndo.done.splice(at, 1);
 }
 
 // Close the open entry against the document as it stands. **Every path that
@@ -5983,7 +6077,7 @@ function pushSprintUndo() {
 // `Ctrl+Z` that appears to do nothing.
 function sealSprintUndo() {
   const open = sprintUndo.done[sprintUndo.done.length - 1];
-  if (!open || open.after) return;
+  if (!open || open.after || open.pending) return;
   open.after = undoBlocks(state.sprint.blocks);
   if (sameUndoDocument(open.before, open.after)) sprintUndo.done.pop();
 }
@@ -6059,7 +6153,14 @@ function restoreSprintUndo(entry, direction) {
 // still applies -- an entry the document has moved past is dropped rather than
 // forced, and the next one down is tried, so one stale edit does not wall off the
 // rest of the stack.
-function undoSprintEdit() {
+function undoSprintEdit(waited = false) {
+  // A block still being split has no second half to go back from yet, so the
+  // press waits for it -- it is a localhost round trip, not something to retry.
+  if (sprintUndo.done.some((entry) => entry.pending)) {
+    if (!waited && sprintCommit) sprintCommit.then(() => undoSprintEdit(true));
+    else showToast("That edit is still being written. Try again in a moment.");
+    return;
+  }
   sealSprintUndo();
   let stale = 0;
   while (sprintUndo.done.length) {

@@ -794,13 +794,24 @@ def test_the_ladder_ignores_whether_a_deliverable_is_ticked():
     assert project_stage(COMMITTED, phases, unticked, OPEN, DURING) == "active"
 
 
-def test_done_is_derived_once_every_milestone_is_achieved():
-    """What the plan was aiming at has been reached, so the plan is finished."""
+def test_ready_is_derived_once_every_milestone_is_achieved():
+    """What the plan was aiming at has been reached, so the plan is ready to
+    finish -- and only a person finishing it makes it `done` (amendment 18)."""
     phases = [make_phase(1), make_phase(2)]
     reached = [milestone(1, "Private beta", achieved=1),
                milestone(2, "Launch", achieved=1)]
     assert project_stage(COMMITTED, phases, [deliverable(1, 1)], reached,
-                         AFTER) == "done"
+                         AFTER) == "ready"
+
+
+def test_only_the_stored_stage_reads_done():
+    phases = [make_phase(1)]
+    reached = [milestone(1, "Launch", achieved=1)]
+    finished = {**COMMITTED, "stage": "done", "end_kind": "finished"}
+    assert project_stage(finished, phases, [deliverable(1, 1)], reached, AFTER) == "done"
+    # A legacy close with nothing reached still reads done: the stored stage wins.
+    legacy = {**COMMITTED, "stage": "done"}
+    assert project_stage(legacy, phases, [], OPEN, AFTER) == "done"
 
 
 def test_one_unreached_milestone_keeps_a_project_off_done():
@@ -938,13 +949,14 @@ def test_a_late_checkpoint_does_not_pull_an_undated_plan_to_overdue():
 
 
 def test_every_checkpoint_reached_still_beats_a_late_one():
-    """`done` is decided above the span, so a plan that arrived cannot then be
-    re-read as late -- and an achieved checkpoint is not late anyway."""
+    """`ready` is decided above the span, where `done` was, so a plan that
+    arrived cannot then be re-read as late -- and an achieved checkpoint is not
+    late anyway."""
     phases = [make_phase(1, "Design")]
     reached = [milestone(1, "Private beta", achieved=1,
                          target_date="2026-01-10")]
     assert project_stage(COMMITTED, phases, [deliverable(1, 1)], reached,
-                         AFTER) == "done"
+                         AFTER) == "ready"
 
 
 def test_closing_every_phase_no_longer_derives_done():
@@ -2127,8 +2139,12 @@ def test_owner_matches_handle_or_display_name_however_written():
     assert not owned_by("QingHaoX", "QingHao")
 
 
+FINISHED = {"stage": "done", "end_kind": "finished"}
+LEGACY_DONE = {"stage": "done", "end_kind": ""}
+
+
 def test_delivery_is_the_last_checkpoint_reached_against_the_promise():
-    found = project_delivery([
+    found = project_delivery(FINISHED, [
         {"achieved": 1, "achieved_on": "2026-03-10", "target_date": "2026-03-01",
          "baseline_target": "2026-03-05"},
         {"achieved": 1, "achieved_on": "2026-03-14", "target_date": "2026-03-10",
@@ -2138,18 +2154,37 @@ def test_delivery_is_the_last_checkpoint_reached_against_the_promise():
 
 
 def test_without_a_promise_delivery_is_compared_with_the_plan_and_says_so():
-    found = project_delivery([{"achieved": 1, "achieved_on": "2026-03-10",
-                               "target_date": "2026-03-12", "baseline_target": ""}])
+    found = project_delivery(FINISHED, [{"achieved": 1, "achieved_on": "2026-03-10",
+                                         "target_date": "2026-03-12",
+                                         "baseline_target": ""}])
     assert (found["late"], found["against"]) == (-2, "plan")
 
 
 def test_a_project_reached_before_days_were_recorded_has_no_day_rather_than_a_guess():
-    found = project_delivery([{"achieved": 1, "achieved_on": "", "target_date": "2026-03-12"}])
+    found = project_delivery(LEGACY_DONE,
+                             [{"achieved": 1, "achieved_on": "", "target_date": "2026-03-12"}])
     assert found["delivered"] is True and found["on"] == ""
 
 
-def test_a_project_with_no_checkpoints_is_never_delivered():
-    assert project_delivery([])["delivered"] is False
+def test_a_legacy_done_with_no_checkpoints_is_never_delivered():
+    # A plain "Done" from before amendment 18 counts only on the reading the
+    # review used then -- every checkpoint reached -- so a legacy manual close
+    # is not promoted to a delivery.
+    assert project_delivery(LEGACY_DONE, [])["delivered"] is False
+
+
+REACHED_ONE = [{"achieved": 1, "achieved_on": "2026-03-10", "target_date": "2026-03-12"}]
+
+
+def test_a_ready_project_is_not_delivered_until_somebody_finishes_it():
+    ready = {"stage": "active", "end_kind": ""}
+    assert project_delivery(ready, REACHED_ONE)["delivered"] is False
+    assert project_delivery(FINISHED, REACHED_ONE)["delivered"] is True
+
+
+def test_a_project_closed_without_finishing_is_never_delivered():
+    closed = {"stage": "done", "end_kind": "closed"}
+    assert project_delivery(closed, REACHED_ONE)["delivered"] is False
 
 
 def test_which_projects_belong_to_a_year():
@@ -2279,3 +2314,334 @@ def test_only_the_next_change_can_undo_one():
                              version(2, "start_date", "B", "A", entity_id=2)]) == set()
     assert reversed_changes([version(1, "start_date", "A", "B"),
                              version(2, "target_date", "B", "A")]) == set()
+
+
+# --- how a project ends (amendment 18) --------------------------------------
+
+from app.validation import (  # noqa: E402 -- grouped with the tests that use them
+    END_NOTE_MAX,
+    end_on_write,
+    end_problem,
+    end_writes,
+)
+
+RUNNING = {"stage": "active", "end_kind": "", "end_note": "", "end_cause": ""}
+
+
+def test_ending_a_project_without_saying_how_is_refused():
+    assert end_problem(RUNNING, {"stage": "done"})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "shipped",
+                                 "end_note": "x"})
+
+
+def test_finishing_needs_a_line_on_what_was_delivered():
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "finished"})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "finished",
+                                 "end_note": "   \n "})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "finished",
+                                 "end_note": "Ledger v2 live for all teams"}) is None
+
+
+def test_the_note_is_at_most_two_hundred_characters_after_trimming():
+    assert END_NOTE_MAX == 200
+    exact = "  " + "x" * 200 + "  "
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "finished",
+                                 "end_note": exact}) is None
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "finished",
+                                 "end_note": "x" * 201})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "closed",
+                                 "end_cause": "Priority changed",
+                                 "end_note": "x" * 201})
+
+
+def test_closing_without_finishing_needs_a_cause_and_a_sentence():
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "closed",
+                                 "end_note": "Dropped for Q3"})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "closed",
+                                 "end_cause": "Priority changed"})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "closed",
+                                 "end_cause": "  ", "end_note": "Dropped"})
+    assert end_problem(RUNNING, {"stage": "done", "end_kind": "closed",
+                                 "end_cause": "Priority changed",
+                                 "end_note": "Dropped for Q3"}) is None
+
+
+def test_a_write_that_leaves_done_alone_has_nothing_to_answer():
+    legacy = {"stage": "done", "end_kind": "", "end_note": "", "end_cause": ""}
+    assert end_problem(legacy, {"name": "Renamed"}) is None
+    assert end_problem(legacy, {"stage": "done"}) is None
+    assert end_problem(RUNNING, {"stage": "planned"}) is None
+    # But changing how a done project ended is checked like ending it.
+    finished = {"stage": "done", "end_kind": "finished", "end_note": "Shipped",
+                "end_cause": ""}
+    assert end_problem(finished, {"end_note": ""})
+    assert end_problem(finished, {"end_note": "Shipped v2"}) is None
+
+
+def test_the_stored_words_are_trimmed_and_a_finish_carries_no_cause():
+    writes = end_writes(RUNNING, {"stage": "done", "end_kind": "finished",
+                                  "end_note": "  Shipped  ", "end_cause": "Other"})
+    assert writes == {"end_kind": "finished", "end_note": "Shipped", "end_cause": ""}
+    writes = end_writes(RUNNING, {"stage": "done", "end_kind": "closed",
+                                  "end_note": " Dropped ", "end_cause": " Priority changed "})
+    assert writes == {"end_kind": "closed", "end_note": "Dropped",
+                      "end_cause": "Priority changed"}
+
+
+def test_leaving_done_clears_how_it_ended():
+    closed = {"stage": "done", "end_kind": "closed", "end_note": "Dropped",
+              "end_cause": "Priority changed"}
+    assert end_writes(closed, {"stage": "active"}) == {
+        "end_kind": "", "end_note": "", "end_cause": ""}
+    # End fields sent to a project that is not ending describe nothing.
+    assert end_writes(RUNNING, {"end_kind": "finished", "end_note": "x"}) == {
+        "end_kind": "", "end_note": "", "end_cause": ""}
+    assert end_writes(RUNNING, {"name": "x"}) == {}
+
+
+def test_the_day_a_project_ended_is_written_by_ending_it_and_cleared_by_reopening():
+    today = date(2026, 12, 20)
+    assert end_on_write(RUNNING, {"stage": "done", "end_kind": "finished"}, today) == {
+        "end_on": "2026-12-20"}
+    done = dict(RUNNING, stage="done", end_kind="finished", end_note="x", end_on="2026-12-01")
+    # Rewording an ended project keeps the day it ended.
+    assert end_on_write(done, {"end_note": "y"}, today) == {}
+    assert end_on_write(done, {"stage": "done"}, today) == {}
+    # Reopening clears it; a write that never touches done says nothing.
+    assert end_on_write(done, {"stage": "active"}, today) == {"end_on": ""}
+    assert end_on_write(RUNNING, {"name": "x"}, today) == {}
+
+
+# --- the Sprint page (PROMPT.md amendment 19) ----------------------------------
+
+from app.validation import (  # noqa: E402
+    deliverable_choices,
+    deliverable_groups,
+    due_soon,
+    link_split,
+    names_person,
+    rows_into_table,
+    sprint_capacity,
+    sprint_day,
+    sprint_goal,
+    sprint_mode,
+    sprint_rows,
+    sprint_sections,
+    subtasks,
+    touched_phases,
+    carry_row,
+    carry_table,
+)
+
+SPRINT_WINDOW = {"start": "2027-01-04", "end": "2027-01-18"}
+TASK_HEAD = ["task", "pic", "reviewer", "sp", "priority", "status"]
+
+
+def task_table(rows, refs=None, block=3, head=TASK_HEAD, total=None):
+    refs = refs or [[] for _ in rows]
+    return {"block": block, "head": head, "rows": rows, "total": total, "refs": refs,
+            "labels": [row[0] for row in rows]}
+
+
+def test_sprint_mode_is_today_against_the_files_own_dates():
+    assert sprint_mode(SPRINT_WINDOW, date(2027, 1, 3)) == "planning"
+    assert sprint_mode(SPRINT_WINDOW, date(2027, 1, 4)) == "during"
+    assert sprint_mode(SPRINT_WINDOW, date(2027, 1, 17)) == "during"
+    # The handover day is the next sprint's first.
+    assert sprint_mode(SPRINT_WINDOW, date(2027, 1, 18)) == "ended"
+
+
+def test_sprint_day_counts_working_days_and_not_the_handover():
+    assert sprint_day(SPRINT_WINDOW, date(2027, 1, 1)) == (0, 10)
+    assert sprint_day(SPRINT_WINDOW, date(2027, 1, 4)) == (1, 10)
+    assert sprint_day(SPRINT_WINDOW, date(2027, 1, 11)) == (6, 10)
+    assert sprint_day(SPRINT_WINDOW, date(2027, 2, 1)) == (10, 10)
+
+
+def test_a_row_naming_a_deliverable_is_linked_any_other_is_extra_in_any_table():
+    product = task_table([["Backfill", "@sam", "", "5", "HIGH", "Development"],
+                          ["Flaky test", "@sam", "", "3", "", "Done"]],
+                         refs=[[41], []])
+    # A second table, whatever its heading says: a link is what makes a row linked.
+    platform = task_table([["CI runners", "@riley", "", "4", "", "Testing"],
+                           ["Export", "@avery", "", "2", "", "Not Started"]],
+                          refs=[[], [52]], block=7, head=["work", "pic", "reviewer", "sp", "commitment", "status"])
+    rows = sprint_rows([product, platform])
+    assert [(row["task"], row["linked"]) for row in rows] == [
+        ("Backfill", True), ("Flaky test", False), ("CI runners", False), ("Export", True)]
+    assert link_split(rows) == {"linked_sp": 7, "extra_sp": 7, "linked_rows": 2,
+                                "extra_rows": 2, "sp": 14, "sp_done": 3}
+
+
+def test_sprint_rows_skip_prompts_totals_and_tables_with_no_pic():
+    table = task_table([["", "", "", "", "HIGH / MEDIUM / LOW", "Not Started"],
+                        ["Real", "@sam", "", "2", "", ""],
+                        ["**Total**", "", "", "2", "", ""]], total=2)
+    capacity = task_table([["@sam", "6"]], head=["person", "available days"])
+    rows = sprint_rows([table, capacity])
+    assert [row["task"] for row in rows] == ["Real"]
+    assert rows[0]["not_started"] and rows[0]["state"] == "open"
+
+
+def test_choices_list_open_deliverables_by_their_phase_end_soonest_first():
+    today = date(2027, 1, 1)
+    deliverables = [
+        {"id": 1, "name": "Later", "done": False, "phase_id": 20, "sort_order": 0},
+        {"id": 2, "name": "Undated", "done": False, "phase_id": 30, "sort_order": 0},
+        {"id": 3, "name": "Soon", "done": False, "phase_id": 10, "sort_order": 1},
+        {"id": 4, "name": "Finished", "done": True, "phase_id": 10, "sort_order": 0},
+        {"id": 5, "name": "Soon first", "done": False, "phase_id": 10, "sort_order": 0},
+    ]
+    due = {10: date(2027, 1, 8), 20: date(2027, 1, 22), 30: None}
+    found = deliverable_choices(deliverables, due, {3}, today)
+    assert [one["name"] for one in found] == ["Soon first", "Soon", "Later", "Undated"]
+    assert found[0]["days"] == 7 and not found[0]["planned"]
+    assert found[1]["planned"]
+    assert found[3]["due"] == "" and found[3]["days"] is None
+
+
+def test_due_soon_lists_phases_ending_before_the_sprint_and_checkpoints_a_week_after():
+    phases = [
+        {"id": 1, "name": "Index", "status": "in_progress", "due": date(2027, 1, 8)},
+        {"id": 2, "name": "Late one", "status": "planned", "due": date(2026, 12, 20)},
+        {"id": 3, "name": "After", "status": "planned", "due": date(2027, 1, 29)},
+        {"id": 4, "name": "Closed", "status": "done", "due": date(2027, 1, 8)},
+        {"id": 5, "name": "Undated", "status": "planned", "due": None},
+    ]
+    deliverables = [
+        {"id": 41, "name": "Planned", "phase_id": 1, "done": False},
+        {"id": 44, "name": "Reindex", "phase_id": 1, "done": False},
+        {"id": 45, "name": "Ticked", "phase_id": 1, "done": True},
+    ]
+    milestones = [
+        {"id": 7, "name": "Beta", "target_date": "2027-01-22", "achieved": False},
+        {"id": 8, "name": "Too far", "target_date": "2027-01-27", "achieved": False},
+        {"id": 9, "name": "Reached", "target_date": "2027-01-10", "achieved": True},
+        {"id": 10, "name": "Before", "target_date": "2027-01-02", "achieved": False},
+    ]
+    found = due_soon(SPRINT_WINDOW, phases, deliverables, milestones, {41}, date(2027, 1, 1))
+    assert [one["name"] for one in found["phases"]] == ["Late one", "Index"]
+    index = found["phases"][1]
+    assert index["unplanned"] == [{"id": 44, "name": "Reindex"}] and index["open"] == 2
+    assert [(one["name"], one["after_end"]) for one in found["checkpoints"]] == [("Beta", 4)]
+
+
+def test_a_deliverable_is_at_risk_when_its_phase_ends_in_the_sprint_and_a_row_is_open():
+    rows = sprint_rows([task_table(
+        [["Backfill", "@jordan", "", "5", "", "Development"],
+         ["Verify", "@sam", "", "3", "", "Not Started"],
+         ["Golden", "@sam", "", "3", "", "Done"],
+         ["Later", "@avery", "", "1", "", "Not Started"],
+         ["Extra", "@riley", "", "4", "", "Testing"]],
+        refs=[[44], [44], [52], [61], []])])
+    info = {44: {"name": "Reindex", "due": date(2027, 1, 8)},
+            52: {"name": "Golden set", "due": date(2027, 1, 8)},
+            61: {"name": "UI copy", "due": date(2027, 1, 29)}}
+    found = deliverable_groups(rows, info, SPRINT_WINDOW)
+    assert [(one["id"], one["at_risk"]) for one in found["groups"]] == [(44, True), (52, False), (61, False)]
+    assert found["groups"][0]["rows"] == [0, 1] and found["groups"][0]["not_started"] == 1
+    assert found["extra"] == [4] and found["at_risk"] == 1
+
+
+def test_a_reference_to_nothing_is_grouped_and_never_at_risk():
+    rows = sprint_rows([task_table([["Ghost", "@sam", "", "1", "", ""]], refs=[[99]])])
+    found = deliverable_groups(rows, {}, SPRINT_WINDOW)
+    assert found["groups"][0]["missing"] and not found["groups"][0]["at_risk"]
+
+
+def test_sections_are_the_files_tables_with_projects_as_parents_and_an_empty_one_kept():
+    product = task_table([["Backfill", "@jordan", "", "5", "", "Development"],
+                          ["Audit", "@avery", "", "2", "", ""],
+                          ["Verify", "@sam", "", "3", "", "Done"],
+                          ["Flaky test", "@sam", "", "1", "", ""],
+                          ["Ghost", "@sam", "", "1", "", ""]],
+                         refs=[[44], [61], [44], [], [99]])
+    platform = task_table([["Runners for search", "@riley", "", "4", "", ""]], refs=[[44]], block=7)
+    rows = sprint_rows([product, platform])
+    info = {44: {"name": "Reindex", "project_id": 1, "due": date(2027, 1, 8)},
+            61: {"name": "Tokens", "project_id": 2, "due": date(2027, 1, 29)}}
+    groups = deliverable_groups(rows, info, SPRINT_WINDOW)["groups"]
+    found = sprint_sections(rows, [{"block": 3, "heading": "Product"}, {"block": 7, "heading": "Platform"},
+                                   {"block": 9, "heading": "Unplanned"}], groups, {1: "Search", 2: "Design"})
+    # A linked row stays in the table it was written in, under its project there.
+    assert [(one["heading"], [(p["name"], p["rows"], p["at_risk"]) for p in one["projects"]], one["extra"])
+            for one in found] == [
+        ("Product", [("Search", [0, 2], 1), ("Design", [1], 0), ("", [4], 0)], [3]),
+        ("Platform", [("Search", [5], 1)], []),
+        ("Unplanned", [], [])]
+    assert found[0]["projects"][2]["missing"]
+
+
+def test_a_task_cells_further_lines_are_its_subtasks():
+    cell = "Upgrade CI<br>  ☐ Move the cache<br>    ☑ New image<BR/>- [x] Ship<br>- a note<br><br>plain"
+    assert [(one["line"], one["depth"], one["done"], one["text"]) for one in subtasks(cell)] == [
+        (1, 1, False, "Move the cache"), (2, 2, True, "New image"), (3, 0, True, "Ship"),
+        (4, 0, None, "a note"), (6, 0, None, "plain")]
+    assert subtasks("One line") == [] and subtasks("") == []
+
+
+def test_capacity_lists_open_row_names_beside_each_person_and_sums_nothing():
+    rows = sprint_rows([task_table([["Backfill", "@sam", "", "5", "", "Development"],
+                                    ["Done one", "@sam", "", "3", "", "Done"],
+                                    ["Pair", "@song le, @sam", "", "2", "", ""]])])
+    capacity = {"block": 2, "head": ["person", "available days", "leave / holiday", "notes"],
+                "rows": [["@sam", "6", "3", ""], ["@Song Le", "9", "", ""], ["@avery", "10", "", ""]],
+                "total": None, "refs": [], "labels": []}
+    found = sprint_capacity([capacity], rows)
+    assert found == [
+        {"person": "@sam", "available": "6", "leave": "3", "open": ["Backfill", "Pair"]},
+        {"person": "@Song Le", "available": "9", "leave": "", "open": ["Pair"]},
+        {"person": "@avery", "available": "10", "leave": "", "open": []},
+    ]
+
+
+def test_names_person_matches_whole_names_only():
+    assert names_person("@sam, @riley", "@sam")
+    assert not names_person("@samantha", "@sam")
+
+
+def test_the_sprint_goal_is_read_like_a_templated_label():
+    assert sprint_goal(["# Sprint 8", "**Sprint Goal:** Search beta in ten teams"]) == "Search beta in ten teams"
+    assert sprint_goal(["**Sprint Goal:**", "Ship the beta", "**Why now:**"]) == "Ship the beta"
+    # The template as copied: the label is followed by another label, so no goal.
+    assert sprint_goal(["## 1. Sprint Goal", "What outcome?", "**Sprint Goal:**", "**Why now:**"]) == ""
+    assert sprint_goal(["**Sprint Goal:**", "## 2. Capacity"]) == ""
+
+
+def test_a_carried_row_goes_under_its_own_heading_only_where_nothing_would_be_lost():
+    full = {"task": 0, "pic": 1, "sp": 3, "priority": 4, "status": 5}
+    no_points = {"task": 1, "pic": 3, "sp": -1, "priority": -1, "status": -1}
+    targets = [{"heading": "3. Product Work", "positions": full}, {"heading": "4. Platform **Work**", "positions": full},
+               {"heading": "5. Unplanned", "positions": no_points}]
+    land = lambda heading, positions: carry_table({"heading": heading, "positions": positions}, targets)
+    assert land("7) platform work", full) is targets[1]
+    assert land("Unplanned", no_points) is targets[2]
+    # Its points have nowhere to go under that heading; no such heading; no heading at all.
+    assert land("Unplanned", full) is None and land("Hiring", full) is None and land("", full) is None
+
+
+def test_carried_rows_fill_blank_rows_first_then_go_above_the_total():
+    table = {"head": ["Task", "PIC", "SP", "Priority", "Status"], "align": [],
+             "rows": [["", "", "", "HIGH / MEDIUM / LOW", "Not Started"],
+                      ["**Total**", "", "0", "", ""]]}
+    positions = {"task": 0, "pic": 1, "sp": 2, "priority": 3, "status": 4}
+    row = {"task_raw": "Verify", "pic": "@sam", "sp_raw": "3", "priority": "", "ref": 44}
+    copies = [carry_row(row, False), carry_row({**row, "task_raw": "Export [#D-33]", "ref": 33}, True)]
+    found = rows_into_table(table, positions, copies)
+    assert found["rows"] == [
+        ["Verify [#D-44]", "@sam", "3", "HIGH / MEDIUM / LOW", "Not Started"],
+        ["Export [#D-33]", "@sam", "3", "", "Not Started"],
+        ["**Total**", "", "0", "", ""],
+    ]
+    assert table["rows"][0][0] == ""  # the table passed in is not changed
+
+
+def test_touched_phases_are_the_linked_ones_and_the_ones_running_in_the_sprint():
+    phases = [
+        {"id": 1, "name": "Linked", "status": "done", "start": date(2026, 12, 1), "due": date(2026, 12, 20), "slip": 20},
+        {"id": 2, "name": "Running", "status": "planned", "start": date(2027, 1, 11), "due": date(2027, 2, 1), "slip": None},
+        {"id": 3, "name": "Elsewhere", "status": "planned", "start": date(2027, 3, 1), "due": date(2027, 3, 20), "slip": None},
+    ]
+    found = touched_phases(SPRINT_WINDOW, phases, {1})
+    assert [(one["name"], one["linked"]) for one in found] == [("Linked", True), ("Running", False)]
+    assert found[0]["slip"] == 20
