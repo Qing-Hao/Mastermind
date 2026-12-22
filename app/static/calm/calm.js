@@ -77,7 +77,7 @@ const st = {
 /* What the server last said. Thrown away on reload; nothing about who looks is kept. */
 const S = {
   me: '', armed: false, people: [], projects: [], late: {groups: [], ready: []}, portfolio: null, graph: null,
-  plan: null, planId: 0, blame: {}, versions: {}, mine: null, sprint: null, sprints: [], deliverables: [],
+  plan: null, planId: 0, blame: {}, versions: {}, mine: null, sprint: null, sprints: [],
   personRows: {}, settings: null, causesFromServer: null, loaded: false, error: '',
   spage: null, statuses: null, issues: null, issuesAt: 0
 };
@@ -215,7 +215,7 @@ async function loadSprint() {
   try {
     const list = await api('/api/sprints'); S.sprints = list;
     const today = iso(TODAY);
-    const cur = list.find(s => s.window && s.window.start <= today && today <= s.window.end) || null;
+    const cur = list.find(s => s.window && s.window.start <= today && today < s.window.end) || null;   // the handover day is the next sprint's, as on its page
     S.sprint = cur ? await api(`/api/sprints/${cur.number}`) : null;
     if (S.sprint) S.sprint.window = cur.window;
   } catch (e) { S.sprint = null; }
@@ -223,11 +223,10 @@ async function loadSprint() {
 /* "Works on": open sprint rows naming the person, with a D- link, read through
    /api/mine and the deliverable list. Read each time; nothing is stored. */
 async function loadPerson(h) {
-  const [mine, dl] = await Promise.all([api('/api/mine?handle=' + encodeURIComponent(h)), S.deliverables.length ? S.deliverables : api('/api/deliverables')]);
-  S.deliverables = dl;
+  const [mine, dl] = await Promise.all([api('/api/mine?handle=' + encodeURIComponent(h)), api('/api/deliverables')]);
   const byId = Object.fromEntries(dl.map(x => [x.id, x.project_id]));
   const ids = new Set();
-  (mine.rows || []).filter(r => r.state !== 'done').forEach(r => { (String(r.task || '').match(/\bD-(\d+)\b/gi) || []).forEach(m => { const p = byId[+m.slice(2)]; if (p) ids.add(p); }); });
+  (mine.rows || []).filter(r => r.state !== 'done').forEach(r => (r.refs || []).forEach(x => { if (byId[x]) ids.add(byId[x]); }));
   S.personRows[h.toLowerCase()] = ids;
 }
 async function loadPeople() { if (!S.people.length) { try { S.people = await api('/api/people'); } catch (e) {} } return S.people; }
@@ -629,11 +628,11 @@ function home() {
     + ready.map(({p, it}) => row('ok', `#/project/${p.id}?phase=${it.phase_id}`, it.name || it.phase_name || 'Phase', esc(p.name || ''), ownerChip(p) + '<span class="px ok">ready to close</span>', `${p.name}: every deliverable ticked, the phase is not marked done`, `rdy-${it.phase_id}`)).join('');
   const me = st.as || S.me, mine = S.mine && S.mine.known ? S.mine.rows.filter(r => r.state !== 'done') : [];
   const mineSp = mine.reduce((a, r) => a + (parseFloat(r.points) || 0), 0), notStarted = mine.filter(r => /not\s*started|to\s*do/i.test(r.status || '')).length;
-  const plate = mine.map((r, i) => row('blue', '/#/sprint/' + r.sprint, r.task.split(CELL_BREAK)[0].replace(/\*\*/g, ''), `${r.role === 'pic' ? 'PIC' : 'Review'}${r.points ? ` · ${esc(r.points)} SP` : ''}`, `<span></span><span class="px ${/block|wait|hold/i.test(r.status) ? 'late' : /progress|review|pr\b|test/i.test(r.status) ? 'date' : 'plain'}">${esc(r.status || 'No status')}</span>`, `${r.role === 'pic' ? 'You are PIC' : 'You review'} · sprint ${r.sprint}`, `mine-${i}`)).join('');
+  const plate = mine.map((r, i) => row('blue', '#/sprint/' + r.sprint, r.task.split(CELL_BREAK)[0].replace(/\*\*/g, ''), `${r.role === 'pic' ? 'PIC' : 'Review'}${r.points ? ` · ${esc(r.points)} SP` : ''}`, `<span></span><span class="px ${/block|wait|hold/i.test(r.status) ? 'late' : /progress|review|pr\b|test/i.test(r.status) ? 'date' : 'plain'}">${esc(r.status || 'No status')}</span>`, `${r.role === 'pic' ? 'You are PIC' : 'You review'} · sprint ${r.sprint}`, `mine-${i}`)).join('');
   const up = pf.milestones.filter(m => !m.achieved && m.target_date && d(m.target_date) >= TODAY && d(m.target_date) <= add(TODAY, 60)).sort((a, b) => a.target_date < b.target_date ? -1 : 1);
   const coming = up.map(m => { const p = byId(m.project_id); return row('', `#/project/${p.id}`, m.name, esc(p.name || ''), ownerChip(p) + `<span class="px plain">in ${days(TODAY, d(m.target_date))} d</span>`, `${p.name}: due ${fmtY(d(m.target_date))}`, `up-${m.id}`); }).join('');
   const SR = sprintRows(), sp = SR.reduce((a, l) => a + l.sp, 0), spDone = SR.filter(l => l.done).reduce((a, l) => a + l.sp, 0);
-  const W = S.sprint && S.sprint.window, sprDay = W ? Math.max(0, wd(d(W.start), TODAY < d(W.end) ? TODAY : d(W.end))) : 0, sprLen = W ? wd(d(W.start), add(d(W.end), -1)) : 0;
+  const W = S.sprint && S.sprint.window, sprDay = W ? Math.max(0, wd(d(W.start), TODAY)) : 0, sprLen = W ? wd(d(W.start), add(d(W.end), -1)) : 0;
   const col = (id, title, n, body, empty, tools = '') => `<section class="col3" ${id ? `id="${id}"` : ''}><div class="sec-h"><h2>${title}</h2>${tools}<span class="n">${n}</span></div><div class="list">${body || `<p class="empty1">${empty}</p>`}</div></section>`;
   const plateEmpty = !me ? `Sign-in is off, so the page does not know you. <button type="button" class="linkb" data-act="pickme">Show for…</button>` : S.mine && !S.mine.known ? `No @${esc(me)} in the directory yet.` : 'Nothing open with your name on it.';
   return `<div class="page wide">
@@ -641,7 +640,7 @@ function home() {
     <h1 class="title">Home</h1>
     <div class="sigband">
       <a class="sig ${attn ? 'red' : 'calm'}" href="#attn" data-act="jumpattn" data-k="sig-attn"><span class="big">${attn}</span><span><b>need attention</b><small>${bits || 'Nothing late, nothing blocked'}</small></span></a>
-      <a class="sig blue" href="/#/sprint" data-k="sig-mine"><span class="big">${me ? mine.length : '–'}</span><span><b>on your plate${st.as ? ` · @${esc(st.as)}` : ''}</b><small>${me ? `${mineSp} SP · ${notStarted} not started` : 'Sign in to see yours'}</small></span></a>
+      <a class="sig blue" href="#/sprint" data-k="sig-mine"><span class="big">${me ? mine.length : '–'}</span><span><b>on your plate${st.as ? ` · @${esc(st.as)}` : ''}</b><small>${me ? `${mineSp} SP · ${notStarted} not started` : 'Sign in to see yours'}</small></span></a>
       <a class="sig" href="#/sprint${S.sprint ? '/' + S.sprint.number : ''}" data-k="sig-sprint" data-tip="Read from the current sprint file only">${S.sprint ? `<span class="big">${sprDay}<small>/${sprLen}</small></span><span><b>Sprint ${S.sprint.number}, day ${sprDay}</b><small>${spDone} of ${sp} SP done</small><span class="mtr"><i style="width:${sp ? spDone / sp * 100 : 0}%"></i></span></span>` : '<span class="big">–</span><span><b>No sprint running</b><small>Start one on the Sprint page</small></span>'}</a>
     </div>
     <div class="cols3b">
@@ -671,7 +670,7 @@ function plist() {
     ${grp('In flight', live)}${grp('Ideas', ideas)}${grp('Completed', done)}
     ${fold('arch', 'Archive', 'Ended more than two weeks ago', arch, showArch)}</nav>`;
 }
-const projectView = () => S.plan && S.plan.project.id === st.pid ? project() : `<div class="page"><p class="lede">${S.error || (S.plan === null ? 'That project is not there any more.' : 'Loading…')}</p></div>`;
+const projectView = () => S.plan && S.plan.project.id === st.pid ? project() : `<div class="page"><p class="lede">${esc(S.error) || (S.plan === null ? 'That project is not there any more.' : 'Loading…')}</p></div>`;
 
 const STEP_WHY = {
   idea: 'Nobody has committed to it yet. It needs a checkpoint before it can be promoted.',
@@ -1340,7 +1339,7 @@ function wireTrackEditor() {
 function search() {
   $('#layer').innerHTML = `<div class="veil" data-close></div><div class="spot" role="dialog" aria-modal="true" aria-label="Search"><input id="q" placeholder="Search everything" aria-label="Search" autocomplete="off"><ul id="res" role="listbox"></ul></div>`;
   let sel = 0, hits = [], seq = 0;
-  const href = h => h.kind === 'sprint' ? `/#/sprint/${h.number || h.id}` : `#/project/${h.project_id}${h.kind === 'phase' ? '?phase=' + h.id : h.phase_id ? '?phase=' + h.phase_id : ''}`;
+  const href = h => h.kind === 'sprint' ? `#/sprint/${h.number || h.id}` : `#/project/${h.project_id}${h.kind === 'phase' ? '?phase=' + h.id : h.phase_id ? '?phase=' + h.phase_id : ''}`;
   const draw = () => { $('#res').innerHTML = hits.map((h, i) => `<li role="option" data-i="${i}" aria-selected="${i === sel}"><span class="ell">${esc(h.title)}</span><small>${esc(h.kind)} · ${esc(h.meta || '')}</small></li>`).join('') || `<li class="none">${$('#q').value.trim().length < 2 ? 'Type two letters' : 'Nothing matches'}</li>`;
     $$('#res li[data-i]').forEach(li => li.onclick = () => openHit(hits[+li.dataset.i])); };
   const openHit = h => { close(); location.href = href(h); };
@@ -1597,7 +1596,7 @@ function refTag(P, r) {
   const when = due ? ` · phase ends ${fmt(due)}${risk ? left >= 0 ? `, ${plural(left, 'day')} left` : `, ${plural(-left, 'day')} ago` : ''}` : '';
   const tip = !g || g.missing ? 'Not in the plan any more' : `${esc(g.name)}${g.phase_name ? ` · ${esc(g.phase_name)}` : ''}${when}`, cls = `dchip ${risk ? 'risk' : ''}`, text = `D-${r.ref}${risk ? ' at risk' : ''}`;
   /* A reference written in another cell of the row is that cell's text, and is changed there. */
-  return ownRef(r) ? open(cls, tip + '. Press to change it', text, `${r.task}: linked to D-${r.ref}. Change the deliverable`) : `<span class="${cls}" data-tip="${tip}. Written in another column of this row: change it in the editor">${text}</span>`;
+  return ownRef(r) ? open(cls, tip + '. Press to change it', text, `${r.task}: linked to D-${r.ref}. Change the deliverable`) : `<span class="${cls}" data-tip="${tip}. Written elsewhere in this row: change it in the editor">${text}</span>`;
 }
 const refTokens = (line, id) => (line.match(REF_TOKEN) || []).filter(x => /D-/.test(x) && +/\d+/.exec(x)[0] === id);
 const ownRef = r => refTokens(r.task_raw.split(CELL_BREAK)[0], r.ref).length > 0;
