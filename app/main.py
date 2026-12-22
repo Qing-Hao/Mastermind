@@ -1005,6 +1005,7 @@ class ProjectPatch(BaseModel):
     # Why, when this write moves a committed date or takes the project back to
     # an idea. Required then, ignored by nothing: amendment 15.
     reason: str | None = None
+    cause: str | None = None
 
 
 class TrackInsert(BaseModel):
@@ -1047,6 +1048,7 @@ class PhasePatch(BaseModel):
     delivered_on: str | None = None
     expect: Expectation = None
     reason: str | None = None
+    cause: str | None = None
 
 
 class ShiftItem(BaseModel):
@@ -1080,10 +1082,12 @@ class ShiftIn(BaseModel):
     # Undo, which sends no `follows` -- `reason` is required (amendment 15).
     follows: int | None = None
     reason: str | None = None
+    cause: str | None = None
 
 
 class Rebaseline(BaseModel):
     reason: str = ""
+    cause: str = ""
 
 
 class DeliverableIn(BaseModel):
@@ -1122,6 +1126,7 @@ class MilestonePatch(BaseModel):
     achieved_on: str | None = None
     expect: Expectation = None
     reason: str | None = None
+    cause: str | None = None
 
 
 class QuarterGoalPatch(BaseModel):
@@ -1394,6 +1399,23 @@ def clean_reason(value):
     return text
 
 
+CAUSE_MAX_LENGTH = 60
+
+
+def clean_cause(value):
+    """The cause picked beside a reason: a word or two, spelled as the list spells it.
+
+    Amendment 17. Kept when it is given. A missing one is not refused yet: the
+    classic page does not ask for it, and it reads "no cause recorded".
+    """
+    text = " ".join(str(value or "").split())
+    if len(text) > CAUSE_MAX_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Keep the cause under {CAUSE_MAX_LENGTH} characters -- the sentence says the rest.")
+    return next((one for one in db.list_causes() if one.lower() == text.lower()), text) if text else ""
+
+
 def require_reason(fields, reason):
     """Refuse a write that moves a committed date without saying why.
 
@@ -1445,7 +1467,7 @@ def moves_a_date(entity, before, fields):
                for field in DATED_FIELDS.get(entity, ()))
 
 
-def fill_empty_baselines(project_id, author="", reason=""):
+def fill_empty_baselines(project_id, author="", reason="", cause=""):
     """Record the promise for every dated row of a project that has none yet.
 
     Run when a project crosses the commit line in either direction -- see
@@ -1456,7 +1478,7 @@ def fill_empty_baselines(project_id, author="", reason=""):
     rows += [("milestone", one) for one in db.list_milestones(project_id)]
     baselines = [(kind, row["id"], baseline_of(kind, row)) for kind, row in rows
                  if not has_baseline(kind, row) and any(baseline_of(kind, row).values())]
-    return db.set_baselines(project_id, baselines, author=author, reason=reason)
+    return db.set_baselines(project_id, baselines, author=author, reason=reason, cause=cause)
 
 
 def followed_reason(project_id, phase_id):
@@ -4582,6 +4604,7 @@ def apply_shift(request: Request, project_id: int, body: ShiftIn):
     if (not body.items or body.days == 0) and not body.order:
         return {"moved": 0, "reordered": []}
     reason = clean_reason(body.reason)
+    cause = clean_cause(body.cause)
     # Every item here is dated (an undated one is refused below), so on a
     # committed project every one of them is a promise moving.
     if body.days and body.items and is_committed(project["stage"]):
@@ -4607,7 +4630,7 @@ def apply_shift(request: Request, project_id: int, body: ShiftIn):
 
     stale = db.shift_dates(
         project_id, moves, author=signed_in_name(request), orders=orders,
-        reason=reason,
+        reason=reason, cause=cause,
         fill=lambda kind, before, after: baseline_fill(
             kind, project["stage"], before, after))
     if stale:
@@ -4635,22 +4658,23 @@ def rebaseline_project(request: Request, project_id: int, body: Rebaseline):
     """
     require_project(project_id)
     reason = clean_reason(body.reason)
+    cause = clean_cause(body.cause)
     require_reason(["baseline"], reason)
     author = signed_in_name(request)
     rows = [("phase", one) for one in db.list_phases(project_id)]
     rows += [("milestone", one) for one in db.list_milestones(project_id)]
     reset = db.set_baselines(
         project_id, [(kind, row["id"], baseline_of(kind, row)) for kind, row in rows],
-        author=author, reason=reason)
-    db.log_project_event(project_id, "baseline", "reset", author=author, reason=reason)
+        author=author, reason=reason, cause=cause)
+    db.log_project_event(project_id, "baseline", "reset", author=author, reason=reason, cause=cause)
     announce_roadmap()
     return {"reset": reset}
 
 
 @app.get("/api/causes")
 def read_causes():
-    """The causes a close without finishing can pick (amendments 17 and 18)."""
-    return {"causes": db.list_end_causes()}
+    """The causes a moved date or a close without finishing can pick (amendments 17 and 18)."""
+    return {"causes": db.list_causes()}
 
 
 @app.put("/api/projects/{project_id}")
@@ -4659,6 +4683,7 @@ def edit_project(request: Request, project_id: int, body: ProjectPatch):
     fields = body.model_dump(exclude_unset=True)
     require_unchanged(project, fields.pop("expect", None), "project")
     reason = clean_reason(fields.pop("reason", None))
+    cause = clean_cause(fields.pop("cause", None))
     if "start_date" in fields:
         fields["start_date"] = clean_date(fields["start_date"])
     # Promoting a future direction is this same edit with stage='planned': the
@@ -4680,9 +4705,9 @@ def edit_project(request: Request, project_id: int, body: ProjectPatch):
     if "owner" in fields:
         fields["owner"] = clean_owner(fields["owner"])
     author = signed_in_name(request)
-    updated = db.update_project(project_id, fields, author=author, reason=reason)
+    updated = db.update_project(project_id, fields, author=author, reason=reason, cause=cause)
     if "stage" in fields and crosses_commitment(project["stage"], fields["stage"]):
-        fill_empty_baselines(project_id, author=author, reason=reason)
+        fill_empty_baselines(project_id, author=author, reason=reason, cause=cause)
     announce_roadmap()
     return updated
 
@@ -4732,6 +4757,7 @@ def edit_phase(request: Request, phase_id: int, body: PhasePatch):
     fields = body.model_dump(exclude_unset=True)
     require_unchanged(phase, fields.pop("expect", None), "phase")
     reason = clean_reason(fields.pop("reason", None))
+    cause = clean_cause(fields.pop("cause", None))
     if "start_date" in fields:
         fields["start_date"] = clean_date(fields["start_date"])
     if "challenge" in fields:
@@ -4751,7 +4777,7 @@ def edit_phase(request: Request, phase_id: int, body: PhasePatch):
             fields["delivered_on"] = actual
     updated = with_end_date(
         db.update_phase(phase_id, fields, author=signed_in_name(request),
-                        reason=reason))
+                        reason=reason, cause=cause))
     announce_roadmap()
     return updated
 
@@ -4912,6 +4938,7 @@ def edit_milestone(request: Request, milestone_id: int, body: MilestonePatch):
     fields = body.model_dump(exclude_unset=True)
     require_unchanged(milestone, fields.pop("expect", None), "checkpoint")
     reason = clean_reason(fields.pop("reason", None))
+    cause = clean_cause(fields.pop("cause", None))
     if "target_date" in fields:
         fields["target_date"] = clean_date(fields["target_date"])
     if "achieved_on" in fields:
@@ -4927,7 +4954,7 @@ def edit_milestone(request: Request, milestone_id: int, body: MilestonePatch):
         if actual is not None:
             fields["achieved_on"] = actual
     updated = db.update_milestone(milestone_id, fields,
-                                  author=signed_in_name(request), reason=reason)
+                                  author=signed_in_name(request), reason=reason, cause=cause)
     announce_roadmap()
     return with_variance(updated)
 

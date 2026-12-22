@@ -651,7 +651,7 @@ c('H1', 'late rows with owner and days', async page => {
   const t = await textOf(page, '#attn');
   ok(/Index rebuild/.test(t) && /@avery/.test(t) && /\d+ d late/.test(t), 'late row: ' + t.slice(0, 200));
 });
-c('H2', 'keeps slipping for one cause (needs the amendment 17 backend)', async page => {
+c('H2', 'keeps slipping for one cause', async page => {
   for (let i = 1; i <= 3; i++) {
     const q = await phaseRow(P().search, Q().harness);
     await api('PUT', `/api/phases/${Q().harness}`, {start_date: iso(add(d(q.start_date), 7)), reason: `Move ${i}.`, cause: 'Waiting on another team'});
@@ -659,7 +659,13 @@ c('H2', 'keeps slipping for one cause (needs the amendment 17 backend)', async p
   const v = await versions('phase', Q().harness);
   ok(v.some(r => r.cause === 'Waiting on another team'), 'the server does not store a cause (item_version.cause)');
   await page.go('#/home');
-  ok(/same cause ×3/.test(await textOf(page, '#attn')), 'no repeat row');
+  await until(async () => /same cause ×3/.test(await textOf(page, '#attn')), 'no repeat row');
+});
+c('H2UNDO', 'a move taken straight back is no slip, and its cause is not counted', async page => {
+  const q = await phaseRow(P().search, Q().harness), put = (day, why) => api('PUT', `/api/phases/${Q().harness}`, {start_date: day, reason: why, cause: 'Scope grew'});
+  await put(iso(add(d(q.start_date), 7)), 'Moved.'); await put(q.start_date, 'Undone straight after: Moved.');
+  await page.go(`#/project/${P().search}`); await page.waitForTimeout(500); ok(/Never moved/.test(await textOf(page, '.prop:has(dt:has-text("Dates moved"))')), 'counted: ' + await textOf(page, '.prop:has(dt:has-text("Dates moved"))'));
+  await page.go('#/home'); await page.waitForTimeout(700); ok(!/same cause/.test(await textOf(page, '#attn')), 'highlighted for a move that did not happen');
 });
 c('H4', 'ticking the last deliverable puts the phase in "ready to close"', async page => {
   await page.go(`#/project/${P().search}`);

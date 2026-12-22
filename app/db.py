@@ -439,6 +439,9 @@ CREATE TABLE IF NOT EXISTS issues_audit (
 -- the row it explains; nothing derives from it. The comment sits up here rather
 -- than beside the column because SQLite 3.45 and older cut a last column's
 -- DROP COLUMN at a comma inside the comment above it.
+--
+-- `cause` is what sort of thing moved it, picked beside the reason (amendment
+-- 17). Empty is "no cause recorded": a move from before it, or one that gave none.
 CREATE TABLE IF NOT EXISTS item_version (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     entity    TEXT NOT NULL,
@@ -448,7 +451,8 @@ CREATE TABLE IF NOT EXISTS item_version (
     new_value TEXT NOT NULL DEFAULT '',
     author    TEXT NOT NULL DEFAULT '',
     at        TEXT NOT NULL,
-    reason    TEXT NOT NULL DEFAULT ''
+    reason    TEXT NOT NULL DEFAULT '',
+    cause     TEXT NOT NULL DEFAULT ''
 );
 
 -- Who saved a sprint file, when, and what the save replaced. **The other half of
@@ -590,6 +594,7 @@ ADDED_COLUMNS = [
     ("milestone", "baseline_target", "TEXT NOT NULL DEFAULT ''"),
     ("milestone", "achieved_on", "TEXT NOT NULL DEFAULT ''"),
     ("item_version", "reason", "TEXT NOT NULL DEFAULT ''"),
+    ("item_version", "cause", "TEXT NOT NULL DEFAULT ''"),
     # Amendment 18. Existing projects arrive with no words on how they ended:
     # a `done` from before reads plain "Done", because nothing recorded whether
     # it was finished or cancelled and nothing is guessed.
@@ -627,7 +632,7 @@ DROPPED_COLUMNS = [
 STAGES = ("idea", "planned", "active", "done")
 # The **baseline** causes -- amendment 17's list, offered by every picker that
 # asks why. A close without finishing (amendment 18) picks one; the team may type
-# any other word, picked like a track, and `list_end_causes` offers it after.
+# any other word, picked like a track, and `list_causes` offers it after.
 CAUSES = ("Scope grew", "Estimate was off", "Waiting on another team",
           "People away", "Priority changed", "Other")
 # 0 is "untiered", not a fourth tier -- see the column comment.
@@ -1107,29 +1112,30 @@ def changed_fields(before, after, columns):
 
 
 def record_version(connection, entity, entity_id, changes, author, stamp=None,
-                   reason=""):
+                   reason="", cause=""):
     """Log field changes on an open connection, inside the caller's transaction.
 
     `changes` is what `changed_fields` returns. One row per field, all sharing a
     stamp, so grouping by (entity, entity_id, at) recovers the whole edit.
     `reason` lands on every row of the edit -- a date and the weeks moved
-    together for one cause, and the tip on either should say it.
+    together for one cause, and the tip on either should say it -- and so does
+    `cause`, the word picked beside it.
     """
     if not changes or entity not in VERSIONED:
         return 0
     stamp = stamp or now_iso()
     connection.executemany(
         "INSERT INTO item_version (entity, entity_id, field, old_value, new_value,"
-        "                          author, at, reason) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        [(entity, entity_id, field, old, new, author or "", stamp, reason or "")
+        "                          author, at, reason, cause) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [(entity, entity_id, field, old, new, author or "", stamp, reason or "", cause or "")
          for field, old, new in changes],
     )
     return len(changes)
 
 
 def update_versioned(table, entity, row_id, updates, author, touch_updated_at=False,
-                     reason=""):
+                     reason="", cause=""):
     """UPDATE one row and log what actually moved, in a single transaction.
 
     The before-state is read on the connection the write lands on. That is the
@@ -1157,7 +1163,7 @@ def update_versioned(table, entity, row_id, updates, author, touch_updated_at=Fa
             f"UPDATE {table} SET {assignments} WHERE id = ?",
             list(written.values()) + [row_id],
         )
-        record_version(connection, entity, row_id, changes, author, reason=reason)
+        record_version(connection, entity, row_id, changes, author, reason=reason, cause=cause)
 
 
 # The `field` a creation is logged under. Empty, so it can never collide with a
@@ -1249,7 +1255,7 @@ def blame(entity, entity_ids):
             [entity] + ids,
         ).fetchall()
         rows = connection.execute(
-            "SELECT entity_id, field, author, at, old_value, new_value, reason "
+            "SELECT entity_id, field, author, at, old_value, new_value, reason, cause "
             "FROM item_version WHERE id IN ("
             "    SELECT MAX(id) FROM item_version "
             f"    WHERE entity = ? AND entity_id IN ({holes}) "
@@ -1467,18 +1473,19 @@ def list_projects(stages=None):
     return [project for project in projects if project["stage"] in wanted]
 
 
-def list_end_causes():
-    """The baseline causes, then any other cause a closed project names.
+def list_causes():
+    """The baseline causes, then any other the team has used.
 
-    The way a picker offers tracks: what exists is what the rows spell. Nothing
-    is counted -- a cause is a word to pick, not a tally.
+    The way a picker offers tracks: what exists is what the rows spell, on a
+    project closed without finishing or on a moved date. Nothing is counted -- a
+    cause is a word to pick, not a tally.
     """
     with connect() as connection:
         rows = connection.execute(
-            "SELECT DISTINCT end_cause FROM project WHERE end_cause <> '' "
-            "ORDER BY end_cause").fetchall()
-    used = [row[0] for row in rows if row[0] not in CAUSES]
-    return list(CAUSES) + used
+            "SELECT end_cause AS cause FROM project WHERE end_cause <> '' "
+            "UNION SELECT cause FROM item_version WHERE cause <> '' "
+            "ORDER BY cause").fetchall()
+    return list(CAUSES) + [row[0] for row in rows if row[0] not in CAUSES]
 
 
 def get_project(project_id):
@@ -1505,14 +1512,14 @@ def create_project(name, start_date, description="", goal="", velocity_override=
     return get_project(project_id)
 
 
-def update_project(project_id, fields, author="", reason=""):
+def update_project(project_id, fields, author="", reason="", cause=""):
     allowed = {"name", "description", "goal", "start_date", "velocity_override",
                "stage", "track", "tier", "kind", "owner", "notes",
                "end_kind", "end_note", "end_cause", "end_on"}
     updates = {key: value for key, value in fields.items() if key in allowed}
     if updates:
         update_versioned("project", "project", project_id, updates, author,
-                         touch_updated_at=True, reason=reason)
+                         touch_updated_at=True, reason=reason, cause=cause)
     return get_project(project_id)
 
 
@@ -1610,13 +1617,13 @@ def create_phase(project_id, name, start_date, duration_weeks, effort_points,
     return get_phase(phase_id)
 
 
-def update_phase(phase_id, fields, author="", reason=""):
+def update_phase(phase_id, fields, author="", reason="", cause=""):
     allowed = {"name", "description", "start_date", "duration_weeks",
                "effort_points", "status", "sort_order", "challenge",
                "baseline_start", "baseline_end", "delivered_on"}
     updates = {key: value for key, value in fields.items() if key in allowed}
     if updates:
-        update_versioned("phase", "phase", phase_id, updates, author, reason=reason)
+        update_versioned("phase", "phase", phase_id, updates, author, reason=reason, cause=cause)
     return get_phase(phase_id)
 
 
@@ -1791,7 +1798,7 @@ def create_milestone(project_id, name, description="", target_date="",
     return get_milestone(milestone_id)
 
 
-def update_milestone(milestone_id, fields, author="", reason=""):
+def update_milestone(milestone_id, fields, author="", reason="", cause=""):
     allowed = {"name", "description", "target_date", "achieved", "sort_order",
                "baseline_target", "achieved_on"}
     updates = {key: value for key, value in fields.items() if key in allowed}
@@ -1799,14 +1806,14 @@ def update_milestone(milestone_id, fields, author="", reason=""):
         updates["achieved"] = as_flag(updates["achieved"])
     if updates:
         update_versioned("milestone", "milestone", milestone_id, updates, author,
-                         reason=reason)
+                         reason=reason, cause=cause)
     return get_milestone(milestone_id)
 
 
 SHIFT_COLUMNS = {"phase": "start_date", "milestone": "target_date"}
 
 
-def shift_dates(project_id, moves, author="", orders=(), reason="", fill=None):
+def shift_dates(project_id, moves, author="", orders=(), reason="", fill=None, cause=""):
     """Re-date several rows of one project in one transaction, or none of them.
 
     `moves` is a list of (kind, id, expected, new): `kind` is "phase" or
@@ -1853,7 +1860,7 @@ def shift_dates(project_id, moves, author="", orders=(), reason="", fill=None):
                 f"UPDATE {kind} SET {assignments} WHERE id = ?",
                 list(written.values()) + [row_id])
             record_version(connection, kind, row_id, changes, author, stamp,
-                           reason=reason)
+                           reason=reason, cause=cause)
         if not stale:
             for kind, row_id, sort_order in orders:
                 connection.execute(
@@ -1864,7 +1871,7 @@ def shift_dates(project_id, moves, author="", orders=(), reason="", fill=None):
     return stale
 
 
-def set_baselines(project_id, baselines, author="", reason=""):
+def set_baselines(project_id, baselines, author="", reason="", cause=""):
     """Write baseline columns on many rows of one project, in one transaction.
 
     `baselines` is a list of (kind, id, columns). The caller decides which rows
@@ -1892,12 +1899,12 @@ def set_baselines(project_id, baselines, author="", reason=""):
                 f"UPDATE {kind} SET {assignments} WHERE id = ?",
                 list(columns.values()) + [row_id])
             record_version(connection, kind, row_id, changes, author, stamp,
-                           reason=reason)
+                           reason=reason, cause=cause)
             written += 1
     return written
 
 
-def log_project_event(project_id, field, new_value, author="", reason=""):
+def log_project_event(project_id, field, new_value, author="", reason="", cause=""):
     """One version row on a project that is not a column write: a re-baseline.
 
     Logged so the project's own history says when the promise was reset, by
@@ -1905,7 +1912,7 @@ def log_project_event(project_id, field, new_value, author="", reason=""):
     """
     with connect() as connection:
         record_version(connection, "project", project_id,
-                       [(field, "", new_value)], author, reason=reason)
+                       [(field, "", new_value)], author, reason=reason, cause=cause)
 
 
 def delete_milestone(milestone_id):

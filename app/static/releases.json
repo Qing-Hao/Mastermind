@@ -5,6 +5,10 @@
       "date": "2026-12-20",
       "changes": [
         {
+          "title": "Why a date moved is kept with its cause",
+          "text": "The new view asks for a cause when a committed date moves; it is now kept, shown in the project's slip history, and a project that keeps slipping for the same one is listed on Home. A move you undo does not count."
+        },
+        {
           "title": "Safer saves in the new view",
           "text": "If somebody moves a date while you have it open, the new view now says so and saves nothing, instead of writing over theirs; the same goes for Undo. A deliverable or checkpoint you remove and bring back is the same one, still linked from its sprint rows."
         },
