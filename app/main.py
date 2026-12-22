@@ -119,6 +119,7 @@ from app.validation import (
     end_on_write,
     end_writes,
     carry_row,
+    cell_lines,
     deliverable_choices,
     deliverable_groups,
     due_soon,
@@ -130,6 +131,8 @@ from app.validation import (
     sprint_goal,
     sprint_mode,
     sprint_rows,
+    sprint_sections,
+    subtasks,
     touched_phases,
     SPRINT_PIC_COLUMNS,
     SPRINT_POINTS_COLUMNS,
@@ -3836,15 +3839,15 @@ def sprint_page_tables(text):
     """Every table of a sprint file, in the shape `validation.sprint_rows` reads.
 
     Each row's deliverable references (`D` only: a checkpoint reference does not
-    make a row linked), its task cell with references taken out, and whether a
-    reference sits in the task cell at all -- a copy moves one parked elsewhere
-    into it.
+    make a row linked), the first line of its task cell with references taken
+    out, the lines under it, and whether a reference sits in the task cell at
+    all -- a copy moves one parked elsewhere into it.
     """
     tables = []
     for one in review_tables(text):
         table = one["table"]
         task_at = next((at for at, name in enumerate(one["head"]) if name in SPRINT_TASK_COLUMNS), 0)
-        refs, labels, in_task = [], [], []
+        refs, labels, in_task, under = [], [], [], []
         for row in table["rows"]:
             ids = []
             for (kind, one_id), _ in row_references(row):
@@ -3852,12 +3855,16 @@ def sprint_page_tables(text):
                     ids.append(one_id)
             refs.append(ids)
             cell = row[task_at] if task_at < len(row) else ""
-            labels.append(" ".join(DELIVERABLE_REF.sub("", cell).split()))
+            labels.append(" ".join(DELIVERABLE_REF.sub("", cell_lines(cell)[0]).split()))
+            under.append([{**one, "refs": [f"{kind}-{number}" for kind, number in
+                                           (_ref_key(found) for found in DELIVERABLE_REF.finditer(one["text"]))],
+                           "text": " ".join(DELIVERABLE_REF.sub("", one["text"]).split())}
+                          for one in subtasks(cell)])
             in_task.append(any(_ref_key(found)[0] == "D" for found in DELIVERABLE_REF.finditer(cell)))
         tables.append({"block": one["block"], "head": one["head"], "head_raw": list(table["head"]),
                        "section": one["section"],
                        "rows": table["rows"], "total": one["total"], "refs": refs,
-                       "labels": labels, "ref_in_task": in_task})
+                       "labels": labels, "subtasks": under, "ref_in_task": in_task})
     return tables
 
 
@@ -3980,6 +3987,7 @@ def read_sprint_page(number: int):
                         "project_id": one["project_id"],
                         "due": phases.get(one["phase_id"], {}).get("due")}
             for one in deliverables}
+    groups = deliverable_groups(rows, info, window or {"end": today})
     page = {
         "number": number, "name": os.path.basename(path), "mtime": os.path.getmtime(path),
         "window": window, "today": today.isoformat(),
@@ -3997,7 +4005,11 @@ def read_sprint_page(number: int):
         "carry": [row for row in rows if row["state"] != "done"],
         "mode": None, "day": 0, "days": 0,
         "due_soon": {"phases": [], "checkpoints": []}, "touches": [],
-        "groups": deliverable_groups(rows, info, window or {"end": today}),
+        "groups": groups,
+        "sections": sprint_sections(
+            rows, [{"block": one["block"], "heading": one["section"]} for one in tables
+                   if task_positions(one["head"])["pic"] >= 0],
+            groups["groups"], {pid: one["name"] for pid, one in projects.items()}),
     }
     for row in page["carry"]:
         found = info.get(row["ref"]) if row["ref"] is not None else None

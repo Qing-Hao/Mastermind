@@ -7883,6 +7883,28 @@ def test_due_soon_names_the_unplanned_deliverable_of_a_phase_ending_in_the_sprin
     assert found[0]["unplanned"] == [{"id": reindex["id"], "name": "Reindex"}]
 
 
+def test_the_sprint_page_answers_sections_projects_and_subtasks(client, sprints):
+    project, _, backfill, _ = sprint_page_plan(client)
+    sprint = start_sprint(client)
+    write_rows(client, sprint["number"], [
+        f"| Backfill [#D-{backfill['id']}]<br>  ☐ Dry run<br>  ☑ Index [#D-{backfill['id']}] | @sam | | 3 | | | | |"])
+    page = client.get(f"/api/sprints/{sprint['number']}/page").json()
+    assert [one["heading"].split(". ")[-1] for one in page["sections"]] == [
+        "Product Work", "Enablement / Platform Work", "Unplanned / Interrupt Work"]
+    assert [(one["id"], one["name"], one["rows"]) for one in page["sections"][0]["projects"]] == [
+        (project["id"], "Search", [0])]
+    row = page["rows"][0]
+    # The task is its first line; carrying it still copies the whole cell.
+    assert row["task"] == "Backfill" and "Dry run" in row["task_raw"]
+    assert [(one["text"], one["done"], one["refs"]) for one in row["subtasks"]] == [
+        ("Dry run", False, []), ("Index", True, [f"D-{backfill['id']}"])]
+    made = client.post("/api/sprints", json={
+        "start": "2026-08-17", "carry_from": sprint["number"],
+        "carry": [{"block": row["block"], "row": row["row"], "task": row["task"]}]}).json()
+    carried = client.get(f"/api/sprints/{made['number']}/page").json()["rows"][0]
+    assert carried["task_raw"] == row["task_raw"]
+
+
 def test_the_sprint_page_writes_nothing(client, sprints):
     sprint_page_plan(client)
     sprint = start_sprint(client)

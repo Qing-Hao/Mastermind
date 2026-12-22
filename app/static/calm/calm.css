@@ -680,12 +680,24 @@ a{color:inherit;text-decoration:none}
 .spwrap{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px;margin-top:18px;align-items:start}
 .sptab{margin-bottom:22px}
 .sptab h2{font-size:17px;font-weight:650;margin:0 0 8px}
+.sptab[data-sec]{border:1px solid var(--hair);border-radius:var(--r);padding:16px 18px}
+.sptab .cnt{margin-left:8px;font-size:13px;font-weight:500;color:var(--faint)}
+.sptab .empty1{margin:0;font-size:14px;color:var(--faint)}
 .spt{width:100%;border-collapse:collapse;font-size:14px}
 .spt th{color:var(--faint);font-weight:500;text-align:left;padding:5px 8px;border-bottom:1px solid var(--hair);font-size:12.5px}
-.spt th.n{width:64px}
+.spt.rows th.p{width:130px}.spt.rows th.n{width:60px}.spt.rows th.s{width:140px}
 .spt td{padding:5px 8px;border-bottom:1px solid var(--hair);vertical-align:middle}
 .spt .tc{display:flex;align-items:center;gap:6px}
-.spt.rows td:nth-child(2){width:150px}.spt.rows td:nth-child(3){width:64px}.spt.rows td:nth-child(4){width:150px}
+.spt.rows td{vertical-align:top}.spt.rows tr.grp a:hover b{text-decoration:underline}
+.spt.rows tr:not(.grp) td:first-child{padding-left:20px}
+.subs{margin:3px 0 4px 6px;border-left:2px solid var(--hair);padding-left:10px}
+.sub{display:flex;align-items:center;gap:8px;padding:2px 0;font-size:13.5px}
+.sub .scell{font-size:13.5px;margin:0}.sub .scell.off{color:var(--faint);text-decoration:line-through}
+.sub input[type=checkbox]{flex:none;margin:0}.sub .dot{color:var(--faint);width:13px;text-align:center;flex:none}
+.sub .subt{color:var(--muted)}
+.subadd{flex:none;font-size:12.5px;opacity:0;white-space:nowrap}
+tr:hover .subadd,.subadd:focus-visible{opacity:1}
+@media (hover:none){.subadd{opacity:1}}
 .spt.cap td:nth-child(2){width:170px;white-space:nowrap}
 .scell{width:100%;border:0;background:none;border-radius:6px;padding:3px 5px;margin:-3px -5px;font-size:14px;color:var(--ink)}
 .scell:hover{background:var(--hover)}
@@ -693,6 +705,7 @@ a{color:inherit;text-decoration:none}
 .scell.num{font-variant-numeric:tabular-nums}
 .xrow .scell{color:var(--muted)}
 .dchip{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:var(--date-soft);color:var(--date);white-space:nowrap;font-variant-numeric:tabular-nums;flex:none}
+.dchip.risk{background:var(--late-soft);color:var(--late)}
 .xtag{display:inline-block;font-size:11.5px;padding:1px 7px;border-radius:999px;background:var(--well);color:var(--muted);white-space:nowrap;flex:none}
 .spt tr.grp td{display:table-cell;background:var(--well);font-size:13px;color:var(--muted);padding:6px 8px}
 .spt tr.grp b{color:var(--ink);font-weight:600}

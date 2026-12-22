@@ -2770,13 +2770,46 @@ def _cell(row, at):
     return row[at].strip() if 0 <= at < len(row) else ""
 
 
+_CELL_BREAK = re.compile(r"<br\s*/?>", re.I)
+_CELL_LINE_HEAD = re.compile(r"^([ \t]*)(?:(☐|☑|-[ \t]+\[[ xX]\])(?:[ \t]+|$)|[-*+][ \t]+)?")
+
+
+def cell_lines(cell):
+    """A task cell's lines. A table cell holds one line of markdown, so `<br>` ends each."""
+    return _CELL_BREAK.split(str(cell or ""))
+
+
+def subtasks(cell):
+    """The lines under a task cell's first: what the editor writes as subtasks.
+
+    `line` is the position among `cell_lines`, so a page can write one line and
+    hand the others back untouched. `done` is None for a line with no box. Text
+    in a cell: nothing counts these, and none has a status of its own.
+    """
+    found = []
+    for at, line in enumerate(cell_lines(cell)):
+        if at == 0 or not line.strip():
+            continue
+        head = _CELL_LINE_HEAD.match(line)
+        if head is None:   # every part of the pattern is optional, so never
+            continue
+        box = head.group(2)
+        found.append({
+            "line": at, "depth": len(head.group(1).replace("\t", "  ")) // 2,
+            "done": None if box is None else box not in ("☐",) and "[ ]" not in box,
+            "text": line[head.end():].strip(),
+        })
+    return found
+
+
 def sprint_rows(tables):
     """Every task row of one sprint file, read for the Sprint page.
 
     `tables` is one entry per table in file order: `block`, `head` (matched with
     `column_name`), `rows` (cells as written), `total` (the Total row's index or
-    None), `labels` (each row's task cell with references taken out) and `refs`
-    (each row's deliverable ids, reading order). A task table is one with a PIC
+    None), `labels` (the first line of each row's task cell, references taken
+    out), `refs` (each row's deliverable ids, reading order) and optionally
+    `subtasks` (each row's, see `subtasks`). A task table is one with a PIC
     column, the year review's rule, so the capacity and carry-over tables stay
     out. A row whose task cell is empty is a prompt nobody filled in.
 
@@ -2801,11 +2834,14 @@ def sprint_rows(tables):
             refs = list(table["refs"][number]) if number < len(table["refs"]) else []
             label = table["labels"][number] if number < len(table["labels"]) else _cell(row, task_at)
             status = _cell(row, status_at)
+            under = table.get("subtasks") or []
             found.append({
                 "block": table["block"], "row": number,
                 "task_at": task_at, "pic_at": pic_at, "points_at": points_at,
                 "status_at": status_at, "priority_at": priority_at,
-                "task": label or _cell(row, task_at), "task_raw": _cell(row, task_at),
+                "task": label or cell_lines(_cell(row, task_at))[0].strip(),
+                "task_raw": _cell(row, task_at),
+                "subtasks": under[number] if number < len(under) else [],
                 "pic": _cell(row, pic_at),
                 "sp": parse_points(_cell(row, points_at)), "sp_raw": _cell(row, points_at),
                 "priority": _cell(row, priority_at), "status": status,
@@ -2978,6 +3014,40 @@ def deliverable_groups(rows, deliverables, window):
         })
     return {"groups": out, "extra": extra,
             "at_risk": sum(1 for one in out if one["at_risk"])}
+
+
+def sprint_sections(rows, tables, groups, project_names):
+    """The page as drawn: the file's task tables, projects as parents inside each.
+
+    `tables` is each task table's `block` and `heading`, in file order; one with
+    no rows still answers, so there is always somewhere to put unplanned work.
+    `groups` is `deliverable_groups(...)["groups"]`. A row stays in the table it
+    was written in: linked rows under their deliverable's project, in order of
+    first appearance, then the extra ones. References to nothing share one
+    group with no project. `at_risk` on a project counts its deliverables at
+    risk through an open row in this section.
+    """
+    by_ref = {one["id"]: one for one in groups}
+    out = []
+    for table in tables:
+        parents, extra = {}, []
+        for at, row in enumerate(rows):
+            if row["block"] != table["block"]:
+                continue
+            if not row["linked"]:
+                extra.append(at)
+                continue
+            parents.setdefault(by_ref[row["ref"]]["project_id"], []).append(at)
+        out.append({
+            "block": table["block"], "heading": table["heading"],
+            "projects": [{
+                "id": pid, "name": project_names.get(pid, ""), "missing": pid is None, "rows": ats,
+                "at_risk": len({rows[at]["ref"] for at in ats
+                                if by_ref[rows[at]["ref"]]["at_risk"] and rows[at]["state"] != TASK_DONE}),
+            } for pid, ats in parents.items()],
+            "extra": extra,
+        })
+    return out
 
 
 def _bare_name(text):
