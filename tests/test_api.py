@@ -7822,6 +7822,47 @@ def test_the_calm_front_end_is_gated_like_the_shell(client, realm):
     assert page.headers["location"].startswith("/auth/signin")
 
 
+# --- the cause of a moved date (PROMPT.md amendment 17) --------------------------
+
+
+def test_a_moved_date_keeps_its_cause_on_every_row_the_reason_lands_on(client):
+    project = make_project(client, "Search", "2027-01-04")
+    client.put(f"/api/projects/{project['id']}", json={"stage": "planned"})
+    phase = make_phase(client, project["id"], "Index", "2027-01-04", 2, 5)
+    gate = client.post(f"/api/projects/{project['id']}/milestones",
+                       json={"name": "Beta", "target_date": "2027-02-01"}).json()
+    why = {"reason": "The vendor slipped.", "cause": " waiting on  another team "}
+    assert client.put(f"/api/phases/{phase['id']}", json={"start_date": "2027-01-11", **why}).status_code == 200
+    assert client.put(f"/api/milestones/{gate['id']}", json={"target_date": "2027-02-08", **why}).status_code == 200
+    assert client.post(f"/api/projects/{project['id']}/shift", json={
+        "days": 7, "items": [{"kind": "milestone", "id": gate["id"], "expect": "2027-02-08"}], **why}).status_code == 200
+
+    def newest(entity, row_id, field):
+        return next(row for row in client.get(f"/api/versions/{entity}/{row_id}").json()["rows"]
+                    if row["field"] == field)
+    # Spelled as the list spells it, so one cause is one word.
+    assert newest("phase", phase["id"], "start_date")["cause"] == "Waiting on another team"
+    assert newest("milestone", gate["id"], "target_date")["new_value"] == "2027-02-15"
+    assert newest("milestone", gate["id"], "target_date")["cause"] == "Waiting on another team"
+    tip = client.get(f"/api/blame/phase?ids={phase['id']}").json()["blame"][str(phase["id"])]["start_date"]
+    assert tip["cause"] == "Waiting on another team"
+
+
+def test_a_missing_cause_is_not_refused_and_a_new_one_is_offered_after(client):
+    project = make_project(client, "Search", "2027-01-04")
+    client.put(f"/api/projects/{project['id']}", json={"stage": "planned"})
+    phase = make_phase(client, project["id"], "Index", "2027-01-04", 2, 5)
+    move = lambda day, **more: client.put(f"/api/phases/{phase['id']}", json={
+        "start_date": day, "reason": "Agreed.", **more}).status_code
+    assert move("2027-01-11") == 200
+    assert client.get(f"/api/versions/phase/{phase['id']}").json()["rows"][0]["cause"] == ""
+    assert move("2027-01-18", cause="Holiday freeze") == 200
+    assert client.get("/api/causes").json()["causes"][-1] == "Holiday freeze"
+    assert move("2027-01-25", cause="x" * 61) == 422
+    # Amendment 8's bound: the log never travels, and its cause with it.
+    assert "Holiday freeze" not in client.get("/api/export").text
+
+
 # --- the Sprint page (PROMPT.md amendment 19) ----------------------------------
 
 TEMPLATE_BLANK_ROW = ("|           |     |          |     | HIGH / MEDIUM / LOW "

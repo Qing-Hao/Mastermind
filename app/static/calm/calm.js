@@ -86,7 +86,7 @@ try { const m = localStorage.getItem('mm-calm-mode'); st.mode = m === 'dark' || 
 /* The cause list (amendment 17). The team may add a word; the server's list wins once it sends one. */
 const BASE_CAUSES = ['Scope grew', 'Estimate was off', 'Waiting on another team', 'People away', 'Priority changed', 'Other'];
 const causes = () => {
-  const s = S.settings || {}, raw = S.causesFromServer || s.causes || s.cause_list;
+  const s = S.settings || {}, raw = S.causesFromServer && S.causesFromServer.length ? S.causesFromServer : s.causes || s.cause_list;
   const list = Array.isArray(raw) ? raw : typeof raw === 'string' && raw.trim() ? raw.split(/\n|,/).map(x => x.trim()).filter(Boolean) : [];
   return list.length ? list : BASE_CAUSES;
 };
@@ -178,6 +178,7 @@ async function load() {
     if (v === 'project' && e.status === 404) { S.loaded = true; S.plan = null; }
   }
   if (v === 'home') loadRepeats();
+  if (!S.causesFromServer) { S.causesFromServer = []; api('/api/causes').then(r => { S.causesFromServer = r.causes; }).catch(() => {}); }
   return true;
 }
 async function refresh() { if (await load()) render(); }
@@ -522,7 +523,11 @@ function vsPromise(late, first, actual) {
 const MOVE_FIELDS = {phase: ['start_date', 'duration_weeks'], milestone: ['target_date']};
 function movesFrom(ent, row, rows, name) {
   const out = [];
+  /* A move taken straight back is not a slip: the change and the one that reverses it both go. */
+  const undone = new Set(), last = {};
+  for (const v of rows.slice().sort((a, b) => a.id - b.id)) { const p = last[v.field]; if (p && p.new_value === v.old_value && p.old_value === v.new_value) { undone.add(p.id).add(v.id); last[v.field] = null; } else last[v.field] = v; }
   for (const v of rows) {
+    if (undone.has(v.id)) continue;
     if (!MOVE_FIELDS[ent].includes(v.field) || v.old_value === '' || v.old_value == null || !String(v.reason || '').trim()) continue;
     let n = 0;
     if (v.field === 'duration_weeks') n = Math.round((+v.new_value - +v.old_value) * 7);
