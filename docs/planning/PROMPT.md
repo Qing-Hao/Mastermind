@@ -574,7 +574,8 @@ the text above, **the amendment wins** — the code follows the amendments.
       the `/api/late` genus, and moves nothing. Non-goal 1 is untouched.
     - **No owner on a phase, no challenge on a deliverable.** FR-7 still stands
       for the one, amendment 2 for the other.
-    - **Nothing per owner.** No filter by owner, no "my projects", no grouping or
+    - **Nothing per owner.** *(The filter half is overturned by amendment 18,
+      for the Plan's person filter only.)* No filter by owner, no "my projects", no grouping or
       total by owner, and `/api/mine` does not read it. Each is a person-keyed
       view, which amendment 6 still refuses.
     - **No severity, no "resolved" tick, no history list on a challenge.** Each is
@@ -877,6 +878,8 @@ the text above, **the amendment wins** — the code follows the amendments.
       compared with the promise (amendment 15) or, where none was recorded, with
       the plan -- and said so. **The requester will tune this definition against
       real data after go-live.**
+      *(Narrowed by amendment 18: only a project marked finished is
+      delivered; one closed without finishing never is.)*
     - **One hidden page**, `#/review/<team or handle>/<year>`, in no menu, with a
       Team / person picker. The team view and a person's view are different
       analyses on the same page. **No key, no permission**: everyone who opens it
@@ -975,6 +978,209 @@ the text above, **the amendment wins** — the code follows the amendments.
     - **Amendment 8's export bound holds**: `item_version.cause` does not travel
       in `/api/export`. The cause list and the threshold are settings and do;
       the code PR claims the export version.
+
+18. **A project is finished by a person, with a line on what was delivered;
+    and the Plan can be read for one person.** *(Added 2026-12-20, for the calm
+    redesign. Changes the derived stage: "every checkpoint reached" no longer
+    reads `done`. Adds a fourth write-time refusal to non-negotiable 2. Widens
+    amendment 15 by one reasoned write. Narrows amendment
+    16's "Delivered". Overturns amendment 10's "no filter by owner" for one
+    filter. Non-negotiables 1 and 4 are untouched.)*
+
+    The request came while the redesign was agreed. On finishing, the requester
+    said: *"mark finished button appears once every checkpoint is reached, this
+    will remind them to confirm all the work is done only mark it as finished,
+    if not it is not considered finished"*. On projects already complete:
+    *"all previous complete project stay as it is, just they might have no
+    reasoning as already passed, but for incoming they need to fill in their
+    words to make it done"*. On the words: *"what was delivered, keep it short
+    ... we want summary instead of paragraph"*. They chose a 200-character limit
+    with a live counter. On the person filter, asked whether it shows what a
+    person owns or what they work on: *"Both, marked apart"*.
+
+    **Finishing is a write, like promotion (non-negotiable 5).** In
+    `validation.project_stage`, the derived `done`, meaning every milestone
+    achieved with at least one, becomes **`ready`** ("Ready to finish"). It sits
+    in the same place in the order, so a ready project never reads overdue. A
+    project reads `done` only from the stored stage. Two writes put it there,
+    and each is one request:
+
+    - **Mark finished.** The button shows only while the project reads `ready`.
+      It needs a **summary of what was delivered**, required, at most **200
+      characters**, trimmed. A missing or longer one is refused with 422, as a
+      missing field.
+    - **Close without finishing.** For cancelled or descoped work, at any
+      stage. It needs a **cause** from amendment 17's list and a **sentence**
+      of at most 200 characters, refused with 422 when missing. This is the
+      manual close the stored `done` has always been. It now says so.
+
+    **Together these are the fourth write-time refusal under non-negotiable 2:
+    a project ended without its words.** Like amendment 15's, it refuses
+    something missing, never a date or a judgement. Any summary at all is
+    accepted.
+
+    The project keeps how it ended in its own columns (`end_kind`: `finished`,
+    `closed` or empty; `end_note`; `end_cause`; `end_on`, the day it was
+    ended, written by the same write and never typed; the code PR names
+    them). It does
+    not use `item_version`, because a stage that read a version row would break
+    amendment 8. They are planning data and travel in `/api/export`; the code PR
+    claims the version. Both writes are logged in `item_version` as any field
+    change is.
+
+    **What is shown.** "Ready to finish" on the project and on Home, with its
+    owner. "Done · Finished" with the summary. "Done · Closed, not finished"
+    with the cause and sentence. A plain **"Done"** for anything that reached
+    `done` before this amendment, with no words asked for.
+
+    **The project list archives by itself.** A project ended more than two
+    weeks ago (14 days after `end_on`) moves from "Completed" to "Archive" in
+    the project list. It is grouping in a list, not a stage: nothing is
+    written, and it opens as before. A project done before this amendment has
+    no `end_on` and counts from its last checkpoint's `achieved_on`, or its
+    last change if it has none.
+
+    **Nothing already complete has to be finished again.** A one-time
+    migration writes stage `done`, with an empty `end_kind`, on every project
+    that reads `done` the moment before it runs (every checkpoint reached, not
+    an idea). It runs **once**, marked as done in the settings row. Run on every
+    start, it would bring back the inference this amendment removes. A stored
+    `done` from before stays as it is and reads plain "Done", even though it
+    may have been a cancellation: nothing recorded which, and nothing is
+    guessed.
+
+    **Amendment 16's "Delivered"** becomes: stage `done` with `end_kind`
+    `finished`, or empty from before this amendment, on the last checkpoint's
+    `achieved_on`. A project closed without finishing is **never** delivered.
+    It is listed apart with its cause, and it never counts toward planning
+    accuracy (amendment 17).
+
+    **The person filter (overturns amendment 10's "no filter by owner").** The
+    Plan's timeline and Map take one person at a time. They show the projects
+    that person **owns** (`project.owner`) and those they **have open sprint
+    rows on** (a `D-` reference in a row naming them, read from the sprint
+    files as `/api/sprints/links` does), marked apart: a solid mark for owns, a
+    half mark for works on. It lives in the page's link, like the other
+    filters.
+
+    **What still holds, and each is where it would become the tracker:**
+
+    - **Nothing derives from how a project ended**, beyond the stage itself and
+      the review's Delivered above and the list's Archive. No rule, date or
+      warning reads `end_*`, and
+      **no rule, stage or button reads a deliverable tick** (non-negotiable 4):
+      the button asks a person to confirm the work. It does not check it.
+    - **No per-person total from the filter.** The chips count what the current
+      view shows. There is no tally or ranking of people by projects, no "my
+      projects" page, and no saved choice of person: the person is in the link,
+      and nothing remembers who looks.
+    - **The person filter stores nothing.** `deliverable` gains no assignee,
+      `person` gains no column, and "works on" is read from the files each time.
+    - **The summary is not a review.** No approval, no edit lock, no length
+      score. 200 characters is a limit, not a target.
+
+19. **The Sprint page plans toward the projects, and shows what is almost
+    due.** *(Added 2026-12-20, for the calm redesign's Sprint page. Adds two
+    readouts over one sprint file and one user-triggered copy between sprint
+    files. Narrows non-negotiable 8's "nothing sums points across a window"
+    for one figure inside one sprint. Non-negotiables 1, 4 and 7 are
+    untouched.)*
+
+    The requester, on the page: *"normally i will just look within this sprint
+    how is the progress, then when planning for next sprint i will look into
+    current sprint progress and the timeline to get a balance"*; on due work:
+    *"unfinished work from this sprint and phases due soon, this could be
+    helpful, reminding me what is almost up to raise the priority of it"*; and
+    on engineers' own tasks: *"i want recognise their effort along the way
+    also ... from my perspective, they are not contributing towards the
+    project but extra"*.
+
+    **A row links first.** Adding a row asks which deliverable it serves,
+    listing deliverables by their phase's end, soonest first. "No deliverable,
+    it's extra work" is one click and writes an ordinary row with no `D-`
+    reference. A row with a `D-` reference is **linked**; any other row is
+    **extra**, in whichever table of the file it sits. The page never reads a
+    heading for meaning: only the first line of a sprint file does.
+
+    **Linked versus extra.** The page draws one bar: the `SP` cells of linked
+    rows against those of extra rows, inside **one sprint file**. It is the
+    Total row's genus (amendment 11) split in two, not a window sum: nothing
+    plans from it, no rule or warning reads it, it is never added across files
+    and never per person.
+
+    **Due soon, while planning.** Beside a sprint that has not started, a panel
+    lists the phases ending before it ends and the checkpoints due within a
+    week after; under each phase, its deliverables that no sprint row
+    references, each with **+ Add row**, which writes a linked row. Derived on
+    read from the plan and the sprint files, like `/api/late`; it raises no
+    priority and adds nothing by itself.
+
+    **At risk, during the sprint.** Rows are grouped under the deliverable
+    they reference. A deliverable reads **at risk** when its phase ends before
+    the sprint does and one of its rows is not done. It is a readout: it moves
+    no date and writes no status, and nothing else reads it.
+
+    **Carrying unfinished work.** "New sprint" lists the previous sprint's rows
+    that are not done, all ticked. Unticked rows are left behind; ticked ones
+    are copied into the new file with their PIC, SP and reference. **The
+    ended sprint is not written to**: what slipped stays as it was recorded,
+    and a row done later is counted once, in the sprint where it is done.
+
+    **What else the page shows**, each read from the file or the plan, none
+    stored: the sprint goal, each person's available days beside the names of
+    their open rows (no sum per person), and the open-issue count, linking out
+    as amendment 7 does.
+
+    **What still holds:**
+
+    - **No per-person total.** No SP done per person, no ranking, no
+      scoreboard; the year review (amendment 16) stays the one exception.
+    - **No allocation against velocity** (non-negotiable 8): the page suggests
+      nothing to fit a capacity, and the bar is not a capacity.
+    - **No board.** Rows are not dragged between status columns; a status is
+      text in a cell (non-negotiable 7).
+    - **The deliverable tick is untouched** (non-negotiable 4): at risk reads
+      row statuses and the phase's date, never the tick.
+
+20. **The Sprint page is drawn in the file's own sections, with projects as
+    parents inside them.** *(Added 2026-12-22. Replaces one paragraph of
+    amendment 19, "At risk, during the sprint", which grouped rows under their
+    deliverable. The rest of 19 stands. No non-negotiable is touched.)*
+
+    The requester, after trying the page: *"i thought there is still the parent
+    children design? because we can separate different work project more
+    cleanly, and also like platform work and unplanned work"*, then *"group by
+    project"* and *"i want it these 3 distinct sections as well"*.
+
+    **Sections are the file's task tables.** Each table with a PIC column is one
+    section, in file order, under its own heading: with the shipped template,
+    Product Work, Enablement / Platform Work and Unplanned / Interrupt Work.
+    All of them are drawn in both modes, an empty one included, so there is
+    always somewhere to put unplanned work. The heading is a label and is still
+    never read for meaning: a team that renames or adds a table gets that
+    section, and nothing depends on the three names.
+
+    **Projects are the parents inside a section.** A row with a `D-` reference
+    sits under the project that deliverable belongs to; a row with none sits
+    after them as extra work. A row never leaves the table it was written in,
+    so a linked row in the platform table is under its project *there*. A
+    reference to a deliverable no longer in the plan is grouped and named so.
+
+    **At risk moves to the row.** The rule is amendment 19's, unchanged. What
+    changes is where it reads: on the row's own `D-` tag, with the count beside
+    the project's name, instead of on a deliverable's heading.
+
+    **Subtasks are the children of a row.** The editor already writes them, as
+    further lines of the task cell. The page draws them under the task, each
+    with its tick, and writes one line at a time: the other lines of the cell
+    go back exactly as they were read. A subtask is text in a cell. It has no
+    status, points, date or PIC of its own, and is not counted anywhere. A line
+    naming a `D-` or `M-` is shown and not ticked here, because that tick
+    belongs to the plan.
+
+    **What still holds:** no SP per project or per section is shown, the one bar
+    is still linked against extra inside one file, nothing sums across files or
+    per person, and non-negotiable 4 stands: a deliverable gains nothing.
 
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
