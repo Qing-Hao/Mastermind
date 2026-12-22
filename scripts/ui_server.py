@@ -184,9 +184,8 @@ def seed(base):
             f"| Golden query set D-{d21['id']} | @sam | @jordan | 3 | MEDIUM | Not Started | | |\n"
             f"| Spacing inventory D-{d32['id']} | @avery | @riley | 2 | LOW | Done | | |\n")
     empty = "|           |     |          |     | HIGH / MEDIUM / LOW | Not Started |                      |        |\n"
-    first = text.find(empty)
-    if first >= 0:
-        text = text[:first] + rows + text.replace(empty, "", 3)[first:]
+    first = text.index(empty)   # index, not find: a template that moved on must stop the seed
+    text = text[:first] + rows + text.replace(empty, "", 3)[first:]
     call(base, "PUT", f"/api/sprints/{number}", {"text": text, "mtime": current["mtime"]})
 
     # The next sprint, not started yet (amendment 19's planning mode): two
@@ -199,7 +198,7 @@ def seed(base):
             f"| Golden set review [#D-{d21['id']}] | @avery |  | 2 | MEDIUM | Development | | |\n"
             f"| Upgrade CI runners | @riley |  | 4 | LOW | Testing | | |\n"
             f"| Fix flaky login test | @sam |  | 1 | LOW | Done | | |\n")
-    first = text.find(empty)
+    first = text.index(empty)
     text = text[:first] + rows + text.replace(empty, "", 3)[first:]
     for old, new in (("| @QingHao  |                |                 |",
                       "| @sam      | 6              | 3               |"),
@@ -233,8 +232,12 @@ def main():
     folder = tempfile.mkdtemp(prefix="mastermind-ui-")
     for sub in ("data", "sprints", "templates"):
         os.makedirs(os.path.join(folder, sub))
-    shutil.copy(os.path.join(ROOT, "templates", "sprint.md"),
-                os.path.join(folder, "templates", "sprint.md"))
+    # LF whatever the checkout: with core.autocrlf on, Windows has this file as
+    # CRLF, and the seed finds the template's empty rows by their exact text.
+    with open(os.path.join(ROOT, "templates", "sprint.md"), encoding="utf-8") as handle:
+        template = handle.read()
+    with open(os.path.join(folder, "templates", "sprint.md"), "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(template)
 
     from app import db
     from app import main as app_main
