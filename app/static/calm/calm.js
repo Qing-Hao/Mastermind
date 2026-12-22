@@ -58,6 +58,9 @@ const I = {
   folder:'<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
   link:'<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   grid:'<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>',
+  board:'<rect x="4" y="4" width="4.5" height="16" rx="1.5"/><rect x="10" y="4" width="4.5" height="10" rx="1.5"/><rect x="16" y="4" width="4.5" height="13" rx="1.5"/>',
+  map:'<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="19" cy="18" r="2"/><path d="m6.5 6.5 3.3 3.3M17.4 7.2l-3 2.7M7.4 17.6l2.5-3M17.4 16.7l-2.9-2.5"/>',
+  filter:'<path d="M4 6h16M7 12h10M10 18h4"/>',
   old:'<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'
 };
 const ic = (k, s = 18, w = 1.7) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[k]}</svg>`;
@@ -67,7 +70,7 @@ const st = {
   view: 'home', pid: 0, pmode: 'time', win: 'quarter', off: 0,
   f: {track: new Set(), status: new Set(['dated', 'active', 'overdue', 'ready']), tier: new Set(), kind: new Set(), person: ''},
   as: '',                  // Home's "show for @handle", from the link only, never stored
-  open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, shot: false, arch: false, showIdeas: true, showDone: false,
+  open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, fopen: false, shot: false, arch: false, showIdeas: true, showDone: false,
   spn: 0, smode: '',       // Sprint: which file, and a mode picked by hand (else today against its dates)
   mode: 'light'
 };
@@ -1023,22 +1026,28 @@ function fload(qs) {
   });
 }
 function setPlanHash(replace = true) { const h = '#/plan' + (fqs() ? '?' + fqs() : ''); if (location.hash !== h) { if (replace) history.replaceState(null, '', h); else history.pushState(null, '', h); } }
+/* One Filter button, opened in place. What is on shows beside it with the panel
+   shut, so nobody has to open it to learn why a project is missing. */
 function fbar() {
-  const f = st.f, more = f.tier.size + f.kind.size;
-  const sums = [...f.tier].map(v => ['tier', v, v === '0' ? 'Unranked' : 'Tier ' + v]).concat([...f.kind].map(v => ['kind', v, v || 'No kind']));
-  const tracks = allTracks(), hasNone = S.projects.some(p => !rootTrack(p));
+  const f = st.f, L = (g, v) => g === 'track' ? v || 'No track' : g === 'tier' ? v === '0' ? 'Unranked' : 'Tier ' + v : v || 'No kind';
+  const on = ['track', 'tier', 'kind'].flatMap(g => [...f[g]].map(v => [g, v, L(g, v)]));
+  const own = [...f.status].sort().join() !== DEFAULT_STATUS.slice().sort().join();
+  if (own) on.unshift(['status', '', f.status.size ? FSTAT.filter(([k]) => f.status.has(k)).map(([, l]) => l).join(', ') : 'Any status']);
+  if (f.person) on.push(['person', '', '@' + f.person]);
+  const shown = S.projects.filter(p => passF(p)).length, o = st.fopen;
+  const row = (l, body, note = '') => `<div class="frow"><span class="fl">${l}</span><div class="fgrp">${body}${note}</div></div>`;
   return `<div class="fbar" role="group" aria-label="Filters">
-    <div class="fgrp"><span class="fl">Track</span>${tracks.map(t => fchip('track', t, t, `<i class="tdot" style="background:var(--i${tcol(t)})"></i>`)).join('')}${hasNone ? fchip('track', '', 'No track') : ''}</div><span class="fsep"></span>
-    <div class="fgrp"><span class="fl">Status</span>${FSTAT.filter(([k]) => fcount('status', k) || f.status.has(k)).map(([k, l]) => fchip('status', k, l)).join('')}</div><span class="fsep"></span>
-    <button type="button" class="fchip" data-act="fmore" data-k="fmore" aria-pressed="${more > 0}">More filters${more ? ` · ${more}` : ''}</button>
-    <button type="button" class="fchip" data-act="fperson" data-k="fperson" aria-pressed="${!!f.person}">${f.person ? `<span class="who">${avatar(f.person)}@${esc(f.person)}</span>` : 'Person'}</button>
-    ${sums.length || f.person ? `<span class="fsum">${sums.map(([g, v, l]) => `<button type="button" class="sc" data-act="frm" data-g3="${g}|${esc(v)}" aria-label="Remove ${esc(l)}">${esc(l)} ×</button>`).join('')}${f.person ? `<button type="button" class="sc" data-act="frm" data-g3="person|" aria-label="Remove person">@${esc(f.person)} ×</button>` : ''}</span>` : ''}
-    <button type="button" class="ghost" data-act="fclear" data-k="fclear">Clear all</button><button type="button" class="ghost" data-act="flink" data-k="flink" data-tip="The filter is in the link, so you can share this view">${ic('link', 15)}Copy link</button>
-  </div>${f.person ? `<p class="flegend"><span class="pm own"></span> @${esc(f.person)} owns it &nbsp; <span class="pm work"></span> @${esc(f.person)} has open sprint rows on it, through a D- link</p>` : ''}`;
-}
-function fmorePop(btn) {
-  pop(btn, `<h3>More filters</h3><div class="lbl" style="font-size:12.5px;color:var(--faint);font-weight:650">Tier</div><div class="fgrp">${[['1', 'Tier 1'], ['2', 'Tier 2'], ['3', 'Tier 3'], ['0', 'Unranked']].map(([v, l]) => fchip('tier', v, l)).join('')}</div>
-    <div class="lbl" style="font-size:12.5px;color:var(--faint);font-weight:650">Kind <span style="font-weight:400">· the counts are the work mix</span></div><div class="fgrp">${[...new Set([...KINDS, ...S.projects.map(p => p.kind || '').filter(Boolean)]), ''].map(k => fchip('kind', k, k || 'No kind')).join('')}</div>`, 480);
+    <button type="button" class="btn soft fbtn" data-act="ffold" data-k="ffold" aria-expanded="${o}" aria-controls="fpanel">${ic('filter', 16, 2)}Filter${on.length ? `<span class="fn">${on.length}</span>` : ''}</button>
+    ${on.length ? `<span class="fsum">${on.map(([g, v, l]) => `<button type="button" class="sc" data-act="frm" data-g3="${g}|${esc(v)}" aria-label="Remove ${esc(l)}">${esc(l)} ×</button>`).join('')}</span><button type="button" class="ghost" data-act="fclear" data-k="fclear">Clear all</button>` : ''}
+    <span class="fcount" data-tip="${own ? '' : 'Planning, done and ideas are hidden until you pick them under Status'}">${shown} of ${plural(S.projects.length, 'project')}</span>
+    <button type="button" class="ghost" data-act="flink" data-k="flink" data-tip="The filter is in the link, so you can share this view">${ic('link', 15)}Copy link</button>
+  </div>${o ? `<div class="fpanel" id="fpanel">
+    ${row('Status', FSTAT.filter(([k]) => fcount('status', k) || f.status.has(k)).map(([k, l]) => fchip('status', k, l)).join(''))}
+    ${row('Track', allTracks().map(t => fchip('track', t, t, `<i class="tdot" style="background:var(--i${tcol(t)})"></i>`)).join('') + (S.projects.some(p => !rootTrack(p)) ? fchip('track', '', 'No track') : ''))}
+    ${row('Tier', [['1', 'Tier 1'], ['2', 'Tier 2'], ['3', 'Tier 3'], ['0', 'Unranked']].map(([v, l]) => fchip('tier', v, l)).join(''))}
+    ${row('Kind', [...new Set([...KINDS, ...S.projects.map(p => p.kind || '').filter(Boolean)]), ''].map(k => fchip('kind', k, k || 'No kind')).join(''))}
+    ${row('Person', `<button type="button" class="fchip" data-act="fperson" data-k="fperson" aria-pressed="${!!f.person}">${f.person ? `<span class="who">${avatar(f.person)}@${esc(f.person)}</span>` : 'Anyone'}</button>`)}
+  </div>` : ''}${f.person ? `<p class="flegend"><span class="pm own"></span> @${esc(f.person)} owns it &nbsp; <span class="pm work"></span> @${esc(f.person)} has open sprint rows on it, through a D- link</p>` : ''}`;
 }
 const pmark = p => { const h = st.f.person; if (!h) return ''; if (owns(p, h)) return `<span class="pm own" data-tip="@${esc(h)} owns this"></span>`; if (worksOn(p, h)) return `<span class="pm work" data-tip="@${esc(h)} has open sprint rows on this"></span>`; return ''; };
 
@@ -1144,8 +1153,9 @@ function plan() {
   const W = periodAt(st.win, st.off), ideas = S.projects.filter(p => stageOf(p) === 'idea');
   return `<div class="page wide">
     <h1 class="title" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">Plan <button type="button" class="btn soft" data-act="newproj" data-k="newproj" style="margin-top:8px">${ic('plus', 16)}New project</button></h1>
+    <div class="vtabs" role="group" aria-label="View">${[['time', 'road', 'Timeline', 'When the work happens'], ['board', 'board', 'Board', 'Checkpoints, quarter by quarter'], ['map', 'map', 'Map', 'How projects group and connect']].map(([k, i, l, s]) => `<button type="button" data-pm="${k}" data-k="pm-${k}" aria-pressed="${st.pmode === k}">${ic(i, 22)}<span><b>${l}</b><small>${s}</small></span></button>`).join('')}</div>
+    ${fbar()}
     <div class="plan-bar">
-      <div class="seg" role="group" aria-label="View"><button type="button" data-pm="time" data-k="pm-time" aria-pressed="${st.pmode === 'time'}">Timeline</button><button type="button" data-pm="board" data-k="pm-board" aria-pressed="${st.pmode === 'board'}">Board</button><button type="button" data-pm="map" data-k="pm-map" aria-pressed="${st.pmode === 'map'}">Map</button></div>
       ${st.pmode === 'board' ? `<button type="button" class="ghost" data-act="rmprev" aria-label="Earlier">‹</button><button type="button" class="ghost" data-act="rmtoday">This quarter</button><button type="button" class="ghost" data-act="rmnext" aria-label="Later">›</button><button type="button" class="qbtn" data-tip="Drag a checkpoint to another quarter to move it. Quarters are calendar quarters." aria-label="How the board works">?</button>`
         : st.pmode === 'map' ? `<div class="seg" role="group" aria-label="Show"><button type="button" data-act="ideas" aria-pressed="${st.showIdeas}">Ideas</button><button type="button" data-act="done" aria-pressed="${st.showDone}">Finished</button></div><button type="button" class="qbtn" data-tip="Size is effort, fill is progress. Point at a project to see what it waits on and what waits on it." aria-label="How the map works">?</button>`
         : `<div class="seg" role="group" aria-label="Window">${[['quarter', 'Quarter'], ['half', 'Half-year'], ['year', 'Year']].map(([k, l]) => `<button type="button" data-win="${k}" data-k="win-${k}" aria-pressed="${st.win === k}">${l}</button>`).join('')}</div>
@@ -1153,7 +1163,6 @@ function plan() {
       <span class="per"><b>${W.label}</b>${fmt(W.s)} – ${fmtY(add(W.e, -1))}${W.now ? '<span class="tag ok">You are here</span>' : ''}</span>
       <button type="button" class="qbtn" data-tip="Drag a phase sideways, or focus it and use the arrow keys, to move it a week; a committed one asks why." aria-label="How the timeline works">?</button>`}
     </div>
-    ${fbar()}
     ${st.pmode === 'board' ? board() : st.pmode === 'map' ? '<svg id="map" role="img" aria-label="Map of tracks and projects" style="margin-top:12px"></svg>' : timeline()}
     <section class="sec" style="margin-top:34px"><div class="sec-h"><h2>Ideas</h2><button type="button" class="qbtn" data-tip="Not committed to yet. Plan one in weeks, give it a checkpoint, promote it." aria-label="About ideas">?</button></div>
       <div class="ideas-row">${ideas.map(p => `<a class="idea-chip" href="#/project/${p.id}">${ic('idea', 15)}${esc(p.name)}</a>`).join('')}
@@ -1760,9 +1769,9 @@ const ACT = {
   finish: () => finishDlg(S.plan.project), slips: () => slipsPop(), rebaseline: () => rebaselineDlg(S.plan.project),
   shot: () => { st.shot = !st.shot; render(true); },
   export: async () => { try { const data = await api('/api/export'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'})); a.download = `roadmap-${iso(TODAY)}.json`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); } catch (e) { fail(e); } },
-  fmore: b => fmorePop(b),
+  ffold: () => { st.fopen = !st.fopen; render(); },
   fperson: b => loadPeople().then(() => pick(b, {opts: [{v: '', label: 'Anyone'}, ...S.people.map(x => ({v: x.handle, label: x.handle, html: who(x.handle), sub: x.display_name || ''}))], cur: st.f.person, free: true, ph: 'Whose work?', onPick: v => { st.f.person = v; setPlanHash(false); refresh(); }})),
-  frm: b => { const [g, v] = b.dataset.g3.split('|'); if (g === 'person') st.f.person = ''; else st.f[g].delete(v); setPlanHash(); render(); },
+  frm: b => { const [g, v] = b.dataset.g3.split('|'); if (g === 'person') st.f.person = ''; else if (g === 'status') st.f.status = new Set(DEFAULT_STATUS); else st.f[g].delete(v); setPlanHash(); render(); },
   fclear: () => { st.f = {track: new Set(), status: new Set(DEFAULT_STATUS), tier: new Set(), kind: new Set(), person: ''}; setPlanHash(); render(); },
   flink: async () => { setPlanHash(); try { await navigator.clipboard.writeText(location.href); toast('Link copied. It opens this view with these filters.'); } catch (e) { toast('Copy this page\'s address: the filters are in it.'); } },
   rmprev: () => { st.off--; setPlanHash(); render(); }, rmnext: () => { st.off++; setPlanHash(); render(); }, rmtoday: () => { st.off = 0; setPlanHash(); render(); },
@@ -1776,7 +1785,7 @@ document.addEventListener('click', e => {
   if (a && a.matches('[role=menuitem]')) { close(); ACT[a.dataset.act] && ACT[a.dataset.act](a, e); return; }
   if (t.closest('[data-close]')) { close(); return; }
   if (a && !a.disabled && ACT[a.dataset.act]) { ACT[a.dataset.act](a, e); return; }
-  const fc = t.closest('[data-fc]'); if (fc) { const [g, v] = fc.dataset.fc.split('|'); st.f[g].has(v) ? st.f[g].delete(v) : st.f[g].add(v); setPlanHash(); if ($('#layer .popc')) { render(); fmorePop($('[data-act="fmore"]')); } else render(); return; }
+  const fc = t.closest('[data-fc]'); if (fc) { const [g, v] = fc.dataset.fc.split('|'); st.f[g].has(v) ? st.f[g].delete(v) : st.f[g].add(v); setPlanHash(); render(); return; }
   const sm = t.closest('[data-smode]'); if (sm) { st.smode = sm.dataset.smode; history.replaceState(null, '', `#/sprint/${S.spage ? S.spage.number : ''}?mode=${st.smode}`); render(); return; }
   const pm = t.closest('[data-pm]'); if (pm) { st.pmode = pm.dataset.pm; st.off = 0; setPlanHash(false); render(); return; }
   const wn = t.closest('[data-win]'); if (wn) { st.win = wn.dataset.win; st.off = 0; setPlanHash(); render(); return; }
