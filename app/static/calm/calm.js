@@ -70,7 +70,7 @@ const st = {
   view: 'home', pid: 0, pmode: 'time', win: 'quarter', off: 0,
   f: {track: new Set(), status: new Set(['dated', 'active', 'overdue', 'ready']), tier: new Set(), kind: new Set(), person: ''},
   as: '',                  // Home's "show for @handle", from the link only, never stored
-  open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, fopen: false, shot: false, arch: false, showIdeas: true, showDone: false,
+  open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, draft: null, fopen: false, shot: false, arch: false, showIdeas: true, showDone: false,
   spn: 0, smode: '',       // Sprint: which file, and a mode picked by hand (else today against its dates)
   mode: 'light'
 };
@@ -1536,7 +1536,8 @@ const inDays = n => n === 0 ? 'today' : n > 0 ? `in ${plural(n, 'day')}` : `${pl
 
 /* Lines on their way to the file: a redraw meanwhile draws them as typed. */
 const saving = new Set();
-const drawSaving = one => { const r = S.spage && S.spage.number === one.n && S.spage.rows.find(x => x.block === one.block && x.row === one.row); if (r) one.draw(r); };
+const drawSaving = one => { const r = S.spage && S.spage.number === one.n && S.spage.rows.find(x => x.block === one.block && x.row === one.row);
+  if (r && (one.was === undefined || r.task_raw === one.was)) one.draw(r); };   // an answer that already has it is left alone
 let spageAsked = 0, spageKept = 0;
 async function loadSprintPage() {
   const list = await api('/api/sprints'); S.sprints = list;
@@ -1580,28 +1581,37 @@ function refTag(P, r) {
    shown and not ticked here: that tick belongs to the plan. */
 function subRow(r, z) {
   const k = `${r.block}:${r.row}:${z.line}`, tied = z.refs.length > 0;
-  return `<div class="sub" style="margin-left:${z.depth * 16}px">${z.done === null ? '<span class="dot">•</span>' : `<input type="checkbox" data-subtick="${k}" data-k="st-${k}" ${z.done ? 'checked' : ''} ${tied ? 'disabled' : ''} aria-label="${esc(z.text || 'Subtask')}">`}${z.refs.map(x => `<span class="dchip" data-tip="Ticked on the project, not here">${esc(x)}</span>`).join('')}${tied ? `<span class="subt">${esc(z.text)}</span>` : `<input class="scell ${z.done ? 'off' : ''}" data-sub="${k}" data-k="su-${k}" data-was="${esc(z.text)}" value="${esc(z.text)}" aria-label="Subtask">`}</div>`;
+  return `<div class="sub" style="margin-left:${z.depth * 16}px">${z.done === null ? '<span class="dot">•</span>' : `<input type="checkbox" data-subtick="${k}" data-k="st-${k}" ${z.done ? 'checked' : ''} ${tied ? 'disabled' : ''} aria-label="${esc(z.text || 'Subtask')}">`}${z.refs.map(x => `<span class="dchip" data-tip="Ticked on the project, not here">${esc(x)}</span>`).join('')}${tied ? `<span class="subt">${esc(z.text)}</span>` : `<input class="scell ${z.done ? 'off' : ''}" data-sub="${k}" data-k="su-${k}" data-was="${esc(z.text)}" value="${esc(z.text)}" aria-label="Subtask">`}<button type="button" class="rx" tabindex="-1" data-act="srsubrm" data-at="${k}" aria-label="Remove ${esc(z.text || 'this line')}" data-tip="Remove">${ic('x', 14, 2)}</button></div>`;
+}
+/* A subtask being typed. Nothing is written until it has text, so leaving it empty leaves nothing behind. */
+const draftFor = r => st.draft && st.draft.n === S.spage.number && st.draft.block === r.block && st.draft.row === r.row ? st.draft : null;
+const draftRow = g => `<div class="sub draft" style="margin-left:${g.depth * 16}px"><input type="checkbox" disabled tabindex="-1" aria-hidden="true"><input class="scell" data-draft data-k="draft" value="${esc(g.text)}" placeholder="Subtask, then Enter" aria-label="New subtask"></div>`;
+function subsOf(r) {
+  const g = draftFor(r), out = r.subtasks.map(z => subRow(r, z) + (g && g.after === z.line ? draftRow(g) : ''));
+  if (g && !r.subtasks.some(z => z.line === g.after)) out.push(draftRow(g));
+  return out.length ? `<div class="subs">${out.join('')}</div>` : '';
 }
 function spRow(P, r, i) {
   const k = `${r.block}:${r.row}`;
   return `<tr class="${r.linked ? '' : 'xrow'}" data-srow="${i}">
-    <td><div class="tc">${refTag(P, r)}<input class="scell st" data-sc="${k}:${r.task_at}:task" data-k="sc-${k}-t" data-was="${esc(r.task)}" value="${esc(r.task)}" aria-label="Task"><button type="button" class="linkb subadd" data-act="srsub" data-at="${k}" data-k="ss-${k}" aria-label="Add a subtask to ${esc(r.task)}">${ic('plus', 13, 2)}Subtask</button></div>
-      ${r.subtasks.length ? `<div class="subs">${r.subtasks.map(z => subRow(r, z)).join('')}</div>` : ''}</td>
+    <td><div class="tc">${refTag(P, r)}<input class="scell st" data-sc="${k}:${r.task_at}:task" data-k="sc-${k}-t" data-was="${esc(r.task)}" value="${esc(r.task)}" aria-label="Task"><button type="button" class="linkb subadd" tabindex="-1" data-act="srsub" data-k="ss-${k}" aria-label="Add a subtask to ${esc(r.task)}">${ic('plus', 13, 2)}Subtask</button></div>
+      ${subsOf(r)}</td>
     <td><input class="scell" data-sc="${k}:${r.pic_at}:pic" data-k="sc-${k}-p" data-was="${esc(r.pic)}" value="${esc(r.pic)}" placeholder="—" aria-label="PIC"></td>
     ${r.points_at >= 0 ? `<td><input class="scell num" data-sc="${k}:${r.points_at}:sp" data-k="sc-${k}-s" data-was="${esc(r.sp_raw)}" value="${esc(r.sp_raw)}" placeholder="–" aria-label="SP"></td>` : ''}
-    ${r.status_at >= 0 ? `<td><button type="button" class="px ${SP_STATUS_CLS(r.status)}" data-act="srstatus" data-i="${i}" data-k="sc-${k}-st">${esc(r.status || 'No status')}</button></td>` : ''}</tr>`;
+    ${r.status_at >= 0 ? `<td><button type="button" class="px ${SP_STATUS_CLS(r.status)}" data-act="srstatus" data-i="${i}" data-k="sc-${k}-st">${esc(r.status || 'No status')}</button></td>` : ''}
+    <td class="rxc"><button type="button" class="rx" tabindex="-1" data-act="srrm" aria-label="Remove ${esc(r.task)} from this sprint" data-tip="Remove from this sprint">${ic('x', 15, 2)}</button></td></tr>`;
 }
 /* The file's own sections, projects as parents inside each (amendment 20). An
    empty one is drawn too, so there is always somewhere to put unplanned work. */
 function spSections(P) {
   if (!P.sections.length) return `<p class="empty1">No task table in this file. <a class="linkb" href="/#/sprint/${P.number}">Open it in the editor</a></p>`;
-  return P.sections.map(s => {
-    const at = P.tables.find(t => t.block === s.block).positions, cols = 2 + (at.sp >= 0) + (at.status >= 0), n = s.extra.length + s.projects.reduce((a, g) => a + g.rows.length, 0);
+  return `<p class="keys"><span><kbd>Enter</kbd> subtask</span><span><kbd>Shift</kbd> <kbd>Enter</kbd> next task</span><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Backspace</kbd> on an empty one removes it</span></p>` + P.sections.map(s => {
+    const at = P.tables.find(t => t.block === s.block).positions, cols = 3 + (at.sp >= 0) + (at.status >= 0), n = s.extra.length + s.projects.reduce((a, g) => a + g.rows.length, 0);
     const draw = ats => ats.map(i => spRow(P, P.rows[i], i)).join('');
     const parents = s.projects.map(g => `<tr class="grp" data-k="grp-${s.block}-${g.id ?? 'gone'}"><td colspan="${cols}">${g.missing ? '<b>Not in the plan any more</b>' : `<a href="#/project/${g.id}"><b>${esc(g.name)}</b></a>`} <span class="muted">· ${plural(g.rows.length, 'task')}</span>${g.at_risk ? ` · <span class="late">${g.at_risk} at risk</span>` : ''}</td></tr>${draw(g.rows)}`).join('');
     const extra = s.extra.length ? (s.projects.length ? `<tr class="grp x" data-k="grp-${s.block}-extra"><td colspan="${cols}">Not linked to a project</td></tr>` : '') + draw(s.extra) : '';
     return `<section class="sptab" data-sec="${s.block}"><h2>${esc(sectionName(s.heading) || 'Tasks')}<span class="cnt">${n}</span></h2>
-      ${n ? `<table class="spt rows"><thead><tr><th>Task</th><th class="p">PIC</th>${at.sp >= 0 ? '<th class="n">SP</th>' : ''}${at.status >= 0 ? '<th class="s">Status</th>' : ''}</tr></thead><tbody>${parents}${extra}</tbody></table>` : '<p class="empty1">Nothing here yet.</p>'}
+      ${n ? `<table class="spt rows"><thead><tr><th>Task</th><th class="p">PIC</th>${at.sp >= 0 ? '<th class="n">SP</th>' : ''}${at.status >= 0 ? '<th class="s">Status</th>' : ''}<th class="x"></th></tr></thead><tbody>${parents}${extra}</tbody></table>` : '<p class="empty1">Nothing here yet.</p>'}
       <button type="button" class="linkb addrow" data-act="sradd" data-block="${s.block}" data-k="sradd-${s.block}">${ic('plus', 14, 2)}Add row</button></section>`; }).join('');
 }
 function spBar(P) {
@@ -1670,18 +1680,21 @@ function sprintPick(btn) {
       html: `<b class="spn">Sprint ${s.number}</b><span class="muted small2">${s.window ? `${fmt(d(s.window.start))} → ${fmtY(d(s.window.end))}` : 'no dates'}</span>${k ? `<span class="px ${tag[k]}">${k}</span>` : ''}`}; })});
 }
 /* Adding a row asks which deliverable first; extra work is the last choice. */
-function linkFirst(btn, block) {
+function linkFirst(btn, block, first = null) {
   const P = S.spage;
   const opts = P.choices.map(c => { const n = dueNote(c); return {v: c.id, label: `D-${c.id} ${c.name} ${c.project_name} ${c.phase_name}`,
     html: `<span class="pko">${dchip(c.id)}<span class="pkn">${esc(c.name)}<small>${esc(c.project_name)} · ${esc(c.phase_name)}</small></span><span class="pkd ${n.cls}">${esc(n.t)}</span></span>`}; });
   opts.push({v: 'extra', label: "No deliverable, it's extra work", html: `<span class="pko x"><span class="xtag">extra</span><span class="pkn">No deliverable, it's extra work</span></span>`});
+  /* From the keyboard, the row it was asked from leads: the next task is usually for the same thing. */
+  const lead = opts.findIndex(o => o.v === first); if (lead > 0) opts.unshift(...opts.splice(lead, 1));
   pick(btn, {opts, cur: null, ph: 'New row: which deliverable?', onPick: v => {
     const c = P.choices.find(x => x.id === v);
     addRow(block, c ? c.id : null, c ? c.name : 'New task');
   }});
   const dd = $('#pk .dd'); if (dd) { dd.classList.add('linkpick'); place(btn, dd); }
 }
-async function addRow(block, ref, name) {
+const addRow = (block, ref, name) => taskQueue = taskQueue.then(() => addRowNow(block, ref, name));
+async function addRowNow(block, ref, name) {
   const n = S.spage.number;
   try {
     const f = await api(`/api/sprints/${n}`), b = f.blocks[block], T = b && b.table;
@@ -1708,63 +1721,143 @@ async function addRow(block, ref, name) {
     const inp = $(`[data-sc^="${block}:${at}:"][data-sc$=":task"]`); if (inp) { inp.focus(); inp.select(); }
   } catch (e) { fail(e); }
 }
-/* One cell, through the editor's cell route: only that cell is guarded and written. */
-async function writeSprintCell(el) {
-  const P = S.spage, [block, row, c, kind] = el.dataset.sc.split(':'), r = P.rows.find(x => x.block === +block && x.row === +row);
-  const t = P.tables.find(x => x.block === +block); if (!r || !t) return;
-  const was = el.dataset.was ?? '', val = el.value.trim(); if (val === was.trim()) return;
-  if (kind === 'task') {
-    if (!val) { el.value = was; return; }
-    return taskLine(+block, +row, 0, line => { const toks = line.match(REF_TOKEN) || []; return [toks.reduce((v, x) => v.replace(x, ''), val).trim(), ...toks].join(' ').trim(); }, 'Task saved.', x => { x.task = val; });
-  }
-  let expect = was, text = val;
-  if (kind === 'sp') expect = r.sp_raw;
-  if (kind === 'pic') expect = r.pic;
-  await sprintCell(+block, t.head, +row, +c, expect, text, el, kind);
+/* The row an element was drawn for. Rows are addressed by position, and removing
+   one moves the rest, so the task it was drawn with has the last word. */
+function rowOf(el) {
+  const tr = el.closest('[data-srow]'), box = tr && tr.querySelector('[data-sc$=":task"]'); if (!box) return null;
+  const [block, row] = box.dataset.sc.split(':').map(Number), rows = S.spage.rows.filter(x => x.block === block), name = box.dataset.was;
+  const here = rows.find(x => x.row === row); if (here && here.task === name) return here;
+  const same = rows.filter(x => x.task === name); return same.length === 1 ? same[0] : null;
 }
-async function sprintCell(block, head, row, c, expect, text, el, kind) {
-  const n = S.spage.number, put = (e, x) => api(`/api/sprints/${n}/cells`, {method: 'PATCH', body: {at: block, head, cells: [{r: row, c, expect: e, text: x}]}});
-  try { await put(expect, text); if (el) el.dataset.was = el.value; toast(`${{task: 'Task', pic: 'PIC', sp: 'SP', status: 'Status'}[kind] || 'Cell'} saved.`, () => put(text, expect)); }
-  catch (e) { fail(e); }
-  refresh();
-}
-/* One line of a task cell; the others go back exactly as they were read. Queued,
-   because two lines of one cell are one guarded value: the second write states
-   what the first one left, not what the page was drawn with. */
+function rowGone() { toast('That row was moved or removed since this was drawn. Try again.', null, 'bad'); refresh(); }
+/* Every write to a row waits its turn: two lines of one cell are one guarded
+   value, so the second must state what the first one left. */
 let taskQueue = Promise.resolve();
-function taskLine(block, row, at, change, msg, draw = () => {}) {
-  const one = {n: S.spage.number, block, row, draw}; saving.add(one); drawSaving(one);
-  return taskQueue = taskQueue.then(async () => {
-    if (S.spage.number !== one.n) return;
-    const P = S.spage, n = P.number, r = P.rows.find(x => x.block === block && x.row === row), t = P.tables.find(x => x.block === block); if (!r || !t) return;
-    const parts = r.task_raw.split(/(<br\s*\/?>)/i), was = r.task_raw;
-    if (at === null) parts.push('<br>', change('')); else { if (parts[at * 2] === undefined) return; parts[at * 2] = change(parts[at * 2]); }
-    const text = parts.join(''); if (text === was) return;
-    const put = (e, x) => api(`/api/sprints/${n}/cells`, {method: 'PATCH', body: {at: block, head: t.head, cells: [{r: row, c: r.task_at, expect: e, text: x}]}});
-    try { await put(was, text); toast(msg, () => put(text, was)); } catch (e) { fail(e); }
-  }).then(() => { saving.delete(one); return refresh(); });
+function queueWrite(r, draw, job) {
+  const one = {n: S.spage.number, block: r.block, row: r.row, draw}; saving.add(one); drawSaving(one);
+  return taskQueue = taskQueue.then(async () => { if (S.spage && S.spage.number === one.n) await job(one); }).catch(fail).then(() => { saving.delete(one); return refresh(); });
 }
-const lineAt = v => v.split(':').map(Number);
-function writeSub(el) {
-  const [b, r, at] = lineAt(el.dataset.sub), was = el.dataset.was, val = el.value.trim(); if (val === was.trim()) return;
-  if (!val) { el.value = was; return; }
+/* One cell, through the editor's cell route: only that cell is guarded and written. */
+function writeSprintCell(el) {
+  const kind = el.dataset.sc.split(':')[3], was = el.dataset.was ?? '', val = el.value.trim(); if (val === was.trim()) return;
+  if (kind === 'task' && !val) { el.value = was; return; }
+  const r = rowOf(el); if (!r) { rowGone(); return; }
   el.dataset.was = val;
-  return taskLine(b, r, at, line => LINE_HEAD.exec(line)[1] + val, 'Subtask saved.', x => { const z = x.subtasks.find(y => y.line === at); if (z) z.text = val; });
+  if (kind === 'task') return taskLine(r, 0, line => { const toks = line.match(REF_TOKEN) || []; return [toks.reduce((v, x) => v.replace(x, ''), val).trim(), ...toks].join(' ').trim(); }, 'Task saved.', x => { x.task = val; });
+  return kind === 'sp' ? sprintCell(r, r.points_at, r.sp_raw, val, 'SP', x => { x.sp_raw = val; }) : sprintCell(r, r.pic_at, r.pic, val, 'PIC', x => { x.pic = val; });
+}
+const putCell = (n, r, c, expect, text) => api(`/api/sprints/${n}/cells`, {method: 'PATCH', body: {at: r.block, head: S.spage.tables.find(x => x.block === r.block).head, cells: [{r: r.row, c, expect, text}]}});
+function sprintCell(r, c, expect, text, name, draw) {
+  return queueWrite(r, draw, async one => { await putCell(one.n, r, c, expect, text); toast(`${name} saved.`, () => putCell(one.n, r, c, text, expect)); });
+}
+/* The task cell as its lines and the `<br>`s between them; whatever `edit` leaves
+   alone goes back exactly as it was read. */
+function taskEdit(r, edit, msg, draw = () => {}) {
+  return queueWrite(r, draw, async one => {
+    const now = S.spage.rows.find(x => x.block === r.block && x.row === r.row); if (!now) return;
+    const was = now.task_raw, parts = was.split(/(<br\s*\/?>)/i); edit(parts);
+    const text = parts.join(''); if (text === was) return;
+    one.was = was; await putCell(one.n, now, now.task_at, was, text); toast(msg, () => putCell(one.n, now, now.task_at, text, was));
+  });
+}
+const taskLine = (r, at, change, msg, draw) => taskEdit(r, p => { if (p[at * 2] !== undefined) p[at * 2] = change(p[at * 2]); }, msg, draw);
+const lineAt = v => +v.split(':')[2];
+function writeSub(el) {
+  const at = lineAt(el.dataset.sub), was = el.dataset.was, val = el.value.trim(); if (val === was.trim()) return;
+  if (!val) { el.value = was; return; }
+  const r = rowOf(el); if (!r) { rowGone(); return; }
+  el.dataset.was = val;
+  return taskLine(r, at, line => LINE_HEAD.exec(line)[1] + val, 'Subtask saved.', x => { const z = x.subtasks.find(y => y.line === at); if (z) z.text = val; });
 }
 function tickSub(el) {
-  const [b, r, at] = lineAt(el.dataset.subtick), on = el.checked;
-  return taskLine(b, r, at, line => line.replace(/☐|☑|\[[ xX]\]/, x => x[0] === '[' ? (on ? '[x]' : '[ ]') : on ? '☑' : '☐'), on ? 'Subtask ticked.' : 'Subtask unticked.', x => { const z = x.subtasks.find(y => y.line === at); if (z) z.done = on; });
+  const at = lineAt(el.dataset.subtick), on = el.checked, r = rowOf(el); if (!r) { rowGone(); return; }
+  return taskLine(r, at, line => line.replace(/☐|☑|\[[ xX]\]/, x => x[0] === '[' ? (on ? '[x]' : '[ ]') : on ? '☑' : '☐'), on ? 'Subtask ticked.' : 'Subtask unticked.', x => { const z = x.subtasks.find(y => y.line === at); if (z) z.done = on; });
 }
-async function addSub(btn) {
-  const [b, r] = lineAt(btn.dataset.at); await taskLine(b, r, null, () => '  ☐ New subtask', 'Subtask added. Name it.');
-  await load(); render(true);
-  const boxes = $$(`[data-sub^="${b}:${r}:"]`), inp = boxes[boxes.length - 1]; if (inp) { inp.focus(); inp.select(); }
+/* A new line goes under the one it was asked from, past that one's own children. */
+function openDraft(r, from = null) {
+  const all = r.subtasks; let i = from === null ? all.length - 1 : all.findIndex(z => z.line === from);
+  const near = from === null ? all.find(z => z) : all[i];
+  if (from !== null) while (all[i + 1] && all[i + 1].depth > near.depth) i++;
+  st.draft = {n: S.spage.number, block: r.block, row: r.row, after: i >= 0 ? all[i].line : 0, like: near ? near.line : 0, depth: near ? near.depth : 1, box: !near || near.done !== null, text: ''};
+  render(true); $('[data-draft]')?.focus();
+}
+function saveDraft(g) {
+  const val = g.text.trim(), r = S.spage && S.spage.number === g.n && S.spage.rows.find(x => x.block === g.block && x.row === g.row); if (!val || !r) return null;
+  const at = g.after + 1;
+  taskEdit(r, p => { const head = g.like ? LINE_HEAD.exec(p[g.like * 2] || '')[1].replace('☑', '☐').replace(/\[[xX]\]/, '[ ]') : ''; p.splice(g.after * 2 + 1, 0, '<br>', (head.trim() ? head : '  ☐ ') + val); }, 'Subtask added.',
+    x => { x.subtasks.forEach(z => { if (z.line >= at) z.line++; }); const i = x.subtasks.findIndex(z => z.line > at), z = {line: at, depth: g.depth, done: g.box ? false : null, text: val, refs: []}; i < 0 ? x.subtasks.push(z) : x.subtasks.splice(i, 0, z); });
+  return at;
+}
+function removeSub(el, at) {
+  const r = rowOf(el); if (!r) { rowGone(); return; }
+  taskEdit(r, p => p.splice(at * 2 - 1, 2), 'Subtask removed.', x => { x.subtasks = x.subtasks.filter(z => z.line !== at); x.subtasks.forEach(z => { if (z.line > at) z.line--; }); });
+}
+/* Takes the row out of this sprint's file and nothing else: the deliverable it
+   served stays in the plan. The page takes no typing meanwhile, because every
+   row under it is about to move up. */
+function removeRow(el) {
+  const boxes = $$('#view [data-sc$=":task"]'), at = boxes.indexOf(el.closest('[data-srow]').querySelector('[data-sc$=":task"]')), view = $('#view');
+  view.inert = true; st.draft = null;
+  return taskQueue = taskQueue.then(async () => {
+    const n = S.spage.number, r = rowOf(el); if (!r) return rowGone();
+    const f = await api(`/api/sprints/${n}`), b = f.blocks[r.block], T = b && b.table, rows = T ? T.rows.map(x => x.slice()) : [];
+    if (!T || String((rows[r.row] || [])[r.task_at] || '').trim() !== r.task_raw) throw new ApiError(409, 'That row changed since this was drawn. Nothing was removed.');
+    const [gone] = rows.splice(r.row, 1), total = x => /^total$/i.test(String(x[0] || '').replace(/[*_]/g, '').trim());
+    if (!rows.some(x => !total(x))) rows.unshift(gone.map(() => ''));   // a table keeps a row to write in
+    const raw = (await api('/api/sprints/table', {method: 'POST', body: {head: T.head, align: T.align || [], rows}})).blocks[0].raw;
+    const put = (a, z) => api(`/api/sprints/${n}/blocks`, {method: 'PATCH', body: {at: r.block, expect: [a], blocks: [{raw: z}]}});
+    await put(b.raw, raw); toast(`“${r.task}” removed from Sprint ${n}.`, () => put(raw, b.raw));
+  }).catch(fail).then(async () => { await load(); view.inert = false; render(true); const left = $$('#view [data-sc$=":task"]'); (left[Math.max(0, at - 1)] || $('[data-act="sradd"]'))?.focus(); });
 }
 function statusPick(btn) {
-  const P = S.spage, r = P.rows[+btn.dataset.i], t = P.tables.find(x => x.block === r.block);
+  const r0 = rowOf(btn); if (!r0) { rowGone(); return; }
   const seen = (S.statuses || []).map(s => s.value), opts = [...new Set(['Not Started', 'Development', 'PR Review', 'Testing', 'Done', 'Blocked', ...seen])].map(v => ({v, label: v}));
-  pick(btn, {opts, cur: r.status, free: true, ph: 'Pick, or type a status', onPick: v => { if (v !== r.status) sprintCell(r.block, t.head, r.row, r.status_at, r.status, v, null, 'status'); }});
+  pick(btn, {opts, cur: r0.status, free: true, ph: 'Pick, or type a status', onPick: v => { const r = rowOf(btn); if (!r) return rowGone(); if (v !== r.status) sprintCell(r, r.status_at, r.status, v, 'Status', x => { x.status = v; }); }});
 }
+/* ---------- the keyboard on the Sprint page ----------
+ * As in the classic editor's cells: Enter on a task opens a line under it, Enter
+ * on a line opens the next, Enter on an empty one is the way out. Shift+Enter is
+ * the next task. Backspace takes away what is already empty. */
+const SPKIND = ['[data-sc$=":task"], #view [data-sub], #view [data-draft]', '[data-sc$=":pic"]', '[data-sc$=":sp"]'];
+document.addEventListener('keydown', e => {
+  const el = e.target; if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || !el.matches || !el.matches('#view .spt.rows input.scell')) return;
+  const k = e.key, draft = el.matches('[data-draft]'), sub = el.matches('[data-sub]'), task = el.matches('[data-sc$=":task"]');
+  const take = () => { e.preventDefault(); e.stopPropagation(); };
+  const field = (tr, i) => { const next = [...tr.querySelectorAll('[data-sc$=":pic"], [data-sc$=":sp"], [data-act="srstatus"]')][i]; if (next) { next.focus(); next.select && next.select(); } else el.blur(); };
+  if (k === 'ArrowDown' || k === 'ArrowUp') {
+    const set = SPKIND.find(x => el.matches(x.replace(/#view /g, ''))), all = $$('#view ' + set), to = all[all.indexOf(el) + (k === 'ArrowDown' ? 1 : -1)];
+    take(); if (to) to.focus(); return;
+  }
+  if (k === 'Enter' && e.shiftKey) {
+    const tr = el.closest('[data-srow]'), r = rowOf(el); take(); if (!r) return rowGone();
+    const box = tr.querySelector('[data-sc$=":task"]'), g = st.draft;
+    if (draft) { st.draft = null; saveDraft(g); render(true); }
+    linkFirst(draft ? $(`[data-k="${box.dataset.k}"]`) : el, r.block, r.linked ? r.ref : 'extra'); return;
+  }
+  if (k === 'Enter' && draft) {
+    const g = st.draft, tr = el.closest('[data-srow]'), at = saveDraft(g); take();
+    if (at === null) { st.draft = null; el.closest('.sub').remove(); field(tr, 0); return; }
+    st.draft = {...g, after: at, like: at, text: ''}; render(true); $('[data-draft]')?.focus(); return;
+  }
+  if (k === 'Enter' && (task || sub)) {
+    const at = sub ? lineAt(el.dataset.sub) : null, r = rowOf(el); take(); if (!r) return rowGone();
+    el.blur(); openDraft(r, at); return;
+  }
+  if (k === 'Enter') { take(); field(el.closest('[data-srow]'), el.matches('[data-sc$=":pic"]') ? 1 : 2); return; }
+  if (k === 'Escape' && draft) { const box = el.closest('[data-srow]').querySelector('[data-sc$=":task"]'); take(); st.draft = null; el.closest('.sub').remove(); box.focus(); return; }
+  if (k === 'Backspace' && !e.repeat && el.value === '' && (draft || sub || task)) {
+    take();
+    if (task) { removeRow(el); return; }
+    const all = $$('#view ' + SPKIND[0]), back = all[all.indexOf(el) - 1], key = back && back.dataset.k;
+    if (draft) st.draft = null; else removeSub(el, lineAt(el.dataset.sub));
+    render(true); if (key) $(`[data-k="${CSS.escape(key)}"]`)?.focus();
+  }
+}, true);
+document.addEventListener('input', e => { if (e.target.matches('[data-draft]') && st.draft) st.draft.text = e.target.value; });
+/* Leaving a subtask by any other way keeps what was typed, and drops it when nothing was. */
+document.addEventListener('focusout', e => { const g = st.draft, el = e.target; if (!g || !el.matches('[data-draft]')) return;
+  /* A redraw that was waiting may have replaced the box by now: the text is what counts, not the box. */
+  setTimeout(() => { if (st.draft !== g || document.activeElement?.matches('[data-draft]')) return; st.draft = null; saveDraft(g); $('[data-draft]')?.closest('.sub').remove(); render(); }, 0); });
 /* New sprint: the latest file's unfinished rows, all ticked. The ended file is only read. */
 async function newSprint() {
   const list = S.sprints || [], last = list[list.length - 1];
@@ -1796,7 +1889,7 @@ async function newSprint() {
 const ACT = {
   search, mode: () => { st.mode = st.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mm-calm-mode', st.mode); } catch (e) {} render(true); },
   settings: () => settingsSheet(), newproj: () => newProject(), pickme: b => pickMe(b),
-  sradd: b => linkFirst(b, +b.dataset.block), srsub: b => addSub(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srstatus: b => statusPick(b),
+  sradd: b => linkFirst(b, +b.dataset.block), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srstatus: b => statusPick(b),
   sraddref: b => { const P = S.spage, c = P.choices.find(x => x.id === +b.dataset.d); if (P.task_table == null) { toast('This file has no task table to add to. Open it in the editor.', null, 'bad'); return; } addRow(P.task_table, +b.dataset.d, c ? c.name : 'D-' + b.dataset.d); },
   jumpattn: (b, e) => { e.preventDefault(); $('#attn')?.scrollIntoView({behavior: 'smooth'}); $('#attn a')?.focus({preventScroll: true}); },
   arch: () => { st.arch = !st.arch; render(); },

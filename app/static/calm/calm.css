@@ -714,9 +714,18 @@ a{color:inherit;text-decoration:none}
 .sub .scell{font-size:13.5px;margin:0}.sub .scell.off{color:var(--faint);text-decoration:line-through}
 .sub input[type=checkbox]{flex:none;margin:0}.sub .dot{color:var(--faint);width:13px;text-align:center;flex:none}
 .sub .subt{color:var(--muted)}
-.subadd{flex:none;font-size:12.5px;opacity:0;white-space:nowrap}
-tr:hover .subadd,.subadd:focus-visible{opacity:1}
-@media (hover:none){.subadd{opacity:1}}
+/* Over the row, not in it: hidden, it must not take the task's name's room. */
+.spt.rows .tc{position:relative}
+.subadd{position:absolute;right:0;top:0;padding:2px 0 2px 8px;background:var(--bg);font-size:12.5px;opacity:0;pointer-events:none;white-space:nowrap}
+tr:hover .subadd,.subadd:focus-visible{opacity:1;pointer-events:auto}
+@media (hover:hover){.tc:has(input:focus) .subadd{opacity:0;pointer-events:none}}
+@media (hover:none){.subadd{position:static;opacity:1;pointer-events:auto}}
+.spt.rows th.x{width:34px}.spt.rows td.rxc{padding-left:0;padding-right:4px;text-align:right}
+.rx{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;color:var(--faint);flex:none;opacity:.55}
+.rx:hover{opacity:1;color:var(--late);background:var(--late-soft)}
+.keys{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12.5px;color:var(--muted);margin:0 0 12px}
+.keys kbd{font:600 11.5px system-ui,sans-serif;padding:1px 6px;border:1px solid var(--hair);border-bottom-width:2px;border-radius:5px;background:var(--well);color:var(--ink)}
+@media (hover:none){.keys{display:none}}
 .spt.cap td:nth-child(2){width:170px;white-space:nowrap}
 .scell{width:100%;border:0;background:none;border-radius:6px;padding:3px 5px;margin:-3px -5px;font-size:14px;color:var(--ink)}
 .scell:hover{background:var(--hover)}
