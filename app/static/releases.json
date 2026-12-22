@@ -5,6 +5,10 @@
       "date": "2026-12-20",
       "changes": [
         {
+          "title": "Plan a sprint from the keyboard, and remove what you added",
+          "text": "On the new view's Sprint page, Enter on a task goes into its subtasks and Enter again starts the next one; Enter on an empty one moves on to PIC, SP and Status. Shift+Enter starts the next task, the arrows move up and down. Every task and subtask has a cross to remove it, or press Backspace once it is empty; Undo brings it back. Removing a task takes it out of the sprint only, never out of the project's plan."
+        },
+        {
           "title": "Name someone in Notes",
           "text": "In the new view, type @ in a project's Notes to pick a teammate; the name is drawn as a chip. It is only a name in the note: nobody is notified."
         },

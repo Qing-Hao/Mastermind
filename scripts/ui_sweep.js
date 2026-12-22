@@ -748,6 +748,7 @@ c('SPR7', 'subtasks: drawn under the task, one line written at a time, the rest 
     const before = await raw();
     await page.go(`#/sprint/${n}`, '.sub');
     eq(await page.$$eval('[data-sub]', els => els.map(e => e.value)), ['Move the cache', 'New image'], 'subtasks drawn');
+    eq(await page.$$eval('[data-sc$=":task"]', els => els.filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.value)), [], 'task names cut off');
     ok(!/<br/.test(await page.inputValue('[data-was="Upgrade CI runners"]')), 'raw markup in the task box');
     /* Two lines of one cell, one straight after the other: neither write loses the other's. */
     await page.fill('[data-was="Upgrade CI runners"]', 'Upgrade CI'); await page.fill('[data-was="Move the cache"]', 'Move both caches'); await page.keyboard.press('Tab');
@@ -755,7 +756,7 @@ c('SPR7', 'subtasks: drawn under the task, one line written at a time, the rest 
     await page.click('.dates'); await page.check('[data-subtick] >> nth=0');
     await until(async () => /☑ Move both caches<br>    ☑ New image/.test(await raw()), 'tick, or the nesting under it, lost');
     await page.hover('tr:has([data-was="Verify counts"])'); await page.click('tr:has([data-was="Verify counts"]) [data-act="srsub"]');
-    await page.waitForFunction(() => document.activeElement && document.activeElement.value === 'New subtask');
+    await page.waitForFunction(() => document.activeElement && document.activeElement.matches('[data-draft]'));
     await page.keyboard.type('Compare totals'); await page.keyboard.press('Enter');
     await until(async () => { const r = (await spPage(n)).rows.find(x => x.task === 'Verify counts'); return r.ref === D().backfill && r.subtasks.length === 1 && r.subtasks[0].text === 'Compare totals' && r.subtasks[0].done === false; }, 'subtask not added');
   });
@@ -790,6 +791,68 @@ c('SPR11', 'a read answered late does not get the next edit refused', async page
     held(); await page.waitForTimeout(200);
     await name('Upgrade CI', 'Upgrade CI once more');
     await page.unrouteAll({behavior: 'ignoreErrors'});
+  });
+});
+const focused = page => page.evaluate(() => { const a = document.activeElement; return a ? a.dataset.draft !== undefined ? 'draft' : (a.dataset.sc || '').split(':')[3] || (a.dataset.sub ? 'sub' : a.dataset.act || a.className) : ''; });
+c('SPR12', 'a sprint planned from the keyboard alone: tasks, subtasks, PIC, SP, status', async page => {
+  const n = IDS.next_sprint, K = k => page.keyboard.press(k), T = t => page.keyboard.type(t);
+  const row = async name => (await spPage(n)).rows.find(r => r.task === name);
+  await keepFile(n, async () => {
+    await page.go(`#/sprint/${n}`, '.spt.rows'); await page.focus('[data-was="Verify counts"]');
+    /* No waiting between keys: a person does not wait for a save. */
+    await K('Enter'); eq(await focused(page), 'draft', 'Enter on a task');
+    await T('Pull the numbers'); await K('Enter'); await T('Compare them'); await K('Enter'); await T('Write it up'); await K('Enter'); await K('Enter');
+    eq(await focused(page), 'pic', 'Enter on an empty subtask'); await K('Enter'); eq(await focused(page), 'sp', 'Enter on PIC'); await T('8'); await K('Enter'); eq(await focused(page), 'srstatus', 'Enter on SP');
+    await until(async () => { const r = await row('Verify counts'); return r.subtasks.map(z => z.text).join() === 'Pull the numbers,Compare them,Write it up' && r.subtasks.every(z => z.done === false && z.depth === 1) && r.sp_raw === '8' && r.ref === D().backfill; }, 'subtasks or SP not written');
+    /* Shift+Enter: the same deliverable leads, so Enter takes it. */
+    await page.focus('[data-was="Verify counts"]'); await K('Shift+Enter'); await page.waitForSelector('#pk .linkpick');
+    ok(new RegExp(`^D-${D().backfill}(?!\\d)`).test((await textOf(page, '#pk .ddl button')).trim()), 'the row it came from does not lead'); await K('Enter');
+    await page.waitForFunction(() => document.activeElement && document.activeElement.value === 'Backfill job'); await T('Publish the counts'); await K('Enter'); await T('Tell the team');
+    await K('Shift+Enter'); await page.waitForSelector('#pk .linkpick'); await K('Escape');
+    await until(async () => { const r = await row('Publish the counts'); return r && r.ref === D().backfill && r.subtasks.length === 1 && r.subtasks[0].text === 'Tell the team'; }, 'the second task or its subtask is missing');
+    /* An abandoned subtask leaves nothing in the file. */
+    const before = (await GET(`/api/sprints/${n}`)).text; await page.focus('[data-was="Golden set review"]'); await K('Enter'); await K('Escape'); await K('Enter'); await K('Tab'); await page.waitForTimeout(250);
+    eq((await GET(`/api/sprints/${n}`)).text, before, 'an empty subtask was written'); ok(!(await page.$('[data-draft]')), 'the empty line stayed');
+    await page.focus('[data-was="Verify counts"]'); await K('ArrowDown'); eq(await focused(page), 'sub', 'the arrows do not move');
+  });
+});
+c('SPR14', 'a subtask left half way is saved, though a redraw was waiting for the box', async page => {
+  const n = IDS.next_sprint;
+  await keepFile(n, async () => {
+    await page.go(`#/sprint/${n}`, '.spt.rows'); await page.focus('[data-was="Upgrade CI runners"]'); await page.keyboard.press('Enter'); await page.keyboard.type('Half way');
+    /* Somebody else's write lands while the caret is in the box: its redraw waits for the caret to leave. */
+    const P = await spPage(n), r = P.rows.find(x => /^Golden/.test(x.task)), read = page.waitForResponse(x => /sprints\/\d+\/page$/.test(x.url()));
+    await api('PATCH', `/api/sprints/${n}/cells`, {at: r.block, head: P.tables.find(t => t.block === r.block).head, cells: [{r: r.row, c: r.status_at, expect: r.status, text: 'Blocked'}]});
+    await read; await page.waitForTimeout(250); await page.click('.dates');
+    await until(async () => (await spPage(n)).rows.find(x => x.task === 'Upgrade CI runners').subtasks.map(z => z.text).join() === 'Half way', 'what was typed was not saved');
+    ok(!(await page.$('[data-draft]')), 'the box stayed open');
+  });
+});
+c('SPR13', 'remove a task or a subtask, by key or by button, each with Undo; the plan is not touched', async page => {
+  const n = IDS.next_sprint, K = k => page.keyboard.press(k), names = async () => (await spPage(n)).rows.map(r => r.task);
+  await keepFile(n, async () => {
+    const all = await names(), text = (await GET(`/api/sprints/${n}`)).text, plan = JSON.stringify((await phaseRow(P().search, Q().index)).deliverables);
+    await page.go(`#/sprint/${n}`, '.spt.rows');
+    await page.click('tr:has([data-was="Verify counts"]) [data-act="srrm"]');
+    await until(async () => (await names()).join() === all.filter(x => x !== 'Verify counts').join(), 'a linked row is still there');
+    eq(JSON.stringify((await phaseRow(P().search, Q().index)).deliverables), plan, 'the deliverable changed');
+    /* Straight on to the next row, which has moved up: the edit follows the task, not the place. */
+    await page.waitForFunction(() => !document.querySelector('#view').inert); await page.fill('[data-was="Upgrade CI runners"]', 'Upgrade CI'); await page.click('.dates');
+    await until(async () => (await names()).join() === 'Golden set review,Upgrade CI,Fix flaky login test', 'the edit landed on another row');
+    await page.focus('[data-was="Fix flaky login test"]'); await K('Control+A'); await K('Backspace'); ok((await names()).includes('Fix flaky login test'), 'clearing the text removed the row'); await K('Backspace');
+    await until(async () => !(await names()).includes('Fix flaky login test'), 'Backspace on an empty extra row did not remove it');
+    await page.click('.toast button'); await until(async () => (await names()).includes('Fix flaky login test'), 'Undo did not bring it back');
+    /* Subtasks, by both ways. */
+    await page.focus('[data-was="Upgrade CI"]'); for (const s of ['One', 'Two', 'Three']) { await K('Enter'); await page.keyboard.type(s); }
+    await page.click('.dates'); const subs = async () => (await spPage(n)).rows.find(r => r.task === 'Upgrade CI').subtasks.map(z => z.text).join();
+    await until(async () => await subs() === 'One,Two,Three', 'subtasks not written: ' + await subs());
+    await page.focus('[data-was="Two"]'); await K('Control+A'); await K('Backspace'); await K('Backspace'); await page.click('.sub:has([data-was="Three"]) .rx');
+    await until(async () => await subs() === 'One', 'subtasks not removed');
+    /* The last row of a table can go too, and the table still takes a new one. */
+    for (const x of await names()) { await page.click(`tr:has([data-was="${x}"]) [data-act="srrm"]`); await until(async () => !(await names()).includes(x), x + ' not removed'); await page.waitForFunction(() => !document.querySelector('#view').inert); }
+    ok(/Nothing here yet/.test(await textOf(page, '.sptab[data-sec]')), 'the section is not drawn empty');
+    await page.click('[data-act="sradd"]'); await page.click('#pk .ddl button >> text=No deliverable'); await until(async () => (await names()).join() === 'New task', 'cannot add to an emptied table');
+    ok(text.split('\n').length - (await GET(`/api/sprints/${n}`)).text.split('\n').length <= all.length, 'more than the rows went');
   });
 });
 c('SPR8', 'unplanned work can be added during the sprint, in its own section', async page => {
