@@ -903,7 +903,7 @@ async function writeField(kind, id, field, value, old, {msg, expect, undo = true
 function finishDlg(p) {
   $('#layer').innerHTML = `<div class="veil" data-cancel></div><div class="rdlg" role="dialog" aria-modal="true" aria-label="Mark finished"><button class="x" data-cancel aria-label="Close">${ic('x', 18)}</button>
     <h2>Mark ${esc(p.name)} finished</h2><p class="sub">Every checkpoint is reached. Confirm the work is done.</p>
-    <div class="lbl"><label for="endnote">What was delivered?</label></div>${counterHTML('endnote', NOTE_MAX, 'A short summary, not a paragraph')}
+    <div class="lbl"><label for="endnote">What was delivered?</label></div>${counterHTML('endnote', NOTE_MAX, 'New usage report design; cleaned up code; can improve the dev work')}
     <p class="err" id="enderr" role="alert"></p>
     <div class="foot"><button type="button" class="ghost" data-cancel>Cancel</button><button type="button" class="btn" id="endok" disabled>Finish</button></div></div>`;
   const ok = $('#endok');
