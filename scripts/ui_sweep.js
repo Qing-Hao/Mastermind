@@ -769,6 +769,17 @@ c('SPR8', 'unplanned work can be added during the sprint, in its own section', a
     await until(async () => { const P = await spPage(IDS.sprint), s = P.sections[2]; return s.extra.length === 1 && P.rows[s.extra[0]].task === 'Customer outage'; }, 'not in the unplanned table');
   });
 });
+c('SPR9', 'the title is the way to another sprint', async page => {
+  await page.go(`#/sprint/${IDS.sprint}`, '.sigband');
+  await page.click('[data-act="sppick"]');
+  const opts = await page.$$eval('#pk .ddl button', bs => bs.map(b => b.textContent.replace(/\s+/g, ' ').trim()));
+  ok(opts.length === 2 && /^Sprint 2.*next$/.test(opts[0]) && /^Sprint 1.*current$/.test(opts[1]), 'options: ' + opts.join(' | '));
+  await page.click('#pk .ddl button >> nth=0'); await page.waitForSelector('#duesoon');
+  ok(/Sprint 2/.test(await textOf(page, 'h1')) && /sprint\/2/.test(await page.evaluate(() => location.hash)), 'did not open Sprint 2');
+  await page.focus('[data-act="sppick"]'); await page.keyboard.press('Enter'); await page.waitForSelector('#pk .dd');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await page.waitForSelector('.sigband');
+  ok(/Sprint 1/.test(await textOf(page, 'h1')), 'the keyboard did not open Sprint 1');
+});
 c('SPR4', 'capacity: available days beside the names of open rows, no SP per person', async page => {
   await page.go(`#/sprint/${IDS.next_sprint}`, '.spt.cap');
   const rows = await page.$$eval('.spt.cap tbody tr', trs => trs.map(tr => [...tr.cells].map(c => c.textContent.replace(/\s+/g, ' ').trim())));
