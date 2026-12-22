@@ -145,6 +145,7 @@ function render(force) {
   const v = $('#view');
   v.innerHTML = !S.loaded ? `<div class="page"><p class="lede">${S.error ? esc(S.error) : 'Loading…'}</p></div>` : VIEWS[st.view]();
   after[st.view] && S.loaded && after[st.view]();
+  mentionClose(); drawMentions();
   drawBlame();
   if (key) { const back = $(`[data-k="${CSS.escape(key)}"]`); if (back && !back.matches(EDITABLE)) back.focus({preventScroll: true}); }
   return true;
@@ -186,7 +187,7 @@ async function loadSettings(pid) {
 async function loadProject(id) {
   const plan = await api(`/api/projects/${id}`);
   S.plan = plan; S.planId = id; S.settings = plan.settings;
-  if (!S.people.length) api('/api/people').then(p => { S.people = p; }).catch(() => {});
+  if (!S.people.length) api('/api/people').then(p => { S.people = p; drawMentions(); }).catch(() => {});
   loadBlame(plan); loadVersions(plan);
   return plan;
 }
@@ -709,8 +710,73 @@ function slipBtn(p, plan) {
 /* Notes sit beside the page, in view while the plan is read: handover context
    is wanted while looking at the work, not after scrolling past it. Still the
    one notes box of amendment 13 -- a panel, not a thread. */
-const notesBox = p => `<div class="sec-h"><h2>Notes</h2><button type="button" class="qbtn" aria-label="About notes" data-tip="Context for whoever picks this up next: decisions, contacts, what to watch. Anyone on the team can edit it; a conversation belongs in an issue.">?</button></div>
-      <textarea class="notes" data-pnotes="${p.id}" data-k="p-notes" data-was="${esc(p.notes || '')}" aria-label="Notes" placeholder="What the next person should know: decisions, contacts, what to watch out for" ${blameAt('project', p.id, 'notes')}>${esc(p.notes || '')}</textarea>`;
+const notesBox = p => `<div class="sec-h"><h2>Notes</h2><button type="button" class="qbtn" aria-label="About notes" data-tip="Context for whoever picks this up next: decisions, contacts, what to watch. Type @ to name someone; they are not notified. Anyone on the team can edit it; a conversation belongs in an issue.">?</button></div>
+      <div class="nwrap"><div class="nmirror" aria-hidden="true"></div><textarea class="notes" data-pnotes="${p.id}" data-k="p-notes" data-was="${esc(p.notes || '')}" aria-label="Notes" placeholder="What the next person should know: decisions, contacts, what to watch out for" ${blameAt('project', p.id, 'notes')}>${esc(p.notes || '')}</textarea></div>`;
+
+/* A name in Notes, and no more: `@handle` is text in the note, picked from the
+   directory so it is spelled right, and drawn as a chip. Nothing is stored about
+   it, nobody is told, and no list anywhere is made from it.
+   The textarea stays the field -- saving, the 409 and the caret are untouched --
+   and the chips are drawn on a copy of its text lying behind it. */
+function mentionsIn(text) {
+  const names = S.people.map(p => p.handle).filter(Boolean).sort((a, b) => b.length - a.length), low = text.toLowerCase(), out = [];
+  for (let i = low.indexOf('@'); i >= 0; i = low.indexOf('@', i + 1)) {
+    if (i && /[\p{L}\p{N}_]/u.test(text[i - 1])) continue;   // an address, not a name
+    const h = names.find(n => low.startsWith(n.toLowerCase(), i + 1) && !/[\p{L}\p{N}_-]/u.test(text[i + 1 + n.length] || ''));
+    if (h) out.push([i, i + 1 + h.length]);
+  }
+  return out;
+}
+function drawMentions() {
+  const el = $('#view textarea.notes'), m = el && el.parentNode.querySelector('.nmirror'); if (!m) return;
+  let at = 0, html = ''; const t = el.value;
+  mentionsIn(t).forEach(([a, b]) => { html += esc(t.slice(at, a)) + `<mark>${esc(t.slice(a, b))}</mark>`; at = b; });
+  m.innerHTML = html + esc(t.slice(at)) + '\u200b';
+  m.style.width = el.clientWidth + 'px'; m.style.height = el.clientHeight + 'px'; m.scrollTop = el.scrollTop;
+}
+const mention = {el: null, from: 0, hits: [], sel: 0};
+function mentionClose() { if (!mention.el) return; mention.el = null; $('#mention')?.remove(); }
+function mentionAsk(el) {
+  const caret = el.selectionStart, found = el.selectionEnd === caret && /(?:^|[\s(,;:/])@([^\n@]{0,40})$/.exec(el.value.slice(0, caret));
+  const q = found ? found[1].toLowerCase() : '', hits = found ? S.people.filter(p => (p.handle + ' ' + (p.display_name || '')).toLowerCase().includes(q)).sort((a, b) => b.handle.toLowerCase().startsWith(q) - a.handle.toLowerCase().startsWith(q)).slice(0, 8) : [];
+  if (!hits.length) return mentionClose();
+  const from = caret - found[1].length - 1;
+  mention.sel = mention.el && mention.from === from ? Math.min(mention.sel, hits.length - 1) : 0;
+  Object.assign(mention, {el, from, hits}); mentionDraw();
+}
+function mentionDraw() {
+  const {el, from, hits, sel} = mention; let box = $('#mention');
+  if (!box) { box = document.createElement('div'); box.id = 'mention'; box.className = 'dd'; box.setAttribute('role', 'listbox'); box.setAttribute('aria-label', 'Name someone'); document.body.appendChild(box);
+    box.onmousedown = e => { e.preventDefault(); const b = e.target.closest('[data-i]'); if (b) mentionPick(+b.dataset.i); }; }
+  box.innerHTML = `<div class="ddl">${hits.map((p, i) => `<button type="button" tabindex="-1" role="option" data-i="${i}" aria-selected="${i === sel}">${who(p.handle)}${p.display_name ? `<small>${esc(p.display_name)}</small>` : ''}</button>`).join('')}</div>`;
+  /* Under the `@` itself: measured on the copy behind the box, which wraps as the box does. */
+  const m = el.parentNode.querySelector('.nmirror'), w = document.createTreeWalker(m, NodeFilter.SHOW_TEXT); let n, left = from;
+  while ((n = w.nextNode()) && left >= n.length) left -= n.length;
+  const r = document.createRange(); if (n) { r.setStart(n, left); r.setEnd(n, left + 1); }
+  const at = r.getBoundingClientRect(); place({getBoundingClientRect: () => at}, box);
+}
+function mentionPick(i) {
+  const {el, from, hits} = mention, p = hits[i]; if (!p) return;
+  const after = el.value.slice(el.selectionStart);
+  el.focus(); el.setSelectionRange(from, el.selectionStart);
+  document.execCommand('insertText', false, '@' + p.handle + (/^\s/.test(after) ? '' : ' '));   // typed, so Ctrl+Z and the save on leaving both work
+  mentionClose(); drawMentions();
+}
+document.addEventListener('input', e => { if (e.target.matches('textarea.notes')) { drawMentions(); mentionAsk(e.target); } });
+document.addEventListener('scroll', e => { if (e.target.matches && e.target.matches('textarea.notes')) { drawMentions(); mentionClose(); } }, true);
+document.addEventListener('focusout', e => { if (e.target.matches('textarea.notes')) { mentionClose(); setTimeout(drawMentions, 0); } });
+document.addEventListener('click', e => { if (mention.el && e.target === mention.el) mentionAsk(mention.el); });
+window.addEventListener('resize', () => { mentionClose(); drawMentions(); });
+/* Before the page's own keys: while the list is open, Enter picks and Escape shuts the list, not the edit. */
+document.addEventListener('keydown', e => {
+  if (!mention.el || e.target !== mention.el || e.isComposing) return;
+  const k = e.key;
+  if (k === 'ArrowDown' || k === 'ArrowUp') { mention.sel = (mention.sel + (k === 'ArrowDown' ? 1 : -1) + mention.hits.length) % mention.hits.length; mentionDraw(); }
+  else if (k === 'Enter' || k === 'Tab') mentionPick(mention.sel);
+  else if (k === 'Escape') mentionClose();
+  else { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(k)) mentionClose(); return; }
+  e.preventDefault(); e.stopPropagation();
+}, true);
 
 function project() {
   const plan = S.plan, p = plan.project, stg = stageOf(p);

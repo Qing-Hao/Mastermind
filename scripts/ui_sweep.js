@@ -410,6 +410,30 @@ c('P33', 'clean for screenshot', async page => {
   ok(!(await page.$('[data-act="addpc"]')) && await page.$('.shotexit'), 'tools still shown');
   await page.click('.shotexit'); await page.waitForSelector('[data-act="addpc"]');
 });
+c('NOTEAT', '@ in Notes: pick a name with the keyboard or the mouse, drawn as a chip, saved as plain text', async page => {
+  const note = async () => (await proj(P().search)).project.notes, box = 'aside.pnotes textarea.notes';
+  const chips = () => page.$$eval('.nmirror mark', ms => ms.map(m => m.textContent));
+  await page.go(`#/project/${P().search}`, box);
+  await page.fill(box, ''); await page.click(box); await page.keyboard.type('Ask @jo');
+  await page.waitForSelector('#mention'); eq(await page.$$eval('#mention button', bs => bs.length), 1, 'hits for @jo');
+  await page.keyboard.press('Enter'); ok(!(await page.$('#mention')), 'the list stayed open');
+  await page.keyboard.type('or @'); await page.waitForSelector('#mention');
+  const b = await page.$eval('#mention', e => e.getBoundingClientRect().toJSON()), vw = await page.evaluate(() => innerWidth); ok(b.left >= 0 && b.right <= vw, 'the list runs off the screen');
+  await page.click('#mention button:has-text("sam")'); await page.keyboard.type('first; mail x@sam.io, not @nobody');
+  eq(await page.inputValue(box), 'Ask @jordan or @sam first; mail x@sam.io, not @nobody', 'text');
+  eq(await chips(), ['@jordan', '@sam'], 'only people in the directory, and no address, get a chip');
+  await page.click('.crumb'); await until(async () => await note() === 'Ask @jordan or @sam first; mail x@sam.io, not @nobody', 'not saved as typed');
+  /* Escape shuts the list and keeps the edit; a name picked last still saves. */
+  await page.click(box); await page.keyboard.press('Control+End'); await page.keyboard.type(' @ri'); await page.waitForSelector('#mention');
+  await page.keyboard.press('Escape'); ok(!(await page.$('#mention')) && /@ri$/.test(await page.inputValue(box)), 'Escape lost the edit');
+  await page.keyboard.type('l'); await page.waitForSelector('#mention'); await page.keyboard.press('Tab');
+  await page.click('.crumb'); await until(async () => /@riley\s*$/.test(await note()), 'a pick as the last act was not saved');
+  await page.reload(); await page.waitForSelector('.nmirror mark'); eq(await chips(), ['@jordan', '@sam', '@riley'], 'chips after a reload');
+  /* The copy wraps as the box does, or the chips drift off their names. */
+  await page.fill(box, 'A long line that has to wrap in the panel, more than once, before it gets to @avery at the end. '.repeat(12)); await page.waitForTimeout(100);
+  const fit = await page.evaluate(() => { const t = document.querySelector('textarea.notes'), m = document.querySelector('.nmirror'); return [t.scrollHeight - m.scrollHeight, t.clientWidth - m.clientWidth]; });
+  eq(fit, [0, 0], 'the copy behind the box does not match it');
+});
 c('P34', 'no blank: page edits leave descriptions, notes and baselines alone', async page => {
   const before = await proj(P().search);
   await page.go(`#/project/${P().search}`);
