@@ -690,7 +690,7 @@ c('SPR2', 'due soon while planning: the unplanned deliverable, and + Add row wri
     ok(/all planned/.test(await textOf(page, `[data-k="ds-${Q().audit}"]`)), 'Token audit not all planned');
   });
 });
-c('SPR3', 'during the sprint: glance band, linked/extra bar, rows under their deliverable, at risk', async page => {
+c('SPR3', 'during the sprint: glance band, linked/extra bar, rows under their project, at risk', async page => {
   await page.go('#/home', '#attn');
   eq(await page.getAttribute('[data-k="nav-sprint"]', 'href'), '#/sprint', 'sidebar Sprint is not the calm page');
   await page.click('[data-k="nav-sprint"]'); await page.waitForSelector('.sigband.s4');
@@ -698,12 +698,76 @@ c('SPR3', 'during the sprint: glance band, linked/extra bar, rows under their de
   ok(/^2\s*\/10/.test((await textOf(page, '[data-k="sp-done"] .big')).trim()), 'SP done: ' + await textOf(page, '[data-k="sp-done"]'));
   eq((await textOf(page, '[data-k="sp-risk"] .big')).trim(), '1', 'at risk count');
   ok(/10 SP toward projects · 0 SP extra/.test(await textOf(page, '.lleg')), 'bar legend');
-  ok(/phase ends/.test(await textOf(page, `[data-k="grp-${D().backfill}"]`)), 'Backfill not at risk');
-  ok(/on track/.test(await textOf(page, `[data-k="grp-${D().golden}"]`)), 'Golden not on track');
+  const secs = await page.$$eval('.sptab[data-sec]', ss => ss.map(s => [s.querySelector('h2').firstChild.textContent, [...s.querySelectorAll('tr.grp b')].map(b => b.textContent)]));
+  eq(secs, [['Product Work', ['Search revamp', 'Design tokens']], ['Enablement / Platform Work', []], ['Unplanned / Interrupt Work', []]], 'three sections, projects as parents');
+  ok(/at risk/.test(await textOf(page, 'tr:has([data-was="Backfill job"]) .dchip')), 'Backfill not at risk');
+  ok(!/at risk/.test(await textOf(page, 'tr:has([data-was="Golden query set"]) .dchip')), 'Golden not on track');
   ok(/Index rebuild/.test(await textOf(page, '#touches')), 'phases touched');
   eq(await page.getAttribute('[data-k="speditor"]', 'href'), `/#/sprint/${IDS.sprint}`, 'Open in editor');
   await page.click('[data-smode="planning"]'); await page.waitForSelector('[data-act="sradd"]');
   ok(/mode=planning/.test(await page.evaluate(() => location.hash)), 'mode not in the link');
+});
+c('SPR7', 'subtasks: drawn under the task, one line written at a time, the rest of the cell as it was', async page => {
+  const n = IDS.next_sprint;
+  await keepFile(n, async () => {
+    const f = await GET(`/api/sprints/${n}`), cell = 'Upgrade CI runners<br>  ☐ Move the cache<br>    ☑ New image';
+    await api('PUT', `/api/sprints/${n}`, {text: f.text.replace('Upgrade CI runners', cell), mtime: f.mtime});
+    const raw = async () => (await spPage(n)).rows.find(r => /^Upgrade CI/.test(r.task)).task_raw;
+    const before = await raw();
+    await page.go(`#/sprint/${n}`, '.sub');
+    eq(await page.$$eval('[data-sub]', els => els.map(e => e.value)), ['Move the cache', 'New image'], 'subtasks drawn');
+    ok(!/<br/.test(await page.inputValue('[data-was="Upgrade CI runners"]')), 'raw markup in the task box');
+    /* Two lines of one cell, one straight after the other: neither write loses the other's. */
+    await page.fill('[data-was="Upgrade CI runners"]', 'Upgrade CI'); await page.fill('[data-was="Move the cache"]', 'Move both caches'); await page.keyboard.press('Tab');
+    await until(async () => await raw() === before.replace('Upgrade CI runners', 'Upgrade CI').replace('Move the cache', 'Move both caches'), 'cell after two edits');
+    await page.click('.dates'); await page.check('[data-subtick] >> nth=0');
+    await until(async () => /☑ Move both caches<br>    ☑ New image/.test(await raw()), 'tick, or the nesting under it, lost');
+    await page.hover('tr:has([data-was="Verify counts"])'); await page.click('tr:has([data-was="Verify counts"]) [data-act="srsub"]');
+    await page.waitForFunction(() => document.activeElement && document.activeElement.value === 'New subtask');
+    await page.keyboard.type('Compare totals'); await page.keyboard.press('Enter');
+    await until(async () => { const r = (await spPage(n)).rows.find(x => x.task === 'Verify counts'); return r.ref === D().backfill && r.subtasks.length === 1 && r.subtasks[0].text === 'Compare totals' && r.subtasks[0].done === false; }, 'subtask not added');
+  });
+});
+/* Both forced, not waited for: the page redrawn while a save is on its way, and a
+   read asked for before a save that is answered after it. */
+const withSubtask = (n, fn) => keepFile(n, async () => {
+  const f = await GET(`/api/sprints/${n}`);
+  await api('PUT', `/api/sprints/${n}`, {text: f.text.replace('Upgrade CI runners', 'Upgrade CI runners<br>  ☐ Move the cache'), mtime: f.mtime});
+  await fn(async status => { const P = await spPage(n), r = P.rows.find(x => /^Golden/.test(x.task)); await api('PATCH', `/api/sprints/${n}/cells`, {at: r.block, head: P.tables.find(t => t.block === r.block).head, cells: [{r: r.row, c: r.status_at, expect: r.status, text: status}]}); });
+});
+c('SPR10', 'a redraw while a tick is being saved keeps the tick', async page => {
+  const n = IDS.next_sprint;
+  await withSubtask(n, async live => {
+    await page.go(`#/sprint/${n}`, '.sub');
+    await page.route('**/cells', async r => { await new Promise(ok => setTimeout(ok, 900)); await r.continue(); });
+    await page.click('[data-subtick]'); await live('Blocked');
+    await until(async () => /Blocked/.test(await textOf(page, 'tr:has([data-was="Golden set review"])')), 'the live write was not drawn');
+    ok(await page.$eval('[data-subtick]', e => e.checked), 'the redraw took the tick back');
+    await until(async () => (await spPage(n)).rows.some(r => r.subtasks.some(z => z.done)), 'tick not saved');
+    await page.unrouteAll({behavior: 'ignoreErrors'});
+  });
+});
+c('SPR11', 'a read answered late does not get the next edit refused', async page => {
+  const n = IDS.next_sprint;
+  await withSubtask(n, async live => {
+    await page.go(`#/sprint/${n}`, '.sub');
+    let held = null, k = 0; await page.route(`**/api/sprints/${n}/page`, async r => { const first = k++ === 0, res = await r.fetch(); if (first) await new Promise(ok => { held = ok; }); await r.fulfill({response: res}); });
+    await live('Blocked'); await until(async () => held, 'no read to hold');
+    const name = async (a, b) => { await page.fill(`[data-sc$=":task"][data-was="${a}"]`, b); await page.click('.sphead .dates'); await until(async () => (await spPage(n)).rows.some(r => r.task === b), `“${b}” was refused or lost`); };
+    await name('Upgrade CI runners', 'Upgrade CI'); await page.waitForTimeout(300);
+    held(); await page.waitForTimeout(200);
+    await name('Upgrade CI', 'Upgrade CI once more');
+    await page.unrouteAll({behavior: 'ignoreErrors'});
+  });
+});
+c('SPR8', 'unplanned work can be added during the sprint, in its own section', async page => {
+  await keepFile(IDS.sprint, async () => {
+    await page.go(`#/sprint/${IDS.sprint}`, '.sigband');
+    await page.click('.sptab[data-sec]:has(h2:has-text("Unplanned")) [data-act="sradd"]'); await page.click('#pk .ddl button >> text=No deliverable');
+    await page.waitForFunction(() => document.activeElement && document.activeElement.value === 'New task');
+    await page.keyboard.type('Customer outage'); await page.keyboard.press('Enter');
+    await until(async () => { const P = await spPage(IDS.sprint), s = P.sections[2]; return s.extra.length === 1 && P.rows[s.extra[0]].task === 'Customer outage'; }, 'not in the unplanned table');
+  });
 });
 c('SPR4', 'capacity: available days beside the names of open rows, no SP per person', async page => {
   await page.go(`#/sprint/${IDS.next_sprint}`, '.spt.cap');
@@ -724,7 +788,7 @@ c('SPR5', 'cells: type while a live write lands, nothing redraws over the box; s
     ok(await page.evaluate(s => document.activeElement === document.querySelector(s), box), 'focus lost');
     await page.keyboard.press('Tab');
     await until(async () => (await spPage(IDS.next_sprint)).rows.some(r => r.task === 'Upgrade CI runners on arm' && r.block === ci.block && r.row === ci.row), 'task cell not saved');
-    await page.click('h1.title');   /* Tab put the caret in the PIC box; the redraw waits until it leaves the table */
+    await page.click('.sphead .dates');   /* Tab put the caret in the PIC box; the redraw waits until it leaves the table */
     await until(async () => /Blocked/.test(await textOf(page, `tr:has([data-was="Verify counts"])`)), 'live write not drawn after focus left');
     const sp = `[data-sc="${vc.block}:${vc.row}:${vc.points_at}:sp"]`;
     await page.fill(sp, '5'); await page.keyboard.press('Tab');

@@ -2426,6 +2426,8 @@ from app.validation import (  # noqa: E402
     sprint_goal,
     sprint_mode,
     sprint_rows,
+    sprint_sections,
+    subtasks,
     touched_phases,
     carry_row,
 )
@@ -2544,6 +2546,37 @@ def test_a_reference_to_nothing_is_grouped_and_never_at_risk():
     rows = sprint_rows([task_table([["Ghost", "@sam", "", "1", "", ""]], refs=[[99]])])
     found = deliverable_groups(rows, {}, SPRINT_WINDOW)
     assert found["groups"][0]["missing"] and not found["groups"][0]["at_risk"]
+
+
+def test_sections_are_the_files_tables_with_projects_as_parents_and_an_empty_one_kept():
+    product = task_table([["Backfill", "@jordan", "", "5", "", "Development"],
+                          ["Audit", "@avery", "", "2", "", ""],
+                          ["Verify", "@sam", "", "3", "", "Done"],
+                          ["Flaky test", "@sam", "", "1", "", ""],
+                          ["Ghost", "@sam", "", "1", "", ""]],
+                         refs=[[44], [61], [44], [], [99]])
+    platform = task_table([["Runners for search", "@riley", "", "4", "", ""]], refs=[[44]], block=7)
+    rows = sprint_rows([product, platform])
+    info = {44: {"name": "Reindex", "project_id": 1, "due": date(2027, 1, 8)},
+            61: {"name": "Tokens", "project_id": 2, "due": date(2027, 1, 29)}}
+    groups = deliverable_groups(rows, info, SPRINT_WINDOW)["groups"]
+    found = sprint_sections(rows, [{"block": 3, "heading": "Product"}, {"block": 7, "heading": "Platform"},
+                                   {"block": 9, "heading": "Unplanned"}], groups, {1: "Search", 2: "Design"})
+    # A linked row stays in the table it was written in, under its project there.
+    assert [(one["heading"], [(p["name"], p["rows"], p["at_risk"]) for p in one["projects"]], one["extra"])
+            for one in found] == [
+        ("Product", [("Search", [0, 2], 1), ("Design", [1], 0), ("", [4], 0)], [3]),
+        ("Platform", [("Search", [5], 1)], []),
+        ("Unplanned", [], [])]
+    assert found[0]["projects"][2]["missing"]
+
+
+def test_a_task_cells_further_lines_are_its_subtasks():
+    cell = "Upgrade CI<br>  ☐ Move the cache<br>    ☑ New image<BR/>- [x] Ship<br>- a note<br><br>plain"
+    assert [(one["line"], one["depth"], one["done"], one["text"]) for one in subtasks(cell)] == [
+        (1, 1, False, "Move the cache"), (2, 2, True, "New image"), (3, 0, True, "Ship"),
+        (4, 0, None, "a note"), (6, 0, None, "plain")]
+    assert subtasks("One line") == [] and subtasks("") == []
 
 
 def test_capacity_lists_open_row_names_beside_each_person_and_sums_nothing():
