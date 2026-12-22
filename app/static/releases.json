@@ -5,6 +5,10 @@
       "date": "2026-12-20",
       "changes": [
         {
+          "title": "A clearer Plan page",
+          "text": "In the new view, Timeline, Board and Map are three large tabs that each say what they show. The filters fold behind one Filter button; what is switched on stays listed beside it, with how many projects you are seeing."
+        },
+        {
           "title": "Change sprint from its title",
           "text": "In the new view, press the sprint's name at the top of the page for a list of every sprint with its dates, marked current, next or ended. It replaces the two small arrows."
         },

@@ -487,28 +487,35 @@ c('L2', 'drag a timeline bar a week: committed asks why', async page => {
   await page.focus(`[data-bar="${P().search}:${Q().harness}"]`); await page.keyboard.press('ArrowRight');
   await page.waitForSelector('#mv'); await page.click('[data-k="putback"]');
 });
+/* The filters fold behind one button; open it once, then the chips are there. */
+const openFilters = async page => { if (!(await page.$('#fpanel'))) { await page.click('[data-act="ffold"]'); await page.waitForSelector('#fpanel'); } };
 const shownLanes = page => page.$$eval('.rm-lane .pnm b', els => els.map(e => e.textContent));
 c('L3', 'track and status chips change rows and counts; Clear all restores', async page => {
   await page.go('#/plan');
   // Usage export reads ready (amendment 18): shown by default, so somebody finishes it.
   eq((await shownLanes(page)).sort(), ['Design tokens', 'Search revamp', 'Usage export'], 'default rows');
+  ok(!(await page.$('#fpanel')), 'the filters are open before anybody asked');
+  await openFilters(page);
   await page.click('[data-fc="track|Developer experience"]');
   eq(await shownLanes(page), ['Design tokens'], 'track filter');
   ok(/1/.test(await textOf(page, '[data-fc="status|active"] .c')) && /0/.test(await textOf(page, '[data-fc="status|overdue"] .c')), 'status counts did not follow the track');
   await page.click('[data-fc="track|Developer experience"]'); await page.click('[data-fc="status|ready"]');
   ok(!(await shownLanes(page)).includes('Usage export'), 'Ready chip off did not hide Usage export');
+  /* Shut, what is on still shows, and each can be taken off on its own. */
+  await page.click('[data-act="ffold"]'); ok(!(await page.$('#fpanel')), 'the panel did not shut');
+  ok(/Dated, Active, Overdue/.test(await textOf(page, '.fsum')), 'the shut bar does not say what is filtered');
   await page.click('[data-act="fclear"]');
   eq((await shownLanes(page)).sort(), ['Design tokens', 'Search revamp', 'Usage export'], 'Clear all');
 });
 c('L4', 'more filters: tier, kind with counts', async page => {
   await page.go('#/plan');
-  await page.click('[data-act="fmore"]'); await page.click('.popc [data-fc="tier|1"]');
+  await openFilters(page); await page.click('[data-fc="tier|1"]');
   eq(await shownLanes(page), ['Search revamp'], 'tier 1');
-  ok(await page.$('.popc [data-fc="kind|feature"] .c'), 'kind has no count');
+  ok(await page.$('[data-fc="kind|feature"] .c'), 'kind has no count');
 });
 c('L5', 'person: owns and works on, marked apart, nothing saved', async page => {
   await page.go('#/plan');
-  await page.click('[data-act="fperson"]'); await page.fill('#pk .ddq', 'jordan'); await page.keyboard.press('Enter');
+  await openFilters(page); await page.click('[data-act="fperson"]'); await page.fill('#pk .ddq', 'jordan'); await page.keyboard.press('Enter');
   await page.waitForFunction(() => /person=jordan/.test(location.hash));
   await page.waitForSelector('.rm-lane .pm');
   const marks = await page.$$eval('.rm-lane', ls => ls.map(l => [l.querySelector('.pnm b').textContent, l.querySelector('.pm') ? l.querySelector('.pm').className : '']));
@@ -519,12 +526,13 @@ c('L5', 'person: owns and works on, marked apart, nothing saved', async page => 
 });
 c('L6', 'the filter is in the link, and the link restores it', async page => {
   await page.go('#/plan');
-  await page.click('[data-fc="track|Source expansion"]'); await page.click('[data-pm="board"]');
+  await openFilters(page); await page.click('[data-fc="track|Source expansion"]'); await page.click('[data-pm="board"]');
   const h = await page.evaluate(() => location.hash);
   ok(/track=Source%20expansion/.test(h) && /view=board/.test(h), 'hash: ' + h);
   const p2 = await openPage(); try {
     await p2.go(h, '.board');
-    ok(await p2.$eval('[data-fc="track|Source expansion"]', e => e.getAttribute('aria-pressed') === 'true'), 'link did not restore the chip');
+    ok(/Source expansion/.test(await textOf(p2, '.fsum')), 'the shut bar does not name the filter');
+    await openFilters(p2); ok(await p2.$eval('[data-fc="track|Source expansion"]', e => e.getAttribute('aria-pressed') === 'true'), 'link did not restore the chip');
     eq(p2.problems, [], 'second page problems');
   } finally { await p2.ctx.close(); }
 });
