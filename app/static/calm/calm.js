@@ -1570,13 +1570,16 @@ function issuesLink(cls = '') {
 }
 /* The row's tag carries what a deliverable's heading used to: its name, its phase, and at risk. */
 function refTag(P, r) {
-  if (!r.linked) return '<span class="xtag" data-tip="Not linked to a deliverable: extra work, still counted">extra</span>';
-  const g = P.groups.groups.find(x => x.id === r.ref); if (!g) return dchip(r.ref);
-  if (g.missing) return `<span class="dchip" data-tip="Not in the plan any more">D-${r.ref}</span>`;
-  const risk = g.at_risk && r.state !== 'done', due = g.due ? d(g.due) : null, left = due ? days(TODAY, due) : 0;
+  const k = `${r.block}:${r.row}`, open = (cls, tip, text, label) => `<button type="button" class="${cls}" data-act="srlink" data-k="lk-${k}" aria-haspopup="listbox" aria-label="${esc(label)}" data-tip="${tip}">${text}</button>`;
+  if (!r.linked) return open('xtag', 'Not linked to a deliverable: extra work, still counted. Press to link it', `extra${ic('chev', 11, 2.4)}`, `${r.task}: extra work. Link it to a deliverable`);
+  const g = P.groups.groups.find(x => x.id === r.ref), risk = g && g.at_risk && r.state !== 'done', due = g && g.due ? d(g.due) : null, left = due ? days(TODAY, due) : 0;
   const when = due ? ` · phase ends ${fmt(due)}${risk ? left >= 0 ? `, ${plural(left, 'day')} left` : `, ${plural(-left, 'day')} ago` : ''}` : '';
-  return `<span class="dchip ${risk ? 'risk' : ''}" data-tip="${esc(g.name)}${g.phase_name ? ` · ${esc(g.phase_name)}` : ''}${when}">D-${r.ref}${risk ? ' at risk' : ''}</span>`;
+  const tip = !g || g.missing ? 'Not in the plan any more' : `${esc(g.name)}${g.phase_name ? ` · ${esc(g.phase_name)}` : ''}${when}`, cls = `dchip ${risk ? 'risk' : ''}`, text = `D-${r.ref}${risk ? ' at risk' : ''}`;
+  /* A reference written in another cell of the row is that cell's text, and is changed there. */
+  return ownRef(r) ? open(cls, tip + '. Press to change it', text, `${r.task}: linked to D-${r.ref}. Change the deliverable`) : `<span class="${cls}" data-tip="${tip}. Written in another column of this row: change it in the editor">${text}</span>`;
 }
+const refTokens = (line, id) => (line.match(REF_TOKEN) || []).filter(x => /D-/.test(x) && +/\d+/.exec(x)[0] === id);
+const ownRef = r => refTokens(r.task_raw.split(CELL_BREAK)[0], r.ref).length > 0;
 /* One line of the task cell each. A line naming a deliverable or checkpoint is
    shown and not ticked here: that tick belongs to the plan. */
 function subRow(r, z) {
@@ -1680,16 +1683,30 @@ function sprintPick(btn) {
       html: `<b class="spn">Sprint ${s.number}</b><span class="muted small2">${s.window ? `${fmt(d(s.window.start))} → ${fmtY(d(s.window.end))}` : 'no dates'}</span>${k ? `<span class="px ${tag[k]}">${k}</span>` : ''}`}; })});
 }
 /* Adding a row asks which deliverable first; extra work is the last choice. */
-function linkFirst(btn, block, first = null) {
-  const P = S.spage;
-  const opts = P.choices.map(c => { const n = dueNote(c); return {v: c.id, label: `D-${c.id} ${c.name} ${c.project_name} ${c.phase_name}`,
+function linkOpts(extra) {
+  const opts = S.spage.choices.map(c => { const n = dueNote(c); return {v: c.id, label: `D-${c.id} ${c.name} ${c.project_name} ${c.phase_name}`,
     html: `<span class="pko">${dchip(c.id)}<span class="pkn">${esc(c.name)}<small>${esc(c.project_name)} · ${esc(c.phase_name)}</small></span><span class="pkd ${n.cls}">${esc(n.t)}</span></span>`}; });
-  opts.push({v: 'extra', label: "No deliverable, it's extra work", html: `<span class="pko x"><span class="xtag">extra</span><span class="pkn">No deliverable, it's extra work</span></span>`});
+  if (extra) opts.push({v: 'extra', label: "No deliverable, it's extra work", html: `<span class="pko x"><span class="xtag">extra</span><span class="pkn">No deliverable, it's extra work</span></span>`});
+  return opts;
+}
+function linkFirst(btn, block, first = null) {
+  const P = S.spage, opts = linkOpts(true);
   /* From the keyboard, the row it was asked from leads: the next task is usually for the same thing. */
   const lead = opts.findIndex(o => o.v === first); if (lead > 0) opts.unshift(...opts.splice(lead, 1));
   pick(btn, {opts, cur: null, ph: 'New row: which deliverable?', onPick: v => {
     const c = P.choices.find(x => x.id === v);
     addRow(block, c ? c.id : null, c ? c.name : 'New task');
+  }});
+  const dd = $('#pk .dd'); if (dd) { dd.classList.add('linkpick'); place(btn, dd); }
+}
+/* The same list for a row already there: link it, move it to another deliverable, or make it extra work again. */
+function linkRow(btn) {
+  const r0 = rowOf(btn); if (!r0) { rowGone(); return; }
+  const opts = linkOpts(r0.linked); if (!opts.length) { toast('No open deliverable to link to yet. Add one on a project first.'); return; }
+  pick(btn, {opts, cur: r0.ref, ph: r0.linked ? 'Which deliverable instead?' : 'Link to which deliverable?', onPick: v => {
+    const r = rowOf(btn); if (!r) return rowGone(); if (v === r.ref) return;
+    taskLine(r, 0, line => [r.ref === null ? line.trim() : refTokens(line, r.ref).reduce((t, x) => t.replace(x, ''), line).replace(/\s+/g, ' ').trim(), v === 'extra' ? '' : `[#D-${v}]`].filter(Boolean).join(' '),
+      v === 'extra' ? `“${r.task}” is extra work now.` : `“${r.task}” linked to D-${v}.`);
   }});
   const dd = $('#pk .dd'); if (dd) { dd.classList.add('linkpick'); place(btn, dd); }
 }
@@ -1889,7 +1906,7 @@ async function newSprint() {
 const ACT = {
   search, mode: () => { st.mode = st.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mm-calm-mode', st.mode); } catch (e) {} render(true); },
   settings: () => settingsSheet(), newproj: () => newProject(), pickme: b => pickMe(b),
-  sradd: b => linkFirst(b, +b.dataset.block), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srstatus: b => statusPick(b),
+  sradd: b => linkFirst(b, +b.dataset.block), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srlink: b => linkRow(b), srstatus: b => statusPick(b),
   sraddref: b => { const P = S.spage, c = P.choices.find(x => x.id === +b.dataset.d); if (P.task_table == null) { toast('This file has no task table to add to. Open it in the editor.', null, 'bad'); return; } addRow(P.task_table, +b.dataset.d, c ? c.name : 'D-' + b.dataset.d); },
   jumpattn: (b, e) => { e.preventDefault(); $('#attn')?.scrollIntoView({behavior: 'smooth'}); $('#attn a')?.focus({preventScroll: true}); },
   arch: () => { st.arch = !st.arch; render(); },

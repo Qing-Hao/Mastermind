@@ -828,6 +828,27 @@ c('SPR14', 'a subtask left half way is saved, though a redraw was waiting for th
     ok(!(await page.$('[data-draft]')), 'the box stayed open');
   });
 });
+c('SPR15', 'the tag in front of a task links it, changes the link, or makes it extra again', async page => {
+  const n = IDS.next_sprint, row = async () => (await spPage(n)).rows.find(r => /^Upgrade CI/.test(r.task)), tag = 'tr:has([data-was="Upgrade CI runners"]) [data-act="srlink"]';
+  await keepFile(n, async () => {
+    const f = await GET(`/api/sprints/${n}`);
+    await api('PUT', `/api/sprints/${n}`, {text: f.text.replace('Upgrade CI runners', 'Upgrade CI runners<br>  ☐ Move the cache').replace('| Fix flaky login test | @sam |  | 1 | LOW | Done | |', `| Fix flaky login test | @sam |  | 1 | LOW | Done | D-${D().golden} |`), mtime: f.mtime});
+    const was = (await row()).task_raw;
+    await page.go(`#/sprint/${n}`, '.spt.rows');
+    await page.click(tag); await page.waitForSelector('#pk .linkpick'); ok(!/extra work/.test(await textOf(page, '#pk .ddl')), 'an extra row is offered extra');
+    await page.click('#pk .ddl button:has-text("Golden query set")');
+    await until(async () => (await row()).ref === D().golden, 'not linked');
+    eq((await row()).task_raw, was.replace('Upgrade CI runners', `Upgrade CI runners [#D-${D().golden}]`), 'more than the link changed');
+    await page.waitForSelector('tr.grp:has-text("Search revamp") ~ tr:has([data-was="Upgrade CI runners"]) button.dchip');
+    await page.click(tag); await page.click('#pk .ddl button:has-text("Type scale")');
+    await until(async () => { const r = await row(); return r.ref === D().typescale && r.refs.length === 1; }, 'the old link stayed, or the new one is missing');
+    await page.waitForSelector('tr.grp:has-text("Design tokens")');
+    await page.click(tag); await page.click('#pk .ddl button:has-text("No deliverable")');
+    await until(async () => (await row()).task_raw === was, 'unlinking did not give back what was there');
+    await page.click('.toast button'); await until(async () => (await row()).ref === D().typescale, 'Undo did not link it again');
+    ok(!(await page.$('tr:has([data-was="Fix flaky login test"]) [data-act="srlink"]')) && await page.$('tr:has([data-was="Fix flaky login test"]) span.dchip'), 'a link in another column is offered here');
+  });
+});
 c('SPR13', 'remove a task or a subtask, by key or by button, each with Undo; the plan is not touched', async page => {
   const n = IDS.next_sprint, K = k => page.keyboard.press(k), names = async () => (await spPage(n)).rows.map(r => r.task);
   await keepFile(n, async () => {
