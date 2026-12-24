@@ -717,7 +717,8 @@ c('H8', 'a task on Home, and a sprint found by search, open on this page and not
 c('H9', 'on the day one sprint hands over to the next, Home shows the one the Sprint page does', async page => {
   const list = await GET('/api/sprints'), end = d(list.find(s => s.number === IDS.sprint).window.end);
   await page.clock.setFixedTime(new Date(end.getFullYear(), end.getMonth(), end.getDate(), 10)); await page.go('#/home');
-  ok(new RegExp(`Sprint ${IDS.next_sprint}, day 1`).test(await textOf(page, '[data-k="sig-sprint"]')), 'Home: ' + await textOf(page, '[data-k="sig-sprint"]'));
+  /* Day 0 when the handover falls on a weekend: working days are what is counted. */
+  ok(new RegExp(`Sprint ${IDS.next_sprint}, day [01]`).test(await textOf(page, '[data-k="sig-sprint"]')), 'Home: ' + await textOf(page, '[data-k="sig-sprint"]'));
 });
 c('L14', 'the person filter sees a deliverable made since the page opened, and one named in another column', async page => {
   const shown = async () => (await page.$$eval('.rm-lane .pnm b', els => els.map(e => e.textContent)));
