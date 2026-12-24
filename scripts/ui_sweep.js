@@ -387,6 +387,13 @@ c('P23', 'deliverables: add, rename, tick, remove with Undo', async page => {
   await undo(page); await page.waitForSelector(`[data-row="deliverable:${D().reindex}"]`);
   ok((await phaseRow(P().search, Q().index)).deliverables.some(z => z.id === D().reindex && z.done), 'Undo did not keep the same row');
 });
+c('P23FAST', 'deliverables typed one after another, faster than each is saved: none loses a letter', async page => {
+  await page.route('**/api/phases/*/deliverables', async r => { await new Promise(ok => setTimeout(ok, 300)); await r.continue(); });
+  await page.go(`#/project/${P().search}?phase=${Q().index}`); await page.click(`[data-act="adddl"][data-q="${Q().index}"]`);
+  await page.fill('#new-dl', 'First'); await page.keyboard.press('Enter'); await page.keyboard.type('Sec'); await page.waitForSelector('.dlname[value="First"]'); await page.waitForTimeout(200);
+  await page.keyboard.type('ond'); eq(await page.inputValue('#new-dl'), 'Second', 'letters lost'); await page.keyboard.press('Enter');
+  await until(async () => (await phaseRow(P().search, Q().index)).deliverables.some(z => z.name === 'Second'), 'the second was not added');
+});
 c('GONE', 'a removal nobody undoes happens, after the wait and on leaving the page; an undone one keeps its number', async (page, extra) => {
   const has = async () => (await phaseRow(P().search, Q().index)).deliverables.some(z => z.id === D().backfill), rm = async p => { await p.go(`#/project/${P().search}?phase=${Q().index}`); await p.hover(`[data-row="deliverable:${D().backfill}"]`); await p.click(`[data-act="rmdl"][data-d="${D().backfill}"]`); };
   await rm(page); await undo(page); await page.waitForTimeout(300);

@@ -2597,7 +2597,7 @@ document.addEventListener('change', async e => {
     await writeField('phase', q.id, f, v, was, {msg: `${q.name}: ${FIELD_NAME[f].toLowerCase()} saved.`});
     inflight.delete(el); return;
   }
-  if (el.matches('[data-dl]')) { const id = +el.dataset.dl; return writeField('deliverable', id, 'done', el.checked, !el.checked, {msg: el.checked ? 'Ticked.' : 'Unticked.'}); }
+  if (el.matches('[data-dl]')) { const id = +el.dataset.dl; inflight.add(el); return writeField('deliverable', id, 'done', el.checked, !el.checked, {msg: el.checked ? 'Ticked.' : 'Unticked.'}).finally(() => inflight.delete(el)); }
   if (el.matches('[data-goaltick]')) { const per = el.dataset.goaltick; try { await api(`/api/quarter-goals/${per}`, {method: 'PUT', body: {achieved: el.checked}}); toast(el.checked ? 'Goal reached.' : 'Goal not reached.', () => api(`/api/quarter-goals/${per}`, {method: 'PUT', body: {achieved: !el.checked}})); } catch (x) { fail(x); } return refresh(); }
   if (el.matches('[data-set]')) {
     const k = el.dataset.set, s = S.settings || {}, old = s[k] ?? '', raw = el.value;
@@ -2630,12 +2630,12 @@ document.addEventListener('keydown', async e => {
     e.preventDefault(); const name = t.value.trim(), qid = +t.dataset.q; if (!name) return;
     t.value = '';
     try { const z = await api(`/api/phases/${qid}/deliverables`, {method: 'POST', body: {name}}); toast(`${z.name} added. Write D-${z.id} in a sprint row to link it.`, () => api(`/api/deliverables/${z.id}`, {method: 'DELETE'})); } catch (x) { fail(x); }
-    await load(); render(true); $('#new-dl')?.focus(); return;
+    await load(); render(); return;   // drawn round this box: the next name may be half typed already
   }
   if (t.id === 'new-idea' && e.key === 'Enter') {
     e.preventDefault(); const name = t.value.trim(); if (!name) return; t.value = '';
     try { const p = await api('/api/projects', {method: 'POST', body: {name, stage: 'idea'}}); toast(`${p.name} added as an idea.`, () => api(`/api/projects/${p.id}`, {method: 'DELETE'})); } catch (x) { fail(x); }
-    await load(); render(true); $('#new-idea')?.focus(); return;
+    await load(); render(); return;
   }
   if (t.matches && t.matches('[data-goal]') && e.key === 'Enter') {
     e.preventDefault(); const goal = t.value.trim(), per = t.dataset.goal; if (!goal) return;
