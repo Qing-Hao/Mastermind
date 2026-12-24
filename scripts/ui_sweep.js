@@ -42,7 +42,7 @@ const now = new Date(), TODAY = new Date(now.getFullYear(), now.getMonth(), now.
 let server, BASE, IDS, SNAPSHOT;
 function startServer() {
   return new Promise((resolve, reject) => {
-    server = spawn(PY, [path.join(ROOT, 'scripts/ui_server.py'), '--port', String(PORT)], {cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe']});
+    server = spawn(PY, [path.join(ROOT, 'scripts/ui_server.py'), '--port', String(PORT), '--hold-idle', '1'], {cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe']});
     let out = '', err = '';
     const t = setTimeout(() => reject(new Error('server did not start:\n' + err.slice(-2000))), 60000);
     server.stdout.on('data', b => { out += b; const m = /READY (\S+) (\{.*\})/.exec(out); if (m) { clearTimeout(t); BASE = m[1]; IDS = JSON.parse(m[2]); resolve(); } });
@@ -531,8 +531,9 @@ c('TWO', 'two people in one field: the second gets a 409 naming it, nothing over
   const pageB = await extra({allow: [/status of 409/, /^409 /]});
   await pageA.go(`#/project/${P().search}`); await pageB.go(`#/project/${P().search}`);
   await pageB.click('textarea.notes');
-  await pageA.fill('textarea.notes', 'A wrote this.'); await pageA.click('.crumb');
-  await until(async () => (await proj(P().search)).project.notes === 'A wrote this.', 'A not saved');
+  /* A's page holds the box shut while B is in it (LV1). The hold is not what
+     guards the write, so A's lands the way one from outside the page would. */
+  await api('PUT', `/api/projects/${P().search}`, {notes: 'A wrote this.'});
   await pageB.waitForTimeout(400);
   await pageB.keyboard.press('Control+End'); await pageB.keyboard.type(' and B wrote this.'); await pageB.click('.crumb');
   await pageB.waitForSelector('#layer [role=dialog]:has-text("Somebody else changed this first")');
@@ -1335,6 +1336,189 @@ c('RV7', 'review and issues at 1000 and 1360: nothing is cut off', async (page, 
   for (const width of [1000, 1360]) { const p = await extra({width, issues: true});
     for (const [h, sel] of [[`#/review/team/${YEAR}`, '.rvgrid'], [`#/review/avery/${YEAR}`, '.rvgrid'], ['#/issues', '#is-page .isr']]) { await p.go(h, sel); eq(await clipped(p), [], `${h} at ${width}`); } }
 }, {late: true});
+/* ----- live: who is here, holds, and other people's changes landing (LV) -----
+   Every page here is its own browser context, so each is its own person. The
+   server frees a quiet hold after one second (`--hold-idle`), and the page's own
+   half minute is passed on its clock, so nothing waits it out. */
+const heldBy = (page, sel) => page.waitForSelector(`${sel}.held`), freed = (page, sel) => page.waitForSelector(`${sel}:not(.held)`);
+const classic = async (page, hash, sel) => { await page.goto(`${BASE}/${hash}`); await page.waitForSelector(sel); await page.waitForTimeout(300); };
+const sprintFile = n => GET(`/api/sprints/${n}`);
+const rowAt = async (n, task) => (await spPage(n)).rows.find(r => r.task === task);
+async function cellByApi(n, task, col, text) { const P = await spPage(n), r = P.rows.find(x => x.task === task); await api('PATCH', `/api/sprints/${n}/cells`, {at: r.block, head: P.tables.find(t => t.block === r.block).head, cells: [{r: r.row, c: r[col], expect: col === 'pic_at' ? r.pic : col === 'points_at' ? r.sp_raw : col === 'status_at' ? r.status : r.task_raw, text}]}); }
+const dropRow = async (n, task) => { const f = await sprintFile(n); await api('PUT', `/api/sprints/${n}`, {text: f.text.split('\n').filter(l => !l.startsWith(`| ${task}`)).join('\n'), mtime: f.mtime}); };
+c('LV1', 'a field somebody is in is drawn held, with who, and takes no typing; it comes back when they leave', async (a, extra) => {
+  const b = await extra(); await a.go(`#/project/${P().search}`); await b.go(`#/project/${P().search}`);
+  for (const [sel, leave] of [['textarea.notes', '.crumb'], ['[data-goalbox="earlier"]', '.crumb'], ['h1.title', '.crumb']]) {
+    await b.click(sel); await heldBy(a, sel);
+    const who = (await a.$$eval('#lvstrip .lvu b', x => x.map(y => y.textContent)))[0];
+    ok(/^guest-\d+$/.test(who) && (await textOf(a, '.lvp b')) === who, `badge says "${await textOf(a, '.lvp b')}", the strip "${who}"`);
+    const was = await textOf(a, sel) + await a.$eval(sel, e => e.value || '');
+    await a.click(sel, {force: true}); await a.keyboard.type('zzz'); await a.keyboard.press('Backspace'); await a.keyboard.press('Enter');
+    eq(await textOf(a, sel) + await a.$eval(sel, e => e.value || ''), was, `${sel} took typing while held`);
+    await b.click(leave); await freed(a, sel); ok(!(await a.$('.lvp')), 'the badge stayed');
+  }
+  await a.fill('textarea.notes', 'Free again.'); await a.click('.crumb');
+  await until(async () => (await proj(P().search)).project.notes === 'Free again.', 'a freed field did not save');
+  /* Closing the page frees what it held. */
+  await b.click('textarea.notes'); await heldBy(a, 'textarea.notes'); await b.ctx.close(); await freed(a, 'textarea.notes');
+  ok(await a.$eval('#lvstrip', e => e.hidden), 'nobody is here and the strip is still drawn');
+});
+c('LV2', 'a picker somebody has open is refused with who has it; ticks never are', async (a, extra) => {
+  const b = await extra(), h = `#/project/${P().search}?phase=${Q().index}`; await a.go(h); await b.go(h);
+  await b.click('[data-act="pkowner"]'); await heldBy(a, '[data-act="pkowner"]');
+  await a.hover('[data-act="pkowner"]', {force: true}); await a.waitForTimeout(200); await a.click('[data-act="pkowner"]', {force: true}); await a.waitForSelector('#tipx:not([hidden]):has-text("is editing this")'); ok(!(await a.$('#pk .dd')), 'the picker opened');
+  await b.keyboard.press('Escape'); await freed(a, '[data-act="pkowner"]');
+  await b.click(`[data-dlname="${D().backfill}"]`); await heldBy(a, `[data-dlname="${D().backfill}"]`);
+  await a.check(`[data-dl="${D().backfill}"]`); await until(async () => (await phaseRow(P().search, Q().index)).deliverables.find(z => z.id === D().backfill).done, 'a tick was held');
+  await until(async () => b.$eval(`[data-dl="${D().backfill}"]`, e => e.checked), 'the tick did not reach the page typing beside it');
+});
+c('LV3', 'calm and classic see and hold each other: project fields, phase fields, sprint cells and their subtasks', async (a, extra) => {
+  const b = await extra(), n = IDS.next_sprint, on = (kind, id, f) => `[data-presence="${kind}:${id}:${f}"]`;
+  await a.go(`#/project/${P().search}?phase=${Q().index}`); await classic(b, `#/project/${P().search}`, '#project-notes');
+  await b.click('#project-notes'); await heldBy(a, 'textarea.notes');
+  ok(/Search revamp|on this page/.test(await textOf(a, '#lvstrip')), 'strip: ' + await textOf(a, '#lvstrip'));
+  await b.click('#project-goal-parts textarea'); await heldBy(a, '[data-goalbox="earlier"]'); await freed(a, 'textarea.notes');
+  for (const [sel, name] of [['textarea.notes', on('project', P().search, 'notes')], [`[data-pf="duration_weeks"][data-q="${Q().index}"]`, on('phase', Q().index, 'duration_weeks')], [`[data-pf="name"][data-q="${Q().index}"]`, on('phase', Q().index, 'name')]]) {
+    await a.click(sel); await b.waitForSelector(`${name}.presence-locked`, {state: 'attached'});
+  }
+  await withSubtask(n, async () => {
+    await classic(b, `#/sprint/${n}`, '.sprint-cell-host'); await a.go(`#/sprint/${n}`, '.sub');
+    const r = await rowAt(n, 'Upgrade CI runners'), cell = col => `[data-presence="sprint:${n}:${r.block}:cell:${r.row}:${col}"]`, tr = 'tr:has([data-was="Upgrade CI runners"])';
+    await a.click(`${tr} [data-sc$=":pic"]`); await b.waitForSelector(`${cell(r.pic_at)}.presence-locked`);
+    await a.click(`${tr} [data-sub]`); await b.waitForSelector(`${cell(r.task_at)}.presence-locked`); await b.waitForSelector(`${cell(r.pic_at)}:not(.presence-locked)`);
+    await a.click(`${tr} [data-act="srstatus"]`); await b.waitForSelector(`${cell(r.status_at)}.presence-locked`); await a.keyboard.press('Escape');
+    await b.click(cell(r.task_at)); await heldBy(a, `${tr} [data-sc$=":task"]`); await heldBy(a, `${tr} [data-sub]`);
+    ok(!(await a.$(`${tr} [data-subtick].held`)) && !(await a.$(`${tr} [data-sc$=":pic"].held`)), 'more than the cell is held');
+    /* What a held task cell refuses: a line under it, and taking a row of its table out. */
+    const before = (await sprintFile(n)).text; await a.focus(`${tr} [data-sub]`); await a.keyboard.press('Enter'); ok(!(await a.$('[data-draft]')), 'a subtask opened in a held cell');
+    await a.click('tr:has([data-was="Fix flaky login test"]) [data-act="srrm"]'); await a.waitForSelector('.toast:has-text("rows stay put")'); eq((await sprintFile(n)).text, before, 'the file was written');
+    await b.click(`[data-presence="sprint:${n}:${r.block}:cell:${r.row}:${r.points_at}"]`); await heldBy(a, `${tr} [data-sc$=":sp"]`); await freed(a, `${tr} [data-sc$=":task"]`);
+  });
+});
+c('LV4', 'Take: after a quiet half minute the field moves, and what they had typed is kept', async (a, extra) => {
+  const b = await extra(); await a.clock.install(); await a.go(`#/project/${P().search}`); await b.go(`#/project/${P().search}`);
+  await b.click('textarea.notes'); await b.keyboard.press('Control+End'); await b.keyboard.type(' Half a thought'); await heldBy(a, 'textarea.notes');
+  ok(!(await a.isVisible('.lvtake')), 'Take is offered while they are typing');
+  await a.waitForTimeout(1100); await a.clock.runFor(31000); await a.waitForSelector('.lvtake:visible'); await a.click('.lvtake');
+  await a.waitForFunction(() => document.activeElement && document.activeElement.matches('textarea.notes:not(.held)'));
+  await heldBy(b, 'textarea.notes'); await b.waitForSelector('#tipx:not([hidden]):has-text("took this field")');
+  await until(async () => /Half a thought$/.test((await proj(P().search)).project.notes), 'what was typed is gone'); await a.clock.runFor(1000);
+  await until(async () => /Half a thought$/.test(await a.inputValue('textarea.notes')), 'the taker does not see it');
+  await a.keyboard.press('Control+End'); await a.keyboard.type(', finished.'); await a.click('.crumb');
+  await until(async () => (await proj(P().search)).project.notes === 'Vendor connector ships in January. Half a thought, finished.', 'the taker could not save');
+  await until(async () => /finished\.$/.test(await b.inputValue('textarea.notes')), 'and the first page did not follow');
+});
+c('LV5', 'other changes land round the box being typed in: text, caret, undo and the save survive', async page => {
+  const p = P().search; await page.go(`#/project/${p}?phase=${Q().index}`);
+  const goal = '[data-goalbox="earlier"]', at = () => page.evaluate(() => { const s = getSelection(), e = document.activeElement; return e.selectionStart !== undefined ? [e.selectionStart, e.selectionEnd] : [s.anchorOffset, s.focusOffset]; });
+  for (const [sel, field] of [[`[data-dlname="${D().backfill}"]`, null], ['textarea.notes', 'notes'], [goal, 'goal']]) {
+    await page.click(sel); await page.keyboard.press('Control+Home'); await page.keyboard.type('Now: '); await page.keyboard.press('Shift+ArrowRight'); await page.keyboard.press('Shift+ArrowRight');
+    const was = await at(), text = () => page.$eval(sel, e => e.value ?? e.textContent), typed = await text(), owner = 'o' + field, name = 'Phase ' + field;
+    await page.$eval(sel, e => { window.kept = e; });
+    await api('PUT', `/api/projects/${p}`, {owner}); await api('PUT', `/api/phases/${Q().harness}`, {name}); await api('POST', `/api/projects/${p}/milestones`, {name: 'New ' + field, target_date: ''});
+    await until(async () => (await textOf(page, '[data-act="pkowner"]')).includes(owner) && (await textOf(page, `[data-tw="${Q().harness}"]`)).includes(name) && (await textOf(page, '.plan')).includes('New ' + field), 'nothing landed while typing');
+    ok(await page.evaluate(() => document.activeElement === window.kept && window.kept.isConnected), 'the box is not the same one, or lost the caret');
+    eq(await text(), typed, 'text'); eq(await at(), was, 'selection');
+    await page.keyboard.press('Control+z'); ok(!(await text()).startsWith('Now: '), 'Ctrl+Z does nothing after a change landed'); await page.keyboard.press('Control+Shift+z'); eq(await text(), typed, 'redo');
+    await page.click('.crumb');
+    await until(async () => { const r = await proj(p), v = field ? r.project[field] : r.phases[0].deliverables.find(z => z.id === D().backfill).name; return v.startsWith('Now: '); }, `${sel}: leaving it did not save`);
+  }
+  /* A word half composed (Chinese, Japanese) is as good as typed. */
+  await page.click('textarea.notes'); await page.keyboard.press('Control+End'); const cdp = await page.ctx.newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', {text: 'ni', selectionStart: 2, selectionEnd: 2}); await api('PUT', `/api/projects/${p}`, {owner: 'mid'});
+  await until(async () => (await textOf(page, '[data-act="pkowner"]')).includes('mid'), 'nothing landed'); await cdp.send('Input.insertText', {text: '你'}); await page.click('.crumb');
+  await until(async () => /January\.你$/.test((await proj(p)).project.notes), 'the composed word was lost: ' + (await proj(p)).project.notes);
+});
+c('LV6', 'a true conflict is still refused, though the rest of the page had moved on', async page => {
+  const p = P().search, q = Q().index; await page.go(`#/project/${p}?phase=${q}`);
+  const refused = async (sel, type, write, read, theirs) => {
+    await page.click(sel); await page.keyboard.press('Control+A'); await page.keyboard.type(type); await write(); await api('PUT', `/api/projects/${p}`, {owner: 'o' + type});
+    await until(async () => (await textOf(page, '[data-act="pkowner"]')).includes('o' + type), 'nothing landed'); await page.keyboard.press('Tab');
+    await page.waitForSelector('#layer [role=dialog]:has-text("Somebody else changed this first")'); eq(await read(), theirs, 'overwritten'); await page.click('#layer .btn');
+    await until(async () => page.$eval(sel, (e, v) => (e.value ?? e.textContent) === String(v), theirs), 'theirs is not shown after');
+  };
+  /* The goal keeps what was typed in its box instead of a dialog: G4. */
+  await refused(`[data-pf="effort_points"][data-q="${q}"]`, '7', () => api('PUT', `/api/phases/${q}`, {effort_points: 9}), async () => (await phaseRow(p, q)).effort_points, 9);
+  const n = IDS.next_sprint, sp = 'tr:has([data-was="Upgrade CI runners"]) [data-sc$=":sp"]';
+  await keepFile(n, async () => { await page.go(`#/sprint/${n}`, '.spt.rows'); await page.click(sp); await page.keyboard.press('Control+A'); await page.keyboard.type('7');
+    await cellByApi(n, 'Upgrade CI runners', 'points_at', '9'); await page.waitForTimeout(500); await page.keyboard.press('Tab');
+    await page.waitForSelector('.toast.bad'); eq((await rowAt(n, 'Upgrade CI runners')).sp_raw, '9', 'SP overwritten'); await until(async () => await page.inputValue(sp) === '9', 'theirs is not shown'); });
+}, {allow: [/status of 409/, /^409 /]});
+c('LV7', 'rows move under a caret: the box goes with its own row; with the row gone, nothing is written', async page => {
+  const n = IDS.next_sprint, sp = t => `tr:has([data-was="${t}"]) [data-sc$=":sp"]`;
+  /* A deliverable moved up from under its neighbour, with the caret in it. */
+  const box = `[data-dlname="${D().reindex}"]`, order = () => page.$$eval('[data-dlname]', x => x.map(e => +e.dataset.dlname));
+  await page.go(`#/project/${P().search}?phase=${Q().index}`); eq((await order()).slice(0, 2), [D().backfill, D().reindex], 'seeded order'); await page.click(box); await page.keyboard.press('End'); await page.keyboard.type(' v2');
+  await api('PUT', `/api/deliverables/${D().backfill}`, {sort_order: 1}); await api('PUT', `/api/deliverables/${D().reindex}`, {sort_order: 0});
+  await until(async () => (await order())[0] === D().reindex, 'the move did not land'); ok(await page.$eval(box, e => e === document.activeElement && e.value === 'Reindex script v2'), 'the move took the caret');
+  await keepFile(n, async () => {
+    await page.go(`#/sprint/${n}`, '.spt.rows'); await page.click(sp('Fix flaky login test')); await page.keyboard.press('Control+A'); await page.keyboard.type('6');
+    await dropRow(n, 'Upgrade CI runners'); await until(async () => !(await page.$('[data-was="Upgrade CI runners"]')), 'the removal did not land');
+    ok(await page.$eval(sp('Fix flaky login test'), e => e === document.activeElement && e.value === '6'), 'the caret is not in its own row');
+    /* Somebody renames the task meanwhile: still the same row. */
+    await cellByApi(n, 'Fix flaky login test', 'task_at', 'Fix the login test'); await page.waitForSelector('[data-was="Fix the login test"]');
+    ok(await page.$eval(sp('Fix the login test'), e => e === document.activeElement && e.value === '6'), 'a rename took the caret'); await page.keyboard.press('Tab');
+    await until(async () => (await rowAt(n, 'Fix the login test')).sp_raw === '6', 'not saved'); eq((await rowAt(n, 'Golden set review')).sp_raw, '2', 'written to another row');
+    await page.click(sp('Fix the login test')); await page.keyboard.press('Control+A'); await page.keyboard.type('88'); await dropRow(n, 'Fix the login test');
+    await page.waitForTimeout(600); eq(await page.evaluate(() => document.activeElement.value), '88', 'the box went while being typed in');
+    const text = (await sprintFile(n)).text; await page.click('.dates'); await page.waitForSelector('.toast:has-text("moved or removed")'); await until(async () => !(await page.$('[data-was="Fix the login test"]')), 'the row is still drawn');
+    eq((await sprintFile(n)).text, text, 'something was written');
+  });
+});
+c('LV8', 'an open picker, a dialog, the @ list and boxes not saved yet all outlive a change landing', async page => {
+  const p = P().search, land = async v => { await api('PUT', `/api/projects/${p}`, {kind: v}); await until(async () => (await textOf(page, '[data-act="pkkind"]')).includes(v), 'did not land'); };
+  await page.go(`#/project/${p}?phase=${Q().index}`);
+  await page.click('[data-act="pkowner"]'); await page.fill('#pk .ddq', 'jor'); await land('one'); eq(await page.inputValue('#pk .ddq'), 'jor', 'picker'); await page.keyboard.press('Enter'); await until(async () => (await proj(p)).project.owner === 'jordan', 'picked nothing');
+  await page.click('[data-act="addphase"]'); await page.fill('#fm [name="name"]', 'Half a na'); await land('two'); eq(await page.inputValue('#fm [name="name"]'), 'Half a na', 'dialog'); await page.keyboard.press('Escape');
+  await page.click('textarea.notes'); await page.keyboard.press('Control+End'); await page.keyboard.type(' @jo'); await page.waitForSelector('#mention'); await land('three'); ok(await page.$('#mention'), 'the @ list closed'); await page.keyboard.press('Enter');
+  ok(/@jordan $/.test(await page.inputValue('textarea.notes')), 'the @ list picked nothing');
+  await page.click(`[data-act="adddl"][data-q="${Q().index}"]`); await page.fill('#new-dl', 'Half a deliv'); await land('four'); eq(await page.inputValue('#new-dl'), 'Half a deliv', 'new deliverable'); await page.click('.crumb'); await land('five'); eq(await page.inputValue('#new-dl'), 'Half a deliv', 'new deliverable, left');
+  const n = IDS.next_sprint; await keepFile(n, async () => { await page.go(`#/sprint/${n}`, '.spt.rows'); await page.focus('[data-was="Upgrade CI runners"]'); await page.keyboard.press('Enter'); await page.keyboard.type('Half a line');
+    await cellByApi(n, 'Golden set review', 'status_at', 'Blocked'); await until(async () => /Blocked/.test(await textOf(page, 'tr:has([data-was="Golden set review"])')), 'did not land beside a new subtask'); ok(await page.$eval('[data-draft]', e => e === document.activeElement && e.value === 'Half a line'), 'subtask draft'); });
+});
+c('LV9', 'your own save coming back moves nothing: the next box keeps the caret and its text', async page => {
+  await page.go(`#/project/${P().search}?phase=${Q().index}`); const pts = `[data-pf="effort_points"][data-q="${Q().index}"]`, wk = `[data-pf="name"][data-q="${Q().index}"]`;
+  await page.fill(wk, 'Index redo'); await page.click(pts); await page.keyboard.press('Control+A'); await page.keyboard.type('3'); await page.$eval(pts, e => { window.kept = e; });
+  await until(async () => (await textOf(page, `[data-tw="${Q().index}"]`)).includes('Index redo'), 'not redrawn'); await page.waitForTimeout(500); await page.keyboard.type('4');
+  ok(await page.evaluate(() => document.activeElement === window.kept && window.kept.value === '34'), 'the caret or the text went'); await page.click('.crumb');
+  await until(async () => (await phaseRow(P().search, Q().index)).effort_points === 34, 'not saved');
+});
+c('LV10', 'the strip says who is here and where; pressing it goes to the field they are in', async (a, extra) => {
+  const b = await extra(), k = await extra(); await a.go('#/home'); await b.go(`#/project/${P().search}?phase=${Q().index}`); await classic(k, '#/portfolio', '#portfolio-view');
+  await until(async () => /Search revamp/.test(await textOf(a, '#lvstrip')) && /Plan/.test(await textOf(a, '#lvstrip')), 'strip: ' + await textOf(a, '#lvstrip'));
+  await b.click(`[data-dlname="${D().backfill}"]`); await a.waitForTimeout(300); await a.click('#lvstrip .lvu:has-text("Search revamp")');
+  await heldBy(a, `[data-dlname="${D().backfill}"]`); ok(await a.evaluate(id => location.hash === '#/project/' + id, P().search), 'not their page');
+  await until(async () => /on this page/.test(await textOf(a, '#lvstrip')), 'does not say they are here');
+});
+c('LV11', 'signed out is told once: one refusal, no second knock', async page => {
+  let knocks = 0; await page.routeWebSocket(/\/ws$/, ws => { knocks++; ws.close({code: 1008}); });
+  await page.route('**/auth/signin*', r => r.fulfill({contentType: 'text/html', body: '<h1>Sign in</h1>'}));
+  await page.goto(`${BASE}/static/calm/index.html#/project/${P().search}`); await page.waitForURL(/\/auth\/signin\?next=.*project/); await page.waitForTimeout(1500); eq(knocks, 1, 'knocks');
+});
+c('LV13', 'the goal is held whole, whichever of its boxes they are in, and what they wrote lands beside the box being typed in', async (a, extra) => {
+  const b = await extra(), h = `#/project/${P().search}`, gb = k => `[data-goalbox="${k}"]`; await a.go(h); await b.go(h);
+  await b.click(gb('objective')); for (const k of ['earlier', 'goal', 'objective']) await heldBy(a, gb(k)); eq(await a.$$eval('.lvp', x => x.length), 1, 'badges for one goal');
+  await b.keyboard.type('Ten seconds.'); await b.click('.crumb'); await freed(a, gb('goal')); await until(async () => await a.inputValue(gb('objective')) === 'Ten seconds.', 'their box did not follow');
+  await a.click(gb('goal')); await a.keyboard.type('Find it'); const p = await proj(P().search);
+  await api('PUT', `/api/projects/${P().search}`, {goal: p.project.goal.replace('Ten', 'Five')}); await until(async () => await a.inputValue(gb('objective')) === 'Five seconds.', 'the other box waits for the caret');
+  eq(await a.inputValue(gb('goal')), 'Find it', 'typing lost'); await a.click('.crumb'); await until(async () => { const g = (await proj(P().search)).project.goal; return /Find it/.test(g) && /Five seconds/.test(g); }, 'one of the two was lost');
+});
+c('LV14', 'a blank sprint row being typed outlives a change landing, and is written once', async page => {
+  await keepFile(IDS.sprint, async () => {
+    await page.go(`#/sprint/${IDS.sprint}`, '.sptab'); await page.click('[data-act="sradd"] >> nth=0'); await page.keyboard.type('Half a ta');
+    await cellByApi(IDS.sprint, 'Golden query set', 'points_at', '8'); await until(async () => (await page.$$eval('[data-sc$=":sp"]', x => x.map(e => e.value))).includes('8'), 'nothing landed');
+    eq(await page.evaluate(() => [document.activeElement.matches('[data-newrow]'), document.activeElement.value]), [true, 'Half a ta'], 'the new row lost the caret or its text');
+    await page.keyboard.type('sk'); await page.click('.crumb'); await until(() => rowAt(IDS.sprint, 'Half a task'), 'not written'); await page.waitForTimeout(500);
+    eq((await spPage(IDS.sprint)).rows.filter(r => /^Half/.test(r.task)).length, 1, 'rows written');
+  });
+});
+c('LV12', 'a lost connection says so, comes back by itself, and shows what was missed', async page => {
+  let live, up = true; await page.routeWebSocket(/\/ws$/, ws => { if (!up) { ws.close({code: 1011}); return; } live = ws; ws.connectToServer(); });
+  await page.go(`#/project/${P().search}`); ok(!(await page.$('.lvdown')), 'says it is down while it is up');
+  up = false; await live.close({code: 1011}); await page.waitForSelector('.lvdown:visible'); await api('PUT', `/api/projects/${P().search}`, {owner: 'riley'});
+  await page.waitForTimeout(300); ok(!/riley/.test(await textOf(page, '[data-act="pkowner"]')), 'not down at all'); up = true;
+  await until(async () => /riley/.test(await textOf(page, '[data-act="pkowner"]')) && !(await page.$('.lvdown')), 'did not come back', 12000);
+});
 
 /* ---------- evidence screenshots ---------- */
 async function shots(dir) {

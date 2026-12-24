@@ -277,6 +277,8 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--keep", action="store_true", help="keep the temporary folder")
     parser.add_argument("--no-seed", action="store_true", help="start empty")
+    parser.add_argument("--hold-idle", type=float, default=None,
+                        help="seconds of silence before a held field may be taken (default: the app's own)")
     args = parser.parse_args()
 
     os.environ["MASTERMIND_SSO"] = "off"
@@ -303,6 +305,8 @@ def main():
     db.set_db_path(os.path.join(folder, "data", "roadmap.db"))
     app_main.SPRINTS_DIR = os.path.join(folder, "sprints")
     app_main.SPRINT_TEMPLATE = os.path.join(folder, "templates", "sprint.md")
+    if args.hold_idle is not None:
+        app_main.HOLD_IDLE_SECONDS = args.hold_idle
     # Belt and braces: refuse to go on if anything still names the real files.
     real = (db.DEFAULT_DB_PATH, os.path.join(ROOT, "sprints"))
     assert db._db_path not in real and app_main.SPRINTS_DIR not in real
