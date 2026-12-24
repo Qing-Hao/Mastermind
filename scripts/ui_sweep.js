@@ -801,6 +801,14 @@ c('WN1', 'a win: recognition added on its project with a pasted screenshot, read
   await page.hover('.wn'); await page.click('[data-act="wnrm"]'); await page.waitForSelector('[data-wn]', {state: 'detached'}); await undo(page); await page.waitForSelector('[data-wn]'); eq((await GET('/api/wins')).length, 1, 'gone after Undo');
   await page.go(`#/wins?project=${P().tokens}`, '.empty1'); eq(await page.$$eval('.wn:not(.eg)', x => x.length), 0, 'the filter shows another project');
 });
+c('WN5', 'wins: pasting words that come with a picture of themselves keeps the words; a copied file is still a picture', async page => {
+  await page.go('#/wins', '.wnegs'); await page.click('[data-act="wnadd"]'); await page.waitForSelector('#fm [name=summary]');
+  const paste = (text, name) => page.evaluate(([b64, text, name]) => { const dt = new DataTransfer(); if (text) dt.setData('text/plain', text);
+    dt.items.add(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], name, {type: 'image/png'}));
+    const e = new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}); document.querySelector('#fm [name=summary]').dispatchEvent(e); return e.defaultPrevented; }, [PNG, text, name]);
+  eq(await paste('It saved us a day.\tMei', 'image.png'), false, 'the words were taken away'); await page.waitForTimeout(300); eq(await page.$$eval('.wnth', x => x.length), 0, 'a picture of the words was attached');
+  eq(await paste('chart.png', 'chart.png'), true, 'a copied file'); await page.waitForSelector('.wnth');
+});
 c('WN2', 'a win changed by two people: the second is told what it reads now and keeps what they typed', async page => {
   const made = await api('POST', '/api/wins', {summary: 'Quick.', said_by: 'Ops'});
   await page.go('#/wins', '.wn'); await page.hover('.wn'); await page.click('[data-act="wnedit"]'); await page.fill('#fm [name=summary]', 'Very quick.');

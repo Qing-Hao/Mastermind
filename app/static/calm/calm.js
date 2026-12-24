@@ -2257,7 +2257,10 @@ function winDlg(x = null, kind = '', idea = '', begun = {}) {
     busy--; if (box.isConnected) draw(); } };
   box.addEventListener('change', e => { if (e.target.files) take(e.target.files); });
   box.addEventListener('click', e => { const b = e.target.closest('[data-drop]'); if (!b) return; const at = +b.dataset.drop.slice(1); b.dataset.drop[0] === 'k' ? kept = kept.filter((_, i) => i !== at) : added.splice(at, 1); draw(); });
-  fm.addEventListener('paste', e => { const f = e.clipboardData && e.clipboardData.files; if (f && f.length) { e.preventDefault(); take(f); } });
+  /* Cells copied from Excel, and text from Word, come with a picture of themselves:
+     the words are what was meant. A copied file brings only its own name as text. */
+  fm.addEventListener('paste', e => { const c = e.clipboardData, f = c ? [...c.files] : [], words = c ? c.getData('text/plain').trim() : '';
+    if (f.length && (!words || f.some(x => x.name === words))) { e.preventDefault(); take(f); } });
   fm.addEventListener('dragover', e => e.preventDefault());
   fm.addEventListener('drop', e => { e.preventDefault(); take(e.dataTransfer.files); });
   draw();
