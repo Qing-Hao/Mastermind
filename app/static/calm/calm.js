@@ -136,6 +136,7 @@ async function api(path, opt = {}) {
  * the next field has taken it, and after every async reload resolves. */
 const EDITABLE = 'input:not([type=checkbox]):not([type=radio]):not([type=button]), textarea, select, [contenteditable="true"]';
 function editingNow() {
+  if (pressing) return true;   // a button replaced between press and release never gets its click
   const a = document.activeElement;
   if (a && a !== document.body && a.matches && a.matches(EDITABLE) && a.closest('#view, #side')) return true;
   const pk = $('#pk'); return !!(pk && pk.innerHTML);
@@ -156,6 +157,14 @@ function render(force) {
   return true;
 }
 document.addEventListener('focusout', () => setTimeout(() => { if (renderWanted && !editingNow()) render(); }, 0));
+/* Leaving a box by pressing a button saves the box, and the save redraws: that
+   waits for the button to come up, or the first press on it would be lost. */
+let pressing = false, onRelease = [];
+const afterPress = fn => { pressing ? onRelease.push(fn) : setTimeout(fn, 0); };
+document.addEventListener('pointerdown', () => { pressing = true; }, true);
+document.addEventListener('click', () => { pressing = false; }, true);
+['pointerup', 'pointercancel'].forEach(x => document.addEventListener(x, () => setTimeout(() => {
+  pressing = false; onRelease.splice(0).forEach(fn => fn()); if (renderWanted && !editingNow()) render(); }, 0), true));
 
 /* ---------- loading ---------- */
 let loadSeq = 0;
