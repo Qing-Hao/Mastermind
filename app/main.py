@@ -3981,9 +3981,10 @@ def table_total(table):
     for column in range(1, len(table["head"])):
         text = row[column].strip() if column < len(row) else ""
         total, skipped = column_total(table, column) if on and is_number(text) else (None, 0)
+        numbers = sum(1 for one in table["rows"][:at] if column < len(one) and is_number(one[column]))
         columns.append({"c": column, "name": table["head"][column], "text": text,
-                        "sum": total, "skipped": skipped})
-    return {"row": at, "on": on, "columns": columns}
+                        "sum": total, "skipped": skipped, "numbers": numbers})
+    return {"row": at, "on": on, "label": row[0], "columns": columns}
 
 
 def planned_deliverables():

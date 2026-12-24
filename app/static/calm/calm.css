@@ -703,7 +703,7 @@ a{color:inherit;text-decoration:none}
 .spmode{margin-top:18px}
 .spgoal{font-size:18px;margin:20px 0 6px;max-width:70ch}
 .spgoal small{display:block;font-size:12.5px;color:var(--faint)}
-.spwrap{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px;margin-top:18px;align-items:start}
+.spwrap{display:grid;grid-template-columns:minmax(0,1fr) 288px;gap:24px;margin-top:18px;align-items:start}
 .sptab{margin-bottom:22px}
 .sptab h2{font-size:17px;font-weight:650;margin:0 0 8px}
 .sptab[data-sec]{border:1px solid var(--hair);border-radius:var(--r);padding:16px 18px}
@@ -711,31 +711,41 @@ a{color:inherit;text-decoration:none}
 .sptab .empty1{margin:0;font-size:14px;color:var(--faint)}
 .spt{width:100%;border-collapse:collapse;font-size:14px}
 .spt th{color:var(--faint);font-weight:500;text-align:left;padding:5px 8px;border-bottom:1px solid var(--hair);font-size:12.5px}
-.spt.rows th.p{width:130px}.spt.rows th.n{width:60px}.spt.rows th.s{width:140px}
+.spt.rows{table-layout:fixed}.spt.rows th.p{width:128px}.spt.rows th.n{width:58px}.spt.rows th.s{width:116px}
 .spt td{padding:5px 8px;border-bottom:1px solid var(--hair);vertical-align:middle}
-.spt .tc{display:flex;align-items:center;gap:6px}
+/* The tag sits in the first line and the words run on under it, so a long task has the whole column. */
+.spt .tc{display:flex;position:relative}.tc>.dchip,.tc>.xtag{position:absolute;top:1px;left:0;z-index:1}
+.tc>.cw>*{text-indent:var(--tag,64px)}
 .spt.rows td{vertical-align:top}.spt.rows tr.grp a:hover b{text-decoration:underline}
 .spt.rows tr:not(.grp) td:first-child{padding-left:20px}
 .subs{margin:3px 0 4px 6px;border-left:2px solid var(--hair);padding-left:10px}
-.sub{display:flex;align-items:center;gap:8px;padding:2px 0;font-size:13.5px}
-.sub .scell{font-size:13.5px;margin:0}.sub .scell.off{color:var(--faint);text-decoration:line-through}
-.sub input[type=checkbox]{flex:none;margin:0}.sub .dot{color:var(--faint);width:13px;text-align:center;flex:none}
+.sub{display:flex;align-items:flex-start;gap:8px;padding:1px 0;font-size:13.5px}
+.sub .cw{margin:0;font-size:13.5px}.sub>*{margin-top:2px}.sub>.cw{margin-top:0}.sub>.rx{margin-top:0}.sub .subt{flex:1;padding:1px 0;overflow-wrap:anywhere}.sub .scell.off{color:var(--faint);text-decoration:line-through}
+.sub input[type=checkbox]{flex:none;margin:6px 0 0}.sub .dot{color:var(--faint);width:13px;text-align:center;flex:none}
 .sub .subt{color:var(--muted)}
-/* Over the row, not in it: hidden, it must not take the task's name's room. */
-.spt.rows .tc{position:relative}
-.subadd{position:absolute;right:0;top:0;padding:2px 0 2px 8px;background:var(--bg);font-size:12.5px;opacity:0;pointer-events:none;white-space:nowrap}
-tr:hover .subadd,.subadd:focus-visible{opacity:1;pointer-events:auto}
-@media (hover:hover){.tc:has(input:focus) .subadd{opacity:0;pointer-events:none}}
-@media (hover:none){.subadd{position:static;opacity:1;pointer-events:auto}}
-.spt.rows th.x{width:34px}.spt.rows td.rxc{padding-left:0;padding-right:4px;text-align:right}
+.spt.rows th.x{width:50px}.spt.rows td.rxc{padding-left:0;padding-right:0;text-align:right;white-space:nowrap}
 .rx{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;color:var(--faint);flex:none;opacity:.55}
-.rx:hover{opacity:1;color:var(--late);background:var(--late-soft)}
+.rx:hover{opacity:1;color:var(--late);background:var(--late-soft)}.rx.add:hover{color:var(--accent);background:var(--accent-soft)}
 .keys{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12.5px;color:var(--muted);margin:0 0 12px}
 .keys kbd{font:600 11.5px system-ui,sans-serif;padding:1px 6px;border:1px solid var(--hair);border-bottom-width:2px;border-radius:5px;background:var(--well);color:var(--ink)}
 @media (hover:none){.keys{display:none}}
 .spt.cap td:nth-child(2){width:170px;white-space:nowrap}
 .scell{width:100%;border:0;background:none;border-radius:6px;padding:3px 5px;margin:-3px -5px;font-size:14px;color:var(--ink)}
 .scell:hover{background:var(--hover)}
+/* Words: the copy behind makes the height, and the box fills it. Both must wrap alike. */
+.cw{display:grid;flex:1;min-width:0;margin:-3px -5px;font-size:14px;line-height:1.45}
+.cw>.nmirror,.cw>.scell{grid-area:1/1;position:static;width:100%;margin:0;padding:3px 5px;font:inherit;letter-spacing:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+.cw>.scell{position:relative;height:100%;resize:none;overflow:hidden;display:block}
+.cw>.scell:focus{background:transparent}
+.picw{display:block;color:var(--warn);font-size:12px;line-height:1.35;margin-top:5px}
+.later{color:var(--faint);padding:0 6px 0 0;min-width:28px;text-align:left}
+.spt.rows .px{white-space:normal;text-align:left;line-height:1.35;padding:2px 9px}
+.spt tr.tot td{border-bottom:0;color:var(--muted);font-variant-numeric:tabular-nums;vertical-align:middle}
+.totb{display:inline-flex;align-items:center;gap:4px;font-weight:650;color:var(--ink);border-radius:6px;padding:1px 6px;margin-left:-6px}
+.totb:hover{background:var(--hover)}.totb svg{color:var(--faint);transform:rotate(90deg)}
+.spt tr.tot td.n{color:var(--ink);font-weight:650;white-space:nowrap}
+.spt tr.tot .oth{margin-left:14px;font-size:13px}
+.skipped{display:block;font-size:11.5px;font-weight:400;color:var(--faint)}.skipped[hidden]{display:none}
 .scell:focus{background:var(--bg);box-shadow:0 0 0 2px var(--accent);outline:0}
 .scell.num{font-variant-numeric:tabular-nums}
 .xrow .scell{color:var(--muted)}
@@ -747,10 +757,11 @@ button.xtag:hover{background:var(--press);color:var(--ink)}button.dchip:hover{bo
 .spt tr.grp td{display:table-cell;background:var(--well);font-size:13px;color:var(--muted);padding:6px 8px}
 .spt tr.grp b{color:var(--ink);font-weight:600}
 .spt tr.grp.x td{font-weight:600;color:var(--faint)}
-.addrow{margin:8px 0 0;font-size:14px}
+.addrow{margin:8px 0 0;font-size:14px}.addrow.quiet{color:var(--muted);float:right}
 .lbar{display:flex;height:10px;border-radius:6px;overflow:hidden;background:var(--hair);margin:18px 0 4px}
 .lbar i{display:block;height:100%}.lbar .a{background:var(--accent)}.lbar .x{background:var(--faint);opacity:.45}
-.lleg{font-size:12.5px;color:var(--muted);margin-bottom:22px}
+.lleg{font-size:12.5px;color:var(--muted);margin-bottom:22px;display:flex;flex-wrap:wrap;gap:0 12px;align-items:baseline}
+.lleg b{font-size:15px;font-weight:650;color:var(--ink)}
 .sigband.s4{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:22px}
 .sigband.s4.s3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .sppanel{border:1px solid var(--hair);border-radius:var(--r);padding:14px 16px;position:sticky;top:16px}
@@ -763,19 +774,24 @@ button.xtag:hover{background:var(--press);color:var(--ink)}button.dchip:hover{bo
 .sppanel .dsd .linkb{margin-left:auto;font-size:12.5px;white-space:nowrap}
 .spt.cap td{font-size:13.5px}
 .dd.linkpick{max-width:560px;width:540px}
-.pko{display:flex;align-items:center;gap:8px;width:100%}
+.pko{display:flex;align-items:center;gap:8px;flex:1}
 .pko .pkn{min-width:0;flex:1}
 .pko .pkn small{display:block;color:var(--faint);font-size:12px}
 .pko .pkd{font-size:12px;color:var(--faint);white-space:nowrap}
 .pko .pkd.late{color:var(--late)}
 .pko.x .pkn{color:var(--muted)}
+.pko>svg{color:var(--faint);flex:none}.pko.back>svg{transform:rotate(180deg)}
+.pko.back .pkd{margin-left:auto}
+.ddg{margin:0;padding:8px 10px 2px;font-size:12px;font-weight:600;color:var(--faint);display:flex;gap:10px;justify-content:space-between}
+.ddg span{font-weight:400}.ddg .late{color:var(--late)}
 .carry{margin-top:14px}
 .carry .ck{display:flex;align-items:center;gap:9px;padding:8px 2px;border-top:1px solid var(--hair);font-size:14px}
 .carry .ck .t{min-width:0;flex:1}
 .carry .ck .m{font-size:12px;white-space:nowrap}.carry .ck .m.late{color:var(--late)}
 .nsdate{display:flex;align-items:center;gap:10px;margin-top:14px}
 .nsdate .lbl{margin:0}
-@media (max-width:1100px){.spwrap{grid-template-columns:minmax(0,1fr)}.sppanel{position:static}.sigband.s4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:1300px){.spwrap{grid-template-columns:minmax(0,1fr)}.sppanel{position:static}}
+@media (max-width:1100px){.sigband.s4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .sigband.s4 .sig .big{font-size:32px;white-space:nowrap}
 .nsdate .ffb{width:auto;flex:none}
 
