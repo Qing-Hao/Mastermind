@@ -260,7 +260,7 @@ amendment can change it. Read the amendment before touching the feature.
 | Year review | 16, 17, 18 | Hidden, nothing stored, and nothing outside the page reads its figures. |
 | Finishing, the person filter | 18 | Finishing reads no deliverable tick. The person is in the link only. |
 | Sprint page | 19, 20, 21 | A heading is never read for meaning. The ended sprint is never written to. |
-| Good feedback | 22 | About the work, never a teammate. No reply, rating or status. |
+| Good feedback | 22 | About the work: no field for a teammate, and a name typed in the summary is only text. No reply, rating or status. |
 
 ### Secrets
 
