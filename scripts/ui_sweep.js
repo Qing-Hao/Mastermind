@@ -995,6 +995,20 @@ c('SPR23', 'names, subtasks and ticks waiting to be saved follow their row: rena
     await until(async () => (await find('Bare three')).subtasks.map(z => z.text).join() === 'Mine', 'the subtask is not under its task'); eq((await find('Bare four')).subtasks, [], 'it is under another');
   });
 }, {allow: [/status of 409/, /^409 /]});
+c('SPR25', 'a bare task renamed, then given a PIC: a read that crosses the rename does not lose it', async page => {
+  const n = IDS.next_sprint, old = {count: 0};
+  for (const late of [false, true]) await waitingRows(page, n, [bare('Bare one'), bare('Bare two')], async held => {
+    /* While the rename is on its way, somebody else's edit makes the page read the file. That answer, with
+       the old name in it, comes before the rename is confirmed, and then only after it. */
+    let renaming = false, answered, confirm; const read = new Promise(r => { answered = r; }), confirmed = new Promise(r => { confirm = r; });
+    await page.route('**/api/sprints/*/page', async r => { if (!renaming || old.count) return r.continue(); old.count++; const was = await r.fetch(); if (late) { answered(); await confirmed; await page.waitForTimeout(150); } await r.fulfill({response: was}); if (!late) { await page.waitForTimeout(150); answered(); } });
+    await page.fill(cellIn('Bare one', 'task'), 'Bare one again'); await page.click('.dates'); await page.fill(cellIn('Bare one again', 'pic'), '@sam'); await page.click('.dates');
+    await held(async () => { renaming = true; await api('PUT', `/api/projects/${P().search}`, {notes: 'Read again ' + late}); await read; });
+    await until(async () => (await rowAt(n, 'Bare one again')) || null, 'not renamed'); confirm();
+    await until(async () => (await rowAt(n, 'Bare one again')).pic === '@sam', 'the PIC was not written, the old name read ' + (late ? 'after' : 'before') + ' the answer'); ok(!(await page.$('.sptab .gnote')), 'said to be gone');
+    eq(old.count, 1, 'no read crossed the rename'); old.count = 0;
+  });
+});
 c('SPR24', 'a waiting write whose row has gone, or cannot be told from another, is written nowhere and its words stay on the page', async page => {
   const n = IDS.next_sprint, pics = async names => (await spPage(n)).rows.filter(r => names.includes(r.task)).map(r => r.pic);
   await waitingRows(page, n, ['Bare one', 'Bare two', 'Bare three', 'Bare four'].map(x => bare(x)), async held => {

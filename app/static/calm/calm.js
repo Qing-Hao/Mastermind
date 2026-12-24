@@ -2098,7 +2098,7 @@ function whoOf(r) {
   const all = S.spage.file.get(r.block) || [], w = {n: S.spage.number, table: S.spage.tables.find(x => x.block === r.block), all, i: all.findIndex(x => x.row === r.row), foreign: 0};
   whos.add(w); return r.who = w;
 }
-let spageAsked = 0, spageKept = 0;
+let spageAsked = 0, spageKept = 0, landed = 0;   // `landed` counts this page's own row writes
 async function loadSprintPage() {
   const list = await api('/api/sprints'); S.sprints = list;
   const today = iso(TODAY), dated = list.filter(s => s.window);
@@ -2107,7 +2107,9 @@ async function loadSprintPage() {
   const n = list.some(s => s.number === st.spn) ? st.spn : (running || next || list[list.length - 1] || {}).number;
   /* Reads overlap and can answer out of order: an older answer never replaces a
      newer one, or the next edit would state a value that has gone. */
-  const seq = ++spageAsked, page = n ? await api(`/api/sprints/${n}/page`) : null;
+  const seq = ++spageAsked; let page = null, before;
+  /* One asked before a write of ours landed may still have the old words: asked again. */
+  if (n) do { before = landed; page = await api(`/api/sprints/${n}/page`); } while (before !== landed);
   if (seq > spageKept) { spageKept = seq; S.spage = page; if (page) { keepFileRows(page); settleAll(page); } saving.forEach(drawSaving);
     /* A figure is not typed in, so it need not wait for the caret to leave the table. */
     const bar = page && $('#spbar'); if (bar) bar.outerHTML = spBar(page); }
@@ -2414,7 +2416,8 @@ async function writeRow(one, say) {
     const cells = now.filter(x => rowKey(x) === rowKey(me)).flatMap(x => CELLS.filter(k => colOf(r, k) >= 0 && !(x === me && k === cell.k)).map(k => ({r: x.row, c: colOf(r, k), expect: x[k], text: x[k]})));
     try { await api(`/api/sprints/${w.n}/cells`, {method: 'PATCH', body: {at: t.block, head: t.head, cells: [{r: me.row, c: colOf(r, cell.k), expect: cell.expect, text: cell.text}, ...cells]}}); }
     catch (e) { if (e.status !== 409 || go > 3) throw e; refused = e; continue; }
-    me[cell.k] = cell.text.trim(); return cell;
+    /* A read that came in while this was on its way may have given the row the words it had before. */
+    landed++; me[cell.k] = cell.text.trim(); if (w.all[w.i]) w.all[w.i][cell.k] = me[cell.k]; return cell;
   }
 }
 /* An Undo takes its turn too, or it could pass a write to the same row. */
