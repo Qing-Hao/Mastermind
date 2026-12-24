@@ -2345,9 +2345,11 @@ function issueResults(k) {
   const bad = v.errors.length ? `<div class="knock" role="status">${v.errors.map(e => `<div class="kr"><span>${ic('warn', 16)}</span><span><b>${esc(e.repo_label || 'Issues')}</b> ${e.repo_label ? 'could not be read' : 'could not be read at all'}<small>${esc(e.message)}</small></span></div>`).join('')}</div>` : '';
   if (!v.counts.length && !v.errors.length) return `<div class="isnone"><p>No repository is being read yet.</p><button type="button" class="btn" data-act="isrepos" data-k="is-first-${k}">${ic('plus', 16, 2)}Add a repository</button></div>`;
   const chips = v.counts.length > 1 ? `<div class="fgrp ischips">${v.counts.map(c => `<button type="button" class="fchip" data-act="ischip" data-is="${k}" data-ref="${esc(c.repo_ref)}" data-k="isc-${k}-${esc(c.repo_ref)}" aria-pressed="${!v.off.has(c.repo_ref)}">${esc(c.repo_label)}<span class="c">${c.count == null ? '–' : c.count >= IS.limit ? c.count + '+' : c.count}</span></button>`).join('')}</div>` : '';
+  /* The hosts' own count, so an empty read is not told as an empty tracker. */
+  const known = k === 'page' ? IS.totals && IS.totals.totals[IS.state] : S.issues.open;
   const list = some.length ? `<div class="islist">${some.map(x => issueRow(x, k)).join('')}</div>`
     : v.rows.length ? `<div class="isnone"><p>Nothing here matches.</p><button type="button" class="ghost" data-act="isclear" data-is="${k}" data-k="is-clear-${k}">Show everything</button></div>`
-    : v.counts.some(c => c.count != null) ? `<div class="isnone"><p>No ${what}issues${v.errors.length ? ' in the ones that answered' : ''}.</p></div>` : '';
+    : v.counts.some(c => c.count != null) ? `<div class="isnone"><p>${known ? `None of the newest ${IS.limit} read here is an issue: a host can count pull requests among them. ${known} ${what}issues are further back.` : `No ${what}issues${v.errors.length ? ' in the ones that answered' : ''}.`}</p>${known && k === 'page' && IS.limit < 100 ? '<button type="button" class="ghost" data-act="islimit" data-k="is-limit" aria-haspopup="listbox">Read more per repository</button>' : ''}</div>` : '';
   const step = (n, text, stop) => `<button type="button" class="ghost" data-act="ispage" data-is="${k}" data-n="${n}" data-k="is-go-${k}${n}" ${stop ? 'disabled' : ''}>${text}</button>`;
   const total = k === 'page' && IS.totals && IS.totals.totals[IS.state], cut = total && v.rows.length < total;
   const sizes = k !== 'page' ? '' : `<span class="ispg-r"><button type="button" class="ghost" data-act="issize" data-k="is-size" aria-haspopup="listbox">${v.size} per page</button><button type="button" class="ghost" data-act="islimit" data-k="is-limit" aria-haspopup="listbox" data-tip="How many each host is asked for">${IS.limit} per repository</button></span>`;
@@ -2385,12 +2387,16 @@ async function repoSheet(add = false) {
     <p class="err" id="iserr" role="alert"></p>
     <div class="sbtns"><button type="button" class="btn" id="issave">Save</button><button type="button" class="ghost" data-close>Cancel</button></div>
     <details class="islog"><summary>Change log</summary><div id="islog"></div></details></aside>`;
-  const box = $('.isset'); box.draft = IS.repos.map(r => ({...r, token: null})); box.editing = null;
+  const box = $('.isset'); box.draft = IS.repos.map(r => ({...r, token: null, was: repoIs(r)})); box.editing = null;
   const more = () => { box.draft.push({provider: 'github', base_url: '', owner: '', repo: '', label: '', enabled: true, token: '', token_set: false}); box.editing = box.draft.length - 1; repoRows(); $('#isrows [data-f=owner]')?.focus(); };
   $('#isadd').onclick = more; $('#issave').onclick = saveRepos;
   $('.islog').addEventListener('toggle', e => { if (e.target.open) repoLog(); });
   add ? more() : (repoRows(), $('.isset .x').focus());
 }
+/* A stored token belongs to one repository (`repo_ref` on the server), and the server
+   does not carry it to another. `was` is the one it was saved for. */
+const repoIs = r => [r.provider || 'github', (r.owner || '').trim(), (r.repo || '').trim()].join('/');
+const tokenHint = r => r.token ? 'Typed, kept on Save' : !r.token_set ? 'Read-only token' : r.was === repoIs(r) ? 'Stored. Type to replace it' : 'Needed again: the stored one is for another repository';
 const saidHTML = r => !r.said ? '' : r.said.busy ? '<span class="px plain">asking…</span>' : r.said.ok ? '<span class="px ok">✓ answers</span>' : '<span class="px late">refused</span>';
 function repoRows() {
   const D = $('.isset'), box = $('#isrows'); if (!box) return;
@@ -2398,7 +2404,7 @@ function repoRows() {
     return `<div class="isent" data-i="${i}"><div class="isline"><i ${hue(i)}></i><b>${esc(repoName(r))}</b><span class="muted small2">${esc((ISSUE_HOSTS.find(h => h[0] === r.provider) || ['', ''])[1])}${r.enabled === false ? ' · not read' : ''}</span><span class="issaid">${saidHTML(r)}</span><button type="button" class="ghost sm" data-b="edit" aria-expanded="${open}">${open ? 'Done' : 'Edit'}</button></div>
       ${open ? `<div class="isform"><div class="seg full" role="group" aria-label="Host">${ISSUE_HOSTS.map(([v, l]) => `<button type="button" data-b="host" data-v="${v}" aria-pressed="${r.provider === v}">${l}</button>`).join('')}</div>
         ${[['owner', 'Owner', 'Person, organisation or group'], ['repo', 'Repository', 'Its own name'], ['base_url', 'Address', r.provider === 'forgejo' ? 'https://git.example.com' : 'Blank for the public one'], ['label', 'Shown as', 'Blank for owner/name']].map(([f, l, ph]) => `<label><span class="lbl">${l}</span><input data-f="${f}" value="${esc(r[f] || '')}" placeholder="${ph}" autocomplete="off" spellcheck="false"></label>`).join('')}
-        <label class="full"><span class="lbl">Token</span><input type="password" data-f="token" value="" placeholder="${r.token ? 'Typed, kept on Save' : r.token_set ? 'Stored. Type to replace it' : 'Read-only token'}" autocomplete="new-password"></label>
+        <label class="full"><span class="lbl">Token</span><input type="password" data-f="token" value="" placeholder="${tokenHint(r)}" autocomplete="new-password"></label>
         <p class="err full ismsg">${r.said && !r.said.ok && !r.said.busy ? esc(r.said.message) : ''}</p>
         <div class="full isbtns"><label class="chk rip"><input type="checkbox" data-f="enabled" ${r.enabled !== false ? 'checked' : ''}><span>Read this one</span></label><button type="button" class="ghost" data-b="test">Test</button>${r.token_set ? '<button type="button" class="ghost" data-b="forget">Forget token</button>' : ''}<button type="button" class="ghost isrm" data-b="remove">Remove</button></div></div>` : ''}</div>`; }).join('') || '<p class="empty1">None yet.</p>';
   $$('.isent', box).forEach(el => { const i = +el.dataset.i, r = D.draft[i];
@@ -2410,6 +2416,11 @@ function repoRows() {
     $$('[data-f]', el).forEach(x => { const f = x.dataset.f;
       if (f === 'enabled') x.onchange = () => { r.enabled = x.checked; };
       else x.oninput = () => { r[f] = x.value; $('.isline b', el).textContent = repoName(r); clearTimeout(IS.testT);
+        /* Emptied again is not a request to forget: only Forget token clears a stored one. */
+        if (f === 'token' && !x.value.trim()) r.token = r.token_set ? null : '';
+        /* What the host said was about what was typed then. */
+        if (f !== 'label' && r.said) { r.said = null; $('.issaid', el).innerHTML = ''; $('.ismsg', el).textContent = ''; }
+        $('[data-f=token]', el).placeholder = tokenHint(r);
         /* A wrong token is what this form is for catching, so it is tried once the typing stops. */
         if (f === 'token' && x.value) IS.testT = setTimeout(() => testRepo(r, el), 900); }; }); });
 }
@@ -2422,7 +2433,10 @@ async function testRepo(r, el) {
   if (r.said === mine && $('#isrows')) { r.said = got; say(); }
 }
 async function saveRepos() {
-  const b = $('#issave'); b.disabled = true; clearTimeout(IS.testT);
+  const b = $('#issave'); clearTimeout(IS.testT);
+  const lost = $('.isset').draft.find(r => r.token_set && !r.token && r.was !== repoIs(r));
+  if (lost) { $('#iserr').textContent = `${repoName(lost)} is another repository now, so its stored token was not used. Type a token for it, or press Forget token to go without one.`; return; }
+  b.disabled = true;
   try { const c = await api('/api/issues/repos', {method: 'PUT', body: {repos: $('.isset').draft.map(repoBody)}}); IS.repos = c.repos || []; close(); toast('Repositories saved.');
     IS.fold.read = false; S.issuesAt = 0; render(); if (st.view === 'issues') readIssues('page'); }
   catch (e) { const m = $('#iserr'); if (m) m.textContent = e.message; b.disabled = false; }

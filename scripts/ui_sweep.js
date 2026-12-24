@@ -1223,6 +1223,25 @@ c('IS6', 'sprint: open issues fold, on its own search, and hosts are not re-aske
   await page.click('[data-k="is-all"]'); await page.waitForSelector('#is-page .isr'); eq(await page.inputValue('[data-isq="page"]'), '', 'the fold\'s search moved the page\'s');
 }, onIssues);
 
+c('IS7', 'repositories: a stored token is lost only by Forget token, and a renamed repository asks for one', async page => {
+  await setRepos(['search-service']); await page.go('#/issues', '#is-page .isr'); const T = '.isset [data-f="token"]', set = async () => (await GET('/api/issues/config')).repos.map(r => [r.repo, r.token_set]);
+  await page.click('[data-k="is-repos"]'); await page.click('.isset [data-b="edit"]');
+  await page.type(T, 'x'); await page.keyboard.press('Backspace'); eq(await page.getAttribute(T, 'placeholder'), 'Stored. Type to replace it', 'hint after emptying');
+  await page.click('#issave'); await page.waitForSelector('.isset', {state: 'detached'}); eq(await set(), [['search-service', true]], 'emptying the box forgot the token');
+  await page.click('[data-k="is-repos"]'); await page.click('.isset [data-b="edit"]'); await page.click('.isset [data-b="test"]'); await page.waitForSelector('.isset .issaid >> text=answers');
+  await page.fill('.isset [data-f="repo"]', 'other'); ok(/Needed again/.test(await page.getAttribute(T, 'placeholder')), 'still says stored'); eq(await textOf(page, '.isset .issaid'), '', 'still says it answers');
+  await page.click('#issave'); ok(/another repository now/.test(await until(() => textOf(page, '#iserr'), 'saved without a word')), 'why'); eq(await set(), [['search-service', true]], 'saved');
+  await page.fill('.isset [data-f="repo"]', 'search-service'); eq(await page.getAttribute(T, 'placeholder'), 'Stored. Type to replace it', 'named back');
+  await page.fill('.isset [data-f="repo"]', 'other'); await page.click('.isset [data-b="forget"]'); await page.click('#issave'); await until(async () => JSON.stringify(await set()) === '[["other",false]]', 'going without one');
+}, {...onIssues, allow: [/40\d/]});
+c('IS8', 'issues: a read of nothing but pull requests is not told as no issues', async page => {
+  await setRepos(['search-service']);
+  await page.route('**/api/issues?*', r => r.fulfill({json: {issues: [], errors: [], counts: [{repo_ref: 'github:acme/search-service', repo_label: 'Search', count: 0}]}}));
+  await page.route('**/api/issues/totals', r => r.fulfill({json: {totals: {open: 300, closed: 0, all: 300}, repos: []}}));
+  await page.go('#/issues', '#is-page .isnone'); await until(async () => /300 open issues are further back/.test(await textOf(page, '#is-page')), 'says none: ' + await textOf(page, '#is-page'));
+  await page.click('#is-page [data-act="islimit"]'); await page.waitForSelector('#pk [role=option], #pk button');
+}, onIssues);
+
 /* ---------- evidence screenshots ---------- */
 async function shots(dir) {
   fs.mkdirSync(dir, {recursive: true});
