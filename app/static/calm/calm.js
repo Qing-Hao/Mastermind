@@ -484,7 +484,7 @@ function placeOf(u) {
   if (!u.view) return 'just arrived';
   if (u.view === 'project') return (projectById(u.key) || {}).name || 'a project';
   if (u.view === 'sprint') return u.key === 'template' ? 'the sprint template' : u.key == null ? 'Sprint' : `Sprint ${u.key}`;
-  return {home: 'Home', plan: 'Plan', portfolio: 'Plan', map: 'Plan, map', issues: 'Issues', feedback: 'Feedback', review: 'Year review'}[u.view] || u.view;
+  return {home: 'Home', plan: 'Plan', portfolio: 'Plan', map: 'Plan, map', issues: 'Issues', wins: 'Wins', review: 'Year review'}[u.view] || u.view;
 }
 function hrefOf(u) {
   if (u.view === 'project' && u.key) return `#/project/${u.key}`;
@@ -516,7 +516,7 @@ function goTo(u, until) {
 }
 /* A value that changes with nobody touching it reads as a bug, so it washes once. */
 function flash(els) {
-  const at = new Set(els.map(x => x.closest('tr[data-srow], [data-row], .prop, .pedit label, .card, .r1, .rm-lane, .gb, .fb, h1, .nwrap')).filter(Boolean)); if (at.size > 12) return;
+  const at = new Set(els.map(x => x.closest('tr[data-srow], [data-row], .prop, .pedit label, .card, .r1, .rm-lane, .gb, .wn, h1, .nwrap')).filter(Boolean)); if (at.size > 12) return;
   const wash = getComputedStyle(document.documentElement).getPropertyValue('--accent-soft');
   at.forEach(x => x.animate && x.animate([{backgroundColor: wash}, {backgroundColor: wash, offset: .4}, {}], 1600));
 }
