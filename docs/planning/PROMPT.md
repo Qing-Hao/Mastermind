@@ -1276,7 +1276,8 @@ the text above, **the amendment wins** — the code follows the amendments.
 23. **The non-negotiables are trimmed to what still protects the plan.**
     *(Added 2026-12-24. Replaces **Non-goals** and non-negotiable 7, shortens
     non-negotiable 8 without changing it, and moves 6 out of the list. 1 to 5
-    are untouched, word for word.)*
+    are untouched, word for word. Tightens amendment 7 on one point: writing back
+    to an issue host.)*
 
     The requester, asked whether a new record fitted non-negotiable 7: *"what is
     each non-negotiable doing? is it really necessary? or is it blocking how this
@@ -1291,24 +1292,33 @@ the text above, **the amendment wins** — the code follows the amendments.
     anything; it made every feature argue the same case again, and the few lines
     that did matter were hard to find among them.
 
-    **What 7 says now**, the three things the exceptions kept protecting:
+    **What 7 says now**, the four things the exceptions kept protecting:
 
-    - **No scoring or ranking people outside the year review.** What somebody has
-      open now may be shown, as Home and the who-has-what page do; what they have
-      done is not added up to compare them.
+    - **No scoring or ranking people, anywhere.** What somebody has open now may
+      be shown, as Home and the who-has-what page do; what they have done is not
+      added up to compare them. The year review adds up a person's work for a
+      conversation with them. It does not rank, and amendment 17's refusal to
+      count causes per person holds there too.
+    - **Everyone sees the same thing.** No roles, permissions, or page that shows
+      one viewer more than another. Kept as a rule, and not left to each
+      feature's design, because the year review holds figures about each person:
+      that is fair only while nobody has a special view of it.
     - **No notifications.** A readout is worked out when read and is the same for
       everyone; a notification remembers who looked, or reaches out.
-    - **Never write to an outside system.** Reading one is allowed.
+    - **Never write to an outside system.** Reading one is allowed. **This is
+      firmer than amendment 7**, which dropped writing back to an issue host for
+      its cost, "not principle", and left it to be argued fresh. It can still be
+      argued, but now as a change to this rule.
 
-    **What 8 says now** is what it said, in one paragraph: nothing is planned from
-    a sum of points, and only the year review adds up across sprints.
+    **What 8 says now** is what it said, in one paragraph: nothing sums points
+    across a window, not even to look at. The two sums already allowed stay: a
+    Total inside one sprint file, and the year review looking back.
 
     **6 is housekeeping**, that numbers are never reused, and moves to "How a
     change lands". 7 and 8 keep their numbers, because code comments cite them.
 
-    **What this opens.** Comments, roles and permissions, per-person views and
-    preferences, an activity feed, dashboards and a mobile layout are no longer
-    refused outright. **None is approved either.** Each is asked for, questioned
+    **What this opens.** Comments, an activity feed, dashboards and a mobile
+    layout are no longer refused outright. **None is approved either.** Each is asked for, questioned
     and decided like any other feature.
 
     **What this does not change:**

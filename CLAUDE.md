@@ -219,12 +219,18 @@ amendment and one row of the table below.
    *who* asked makes it a row keyed by a person. PROMPT.md amendment 5 carries
    the argument.
 6. *Moved to "How a change lands" (amendment 23). The number is not reused.*
-7. **No scoring people, no notifications, no writing outside.** *(Rewritten
-   2026-12-24, PROMPT.md amendment 23. It was a list of kinds of feature never to
-   build; these three lines are what that list was for.)*
-   - **No scoring or ranking people outside the year review.** Showing what
-     somebody has open now is a readout; adding up what they have done, to
-     compare them, is a score. A name on a thing says who to ask.
+7. **No scoring people, no private views, no notifications, no writing
+   outside.** *(Rewritten 2026-12-24, PROMPT.md amendment 23. It was a list of
+   kinds of feature never to build; these four lines are what that list was
+   for.)*
+   - **No scoring or ranking people, anywhere.** Showing what somebody has open
+     now is a readout; adding up what they have done, to compare them, is a
+     score. A name on a thing says who to ask. The year review is the one place
+     that adds up a person's work, for a conversation with them, and it does not
+     rank either.
+   - **Everyone sees the same thing.** No roles, no permissions, and no page that
+     shows one viewer more than another. A page may be *about* one person; it is
+     the same page whoever opens it. This is what makes the year review fair.
    - **No notifications.** A readout is fine: worked out when the page is read,
      and the same for everyone. It is a notification once it remembers who
      looked (dismiss, snooze, unread, "new since") or reaches out (push, email).
@@ -233,12 +239,13 @@ amendment and one row of the table below.
      today: Keycloak to sign in, the issue hosts to read, and the review's AI box,
      which sends that page's figures.
 
-   Anything else the old list named (comments, roles, an activity feed,
-   dashboards, a mobile layout) is **not refused and not approved**: it is asked
+   Anything else the old list named (comments, an activity feed, dashboards, a
+   mobile layout) is **not refused and not approved**: it is asked
    for like any other feature, and has to earn its place.
-8. **Nothing is planned from a sum of points.** A total inside one sprint file is
-   for looking at, and nothing reads it. Only the year review adds up across
-   sprints, and only looking back. Not built without asking: a forecast, a
+8. **Nothing sums points across a window**, a chart that is only looked at
+   included: that is a points-per-day constant in disguise. Two sums are not
+   that: a Total inside one sprint file, which nothing reads, and the year
+   review's, which looks back and which nothing plans from. Not built without asking: a forecast, a
    velocity warning, fitting work into a sprint by its points, generating
    sprints from a project's dates, and a `sprint_goal` column.
 
@@ -250,14 +257,14 @@ amendment can change it. Read the amendment before touching the feature.
 | Feature | Amendment | Easy to break |
 |---|---|---|
 | The directory (`person`) | 6 | Who can be named, nothing more: no timestamp, no preference. Who does a task is text in a sprint file, never a column. |
-| Roles | 4, 6 | There are none: everyone sees and can do the same. |
+| Roles | 4, 6, 23 | There are none: number 7. |
 | Issues | 7 | Read through, never stored; no issue linked to a deliverable; nothing derived from one. `issues_audit` logs connection settings only, with no person and no token value. |
 | Who changed what (`item_version`) | 8, 15, 17 | No rule, stage or date reads it. `author` is a copy of the name. Out of the export, cleared by an import. A failed log never fails a write. |
 | Sprint file history | 9 | Snapshots are files in `sprints/.history/`, never rows. No blame per block: a block's index moves. |
 | Owner, challenge | 10 | Text only, and nothing derives from either. No owner on a phase, no challenge on a deliverable. |
 | Totals in a sprint file | 11, 19, 21 | One file only, never per person, and no reader. |
 | Moved dates: reason, cause, baseline | 15, 17 | A baseline changes only by a reasoned reset. Causes are never counted per person. |
-| Year review | 16, 17, 18 | Hidden, nothing stored, and nothing outside the page reads its figures. |
+| Year review | 16, 17, 18 | Hidden, nothing stored, and nothing outside the page reads its figures. It does not rank, and causes are not counted per person here either. |
 | Finishing, the person filter | 18 | Finishing reads no deliverable tick. The person is in the link only. |
 | Sprint page | 19, 20, 21 | A heading is never read for meaning. The ended sprint is never written to. |
 | Wins | 22 | About the work: no field for a teammate, and a name typed in the summary is only text. An example is marked as one and never stored. No reply, rating or status. |
@@ -271,8 +278,10 @@ amendment can change it. Read the amendment before touching the feature.
   `db.settings_for_export` strips both prefixes, and that is all that keeps a
   secret out of `/api/export`. A column without its prefix walks straight into
   the file.
-- **Names and logs stay out of the export too**: `person`, `item_version`, `sprint_edit`
-  and `issues_audit` are left out by `db.export_all` not listing them.
+- **The directory and the logs stay out of the export too**: `person`,
+  `item_version`, `sprint_edit` and `issues_audit` are left out by `db.export_all`
+  not listing them. **The export still holds names**: a project's owner, and who
+  said a win and its pictures. Do not hand one out as if it named nobody.
 - **Environment only, never a column**, each for its own reason:
   `MASTERMIND_SSO=off` (the way back in when the gate is broken),
   `MASTERMIND_PUBLIC` (it decides whether the Sign-in page is gated),
