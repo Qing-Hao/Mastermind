@@ -2060,9 +2060,52 @@ const inDays = n => n === 0 ? 'today' : n > 0 ? `in ${plural(n, 'day')}` : `${pl
 
 /* Lines on their way to the file: a redraw meanwhile draws them as typed. */
 const saving = new Set();
-const drawSaving = one => { if (one.add) { if (S.spage && S.spage.number === one.n) one.add(S.spage); return; } const r = S.spage && S.spage.number === one.n && S.spage.rows.find(x => x.block === one.block && x.row === one.row);
+const drawSaving = one => { if (one.add) { if (S.spage && S.spage.number === one.n) one.add(S.spage); return; } const r = S.spage && S.spage.number === one.n && S.spage.rows.find(x => x.who === one.who);
   if (r && (one.was === undefined || r.task_raw === one.was)) one.draw(r); };   // an answer that already has it is left alone
-let spageAsked = 0, spageKept = 0;
+/* ----- whose row it is -----
+   The file knows a row by its place, and places move while a write waits its turn.
+   So a row somebody writes to gets a `who`: the table's rows as last read, and
+   which of them it is. Every read and every write that lands brings it up to
+   date, and a write asks it where the row is now. A row that cannot be told for
+   certain is nowhere, and nothing is written. */
+const whos = new Set(), CELLS = ['task', 'pic', 'sp', 'status'], plainText = t => String(t || '').replace(REF_TOKEN, '').replace(/\s+/g, ' ').trim();
+const cellOf = (r, k) => ({task: r.task_raw, pic: r.pic, sp: r.sp_raw, status: r.status})[k], colOf = (r, k) => ({task: r.task_at, pic: r.pic_at, sp: r.points_at, status: r.status_at})[k];
+const rowKey = x => CELLS.map(k => x[k]).join('\n'), nameOf = x => plainText(x.task.split(CELL_BREAK)[0]);   // the task without its subtasks: a line added under it leaves it the same task
+/* Taken before anything still on its way is drawn over it. */
+function keepFileRows(page) { page.file = new Map(page.tables.map(t => [t.block, []])); page.rows.forEach(r => page.file.get(r.block).push({row: r.row, ...Object.fromEntries(CELLS.map(k => [k, cellOf(r, k) || '']))})); return page; }
+/* Where row `i` of `old` is in `now`, or -1. */
+function movedTo(old, i, now) {
+  const me = old[i]; if (!me) return -1;
+  const same = (a, b) => rowKey(a) === rowKey(b) || (nameOf(a) !== '' && nameOf(a) === nameOf(b) && old.filter(x => nameOf(x) === nameOf(a)).length === 1);
+  /* Nothing came or went, and one row at most reads differently. If that one is
+     this row it was renamed, unless its other cells say it is another row. */
+  if (old.length === now.length) { const odd = old.map((_, k) => k).filter(k => !same(old[k], now[k]));
+    if (!odd.length || (odd.length === 1 && (odd[0] !== i || ((me.pic || me.sp) && ['pic', 'sp', 'status'].every(k => me[k] === now[i][k]))))) return i; }
+  /* Else by what it says; of several that say the same, the same one in order, as long as none of them came or went. */
+  const nth = say => { const a = old.filter(x => say(x) === say(me)), b = now.filter(x => say(x) === say(me)); return a.length === b.length ? now.indexOf(b[a.indexOf(me)]) : -1; };
+  const at = nth(rowKey); return at >= 0 || !nameOf(me) ? at : nth(nameOf);
+}
+/* The row in a page just read: its table, its place among the table's rows, and the row. */
+function seek(w, page) {
+  const like = t => t.heading === w.table.heading && t.head.join('|') === w.table.head.join('|'), all = page.tables.filter(like), t = all.find(x => x.block === w.table.block) || (all.length === 1 ? all[0] : null); if (!t || w.dead) return null;
+  const now = page.file.get(t.block); let i = -1;
+  if (w.all) i = movedTo(w.all, w.i, now);
+  /* A new row, on the first read since it was placed. */
+  else if (w.row !== undefined) { const mine = now.filter(x => nameOf(x) === nameOf(w)), here = mine.find(x => x.row === w.row) || (mine.length === 1 ? mine[0] : null); i = here ? now.indexOf(here) : -1; }
+  return i < 0 ? null : {t, now, i, r: page.rows.find(x => x.block === t.block && x.row === now[i].row)};
+}
+function settle(w, hit) {
+  if (w.all && w.all[w.i].task !== hit.now[hit.i].task) w.foreign++;   // not this page's doing: its own are written into `all` as they land
+  w.table = hit.t; w.all = hit.now; w.i = hit.i; hit.r.who = w;
+}
+/* One it cannot place keeps what it knew: a late read may be older than the last write. */
+const settleAll = page => whos.forEach(w => { const hit = w.n === page.number && seek(w, page); if (hit) settle(w, hit); });
+function whoOf(r) {
+  if (r.who) return r.who;
+  const all = S.spage.file.get(r.block) || [], w = {n: S.spage.number, table: S.spage.tables.find(x => x.block === r.block), all, i: all.findIndex(x => x.row === r.row), foreign: 0};
+  whos.add(w); return r.who = w;
+}
+let spageAsked = 0, spageKept = 0, landed = 0;   // `landed` counts this page's own row writes
 async function loadSprintPage() {
   const list = await api('/api/sprints'); S.sprints = list;
   const today = iso(TODAY), dated = list.filter(s => s.window);
@@ -2071,8 +2114,10 @@ async function loadSprintPage() {
   const n = list.some(s => s.number === st.spn) ? st.spn : (running || next || list[list.length - 1] || {}).number;
   /* Reads overlap and can answer out of order: an older answer never replaces a
      newer one, or the next edit would state a value that has gone. */
-  const seq = ++spageAsked, page = n ? await api(`/api/sprints/${n}/page`) : null;
-  if (seq > spageKept) { spageKept = seq; S.spage = page; saving.forEach(drawSaving);
+  const seq = ++spageAsked; let page = null, before;
+  /* One asked before a write of ours landed may still have the old words: asked again. */
+  if (n) do { before = landed; page = await api(`/api/sprints/${n}/page`); } while (before !== landed);
+  if (seq > spageKept) { spageKept = seq; S.spage = page; if (page) { keepFileRows(page); settleAll(page); } saving.forEach(drawSaving);
     /* A figure is not typed in, so it need not wait for the caret to leave the table. */
     const bar = page && $('#spbar'); if (bar) bar.outerHTML = spBar(page); }
   if (!S.people.length) loadPeople().then(drawMentions);
@@ -2118,7 +2163,7 @@ function subRow(r, z) {
   return `<div class="sub" style="margin-left:${subIn(z.depth)}px">${z.done === null ? '<span class="dot">•</span>' : `<input type="checkbox" data-subtick="${k}" data-k="st-${k}" ${z.done ? 'checked' : ''} ${tied ? 'disabled' : ''} aria-label="${esc(z.text || 'Subtask')}">`}${z.refs.map(x => `<span class="dchip" data-tip="Ticked on the project, not here">${esc(x)}</span>`).join('')}${tied ? `<span class="subt">${esc(z.text)}</span>` : wordBox(`data-sub="${k}" data-k="su-${k}" data-was="${esc(z.text)}" aria-label="Subtask"`, z.text, z.done ? 'off' : '')}<button type="button" class="rx" tabindex="-1" data-act="srsubrm" data-at="${k}" aria-label="Remove ${esc(z.text || 'this line')}" data-tip="Remove">${ic('x', 14, 2)}</button></div>`;
 }
 /* A subtask being typed. Nothing is written until it has text, so leaving it empty leaves nothing behind. */
-const draftFor = r => st.draft && st.draft.n === S.spage.number && st.draft.block === r.block && st.draft.row === r.row ? st.draft : null;
+const draftFor = r => st.draft && st.draft.who === r.who ? st.draft : null;
 const draftRow = g => `<div class="sub draft" style="margin-left:${subIn(g.depth)}px"><input type="checkbox" disabled tabindex="-1" aria-hidden="true">${wordBox('data-draft data-k="draft" placeholder="Subtask, then Enter" aria-label="New subtask"', g.text)}</div>`;
 function subsOf(r) {
   const g = draftFor(r), out = r.subtasks.map(z => subRow(r, z) + (g && g.after === z.line ? draftRow(g) : ''));
@@ -2140,10 +2185,11 @@ function spRow(P, r, i) {
 const newRowIn = block => st.newrow && st.newrow.n === S.spage.number && st.newrow.block === block ? st.newrow : null;
 const newRowTr = (g, at) => { const later = (kind, name) => `<td><button type="button" class="later" tabindex="-1" data-act="srnewto" data-to="${kind}" aria-label="${name} of the new task">–</button></td>`;
   return `<tr class="xrow newrow"><td><div class="tc"><span class="xtag">extra</span>${wordBox('data-newrow data-k="newrow" placeholder="What is the task?" aria-label="New task"', g.text, 'st')}</div></td>${later('pic', 'PIC')}${at.sp >= 0 ? later('sp', 'SP') : ''}${at.status >= 0 ? later('status', 'Status') : ''}<td class="rxc"></td></tr>`; };
-/* Rows whose save failed while the next one was already open. One whose table
+/* Rows whose save failed while the next one was already open, and words typed for
+   a row that has gone since (`why`): those stay in sight to be copied. One whose table
    has gone is shown under the first, so it is never out of sight. */
 const unsavedRows = (P, s) => st.unsaved.map((g, i) => g.n === P.number && (g.block === s.block || (s === P.sections[0] && !P.sections.some(x => x.block === g.block)))
-  ? `<div class="gnote" role="alert" data-k="unsaved-${i}"><span>Not saved: “${esc(g.text)}”.</span><button type="button" class="linkb" data-act="srretry" data-i="${i}" data-block="${s.block}">Try again</button><button type="button" class="linkb" data-act="srforget" data-i="${i}">Drop it</button></div>` : '').join('');
+  ? `<div class="gnote" role="alert" data-k="unsaved-${i}"><span>Not saved: “${esc(g.text)}”${g.why ? ` ${esc(g.why)}` : ''}.</span>${g.why ? '' : `<button type="button" class="linkb" data-act="srretry" data-i="${i}" data-block="${s.block}">Try again</button>`}<button type="button" class="linkb" data-act="srforget" data-i="${i}">Drop it</button></div>` : '').join('');
 /* The table's own Total row (amendment 11): the file says which columns, and the
    sum is of this one table. It is no task, and nothing reads it. */
 const sumText = c => `<span data-sum="${c.c}">Σ ${esc(c.sum)}</span>${`<small class="skipped" data-skip="${c.c}" ${c.skipped ? '' : 'hidden'} data-tip="Not plain numbers, so left out of the sum">${c.skipped} skipped</small>`}`;
@@ -2288,12 +2334,12 @@ async function placeRow(n, was, text) {
 function putRow(block, text) {
   const P = S.spage, n = P.number, t = P.tables.find(x => x.block === block), at = t.positions;
   const r = {block, row: t.next.row, task_at: Math.max(0, at.task), pic_at: at.pic, points_at: at.sp, status_at: at.status, task: text, task_raw: text, subtasks: [], pic: '', pic_problem: '', sp: null, sp_raw: '', status: at.status >= 0 ? 'Not Started' : '', state: 'open', ref: null, refs: [], linked: false};
-  const one = {n, add: page => { const s = page.sections.find(x => x.block === block); if (!s || page.rows.some(x => x.block === block && x.row === r.row)) return;
+  const w = r.who = {n, table: t, all: null, i: -1, task: text, foreign: 0}; whos.add(w);
+  const one = {n, who: w, add: page => { const s = page.sections.find(x => x.block === block); if (!s || page.rows.some(x => x.who === w || (x.block === block && x.row === r.row))) return;
     s.extra.push(page.rows.push(r) - 1); const next = page.tables.find(x => x.block === block).next; if (next.row === r.row) next.row++; }};
   saving.add(one); one.add(P);
-  taskQueue = taskQueue.then(async () => { const row = await placeRow(n, t, text), g = st.draft;
-    if (g && g.n === n && g.block === block && g.row === r.row) g.row = row; r.row = row; })
-    .catch(e => { r.row = -1; fail(e); if (!st.newrow && S.spage && S.spage.number === n) st.newrow = {n, block, text}; else st.unsaved.push({n, block, text}); })   // still there to try again, the next row being open or not
+  taskQueue = taskQueue.then(async () => { r.row = w.row = await placeRow(n, t, text); })
+    .catch(e => { r.row = -1; w.dead = true; fail(e); if (!st.newrow && S.spage && S.spage.number === n) st.newrow = {n, block, text}; else st.unsaved.push({n, block, text}); })   // still there to try again, the next row being open or not
     .then(() => { saving.delete(one); return refresh(); });
   return r;
 }
@@ -2326,7 +2372,8 @@ const addLinked = (block, ref, name) => taskQueue = taskQueue.then(async () => {
    the columns that are mostly numbers already, and taking it away takes the row. */
 const tableAt = block => S.spage.tables.find(x => x.block === block);
 const totalJob = (block, msg, job) => taskQueue = taskQueue.then(async () => { const n = S.spage.number, undo = await job(n, tableAt(block)); toast(msg, undo); }).catch(fail).then(refresh);
-const totalCell = async (n, t, c, expect, text) => { const put = (a, z) => api(`/api/sprints/${n}/cells`, {method: 'PATCH', body: {at: t.block, head: t.head, cells: [{r: t.total.row, c, expect: a, text: z}]}}); await put(expect, text); return () => put(text, expect); };
+/* With its label, unchanged: a row come between would otherwise take the sum. */
+const totalCell = async (n, t, c, expect, text) => { const put = (a, z) => api(`/api/sprints/${n}/cells`, {method: 'PATCH', body: {at: t.block, head: t.head, cells: [{r: t.total.row, c, expect: a, text: z}, ...(c ? [{r: t.total.row, c: 0, expect: t.total.label, text: t.total.label}] : [])]}}); await put(expect, text); return () => put(text, expect); };
 const addTotal = block => totalJob(block, 'Total added.', (n, t) => t.total ? totalCell(n, t, 0, t.total.label, '**Total**')
   : reshape(n, block, (rows, width) => [...rows, Array.from({length: width}, (_, c) => { const said = rows.map(r => r[c].trim()).filter(Boolean), k = said.filter(x => PLAIN.test(x)).length; return c ? k > said.length - k ? '0' : '' : '**Total**'; })]));
 const dropTotal = block => totalJob(block, 'Total removed.', (n, t) => reshape(n, block, rows => { if (!/^\**total\**$/i.test(rows[t.total.row]?.[0].trim())) throw new ApiError(409, 'That table changed since this was drawn. Nothing was removed.'); rows.splice(t.total.row, 1); return rows; }));
@@ -2349,69 +2396,103 @@ function rowOf(el) {
   const same = rows.filter(like); return same.length === 1 ? same[0] : null;
 }
 function rowGone() { toast('That row was moved or removed since this was drawn. Try again.', null, 'bad'); refresh(); }
+/* The same, with something typed: it is kept under the table until somebody drops it. */
+function wordsLeft(n, block, text, where) {
+  st.unsaved.push({n, block, text, why: `${where}, which was moved or removed meanwhile`});
+  toast(`Not saved: “${text}”. Its row was moved or removed meanwhile.`, null, 'bad');
+}
 /* Every write to a row waits its turn: two lines of one cell are one guarded
    value, so the second must state what the first one left. */
 let taskQueue = Promise.resolve();
-function queueWrite(r, draw, job) {
-  const one = {n: S.spage.number, block: r.block, row: r.row, draw}; saving.add(one); drawSaving(one);
-  return taskQueue = taskQueue.then(async () => { if (S.spage && S.spage.number === one.n) await job(one); }).catch(fail).then(() => { saving.delete(one); return refresh(); });
+function queueWrite(r, draw, job, typed) {
+  const w = whoOf(r), one = {n: w.n, who: w, foreign: w.foreign, draw}, name = r.task || 'an unnamed task'; saving.add(one); drawSaving(one);
+  return taskQueue = taskQueue.then(() => job(one)).catch(e => { if (e.lost && typed) wordsLeft(one.n, w.table.block, typed[0], `${typed[1]} “${name}”`); else fail(e); }).then(() => { saving.delete(one); return refresh(); });
 }
+/* Writes one cell of the row `one` was typed for, wherever that row is by now.
+   `say` is given the row as the file has it and answers {k, expect, text}, or
+   nothing to write. The row's other cells go along unchanged, and those of any
+   row that reads the same: each is guarded, so a row that moves between this read
+   and the write refuses it, and it is looked for again. */
+const nowhere = () => Object.assign(new ApiError(409, 'That row was moved or removed meanwhile. Nothing was written.'), {lost: true});
+async function writeRow(one, say) {
+  const w = one.who; let refused = null;
+  for (let go = 0; ; go++) {
+    const page = keepFileRows(await api(`/api/sprints/${w.n}/page`)), hit = seek(w, page); if (!hit) throw nowhere();
+    settleAll(page); const {t, now, i, r} = hit, me = now[i], cell = say(r, one); if (!cell) return null;
+    if (refused && me[cell.k] !== cell.expect.trim()) throw refused;   // that cell itself was changed: a true conflict
+    const cells = now.filter(x => rowKey(x) === rowKey(me)).flatMap(x => CELLS.filter(k => colOf(r, k) >= 0 && !(x === me && k === cell.k)).map(k => ({r: x.row, c: colOf(r, k), expect: x[k], text: x[k]})));
+    try { await api(`/api/sprints/${w.n}/cells`, {method: 'PATCH', body: {at: t.block, head: t.head, cells: [{r: me.row, c: colOf(r, cell.k), expect: cell.expect, text: cell.text}, ...cells]}}); }
+    catch (e) { if (e.status !== 409 || go > 3) throw e; refused = e; continue; }
+    /* A read that came in while this was on its way may have given the row the words it had before. */
+    landed++; me[cell.k] = cell.text.trim(); if (w.all[w.i]) w.all[w.i][cell.k] = me[cell.k]; return cell;
+  }
+}
+/* An Undo takes its turn too, or it could pass a write to the same row. */
+const undoCell = (one, cell) => () => { const back = taskQueue.then(() => writeRow(one, () => ({k: cell.k, expect: cell.text, text: cell.expect}))); taskQueue = back.catch(() => {}); return back; };
 /* One cell, through the editor's cell route: only that cell is guarded and written. */
 function writeSprintCell(el) {
-  const kind = el.dataset.sc.split(':')[3], was = el.dataset.was ?? '', val = oneLine(el.value).trim(); if (val === was.trim()) return;
+  const [block, , , kind] = el.dataset.sc.split(':'), was = el.dataset.was ?? '', val = oneLine(el.value).trim(); if (val === was.trim()) return;
   if (kind === 'task' && !val) { setBox(el, was); return; }
-  const r = rowOf(el); if (!r) { rowGone(); return; }
+  const r = rowOf(el); if (!r) { if (val) wordsLeft(S.spage.number, +block, val, kind === 'task' ? 'as the name of a task' : `as ${kind.toUpperCase()} of “${el.closest('[data-srow]').querySelector('[data-sc$=":task"]').dataset.was || 'an unnamed task'}”`); else rowGone(); refresh(); return; }
   el.dataset.was = val;
-  if (kind === 'task') return taskLine(r, 0, line => { const toks = line.match(REF_TOKEN) || []; return [toks.reduce((v, x) => v.replace(x, ''), val).trim(), ...toks].join(' ').trim(); }, 'Task saved.', x => { x.task = val; });
-  return kind === 'sp' ? sprintCell(r, r.points_at, was, val, 'SP', x => { x.sp_raw = val; }) : sprintCell(r, r.pic_at, was, val, 'PIC', x => { x.pic = val; });
+  if (kind === 'task') return taskLine(r, 0, line => { const toks = line.match(REF_TOKEN) || []; return [toks.reduce((v, x) => v.replace(x, ''), val).trim(), ...toks].join(' ').trim(); }, 'Task saved.', x => { x.task = val; }, was, [val, 'as the name of']);
+  return kind === 'sp' ? sprintCell(r, 'sp', was, val, 'SP', x => { x.sp_raw = val; }) : sprintCell(r, 'pic', was, val, 'PIC', x => { x.pic = val; });
 }
-const putCell = (n, r, c, expect, text) => api(`/api/sprints/${n}/cells`, {method: 'PATCH', body: {at: r.block, head: S.spage.tables.find(x => x.block === r.block).head, cells: [{r: r.row, c, expect, text}]}});
-function sprintCell(r, c, expect, text, name, draw) {
-  return queueWrite(r, draw, async one => { await putCell(one.n, r, c, expect, text); toast(`${name} saved.`, () => putCell(one.n, r, c, text, expect)); });
+function sprintCell(r, k, expect, text, name, draw) {
+  return queueWrite(r, draw, async one => { const cell = await writeRow(one, () => ({k, expect, text})); toast(`${name} saved.`, undoCell(one, cell)); }, [text || 'an empty cell', `as ${name} of`]);
 }
 /* The task cell as its lines and the `<br>`s between them; whatever `edit` leaves
-   alone goes back exactly as it was read. */
-function taskEdit(r, edit, msg, draw = () => {}) {
+   alone goes back exactly as it was read. `at` is the line it is about and `said`
+   what that read: if somebody else changed the cell meanwhile, the line is looked
+   for by its words, and `edit` is given where it is now. */
+function taskEdit(r, edit, msg, draw = () => {}, at = 0, said = null, typed = null) {
   return queueWrite(r, draw, async one => {
-    const now = S.spage.rows.find(x => x.block === r.block && x.row === r.row); if (!now) return;
-    const was = now.task_raw, parts = was.split(/(<br\s*\/?>)/i); edit(parts);
-    const text = parts.join(''); if (text === was) return;
-    one.was = was; await putCell(one.n, now, now.task_at, was, text); toast(msg, () => putCell(one.n, now, now.task_at, text, was));
-  });
+    const cell = await writeRow(one, now => {
+      let line = at;
+      if (said !== null && one.who.foreign !== one.foreign) {
+        const all = [{line: 0, text: now.task}, ...now.subtasks], like = all.filter(z => plainText(z.text) === plainText(said) && (z.line === 0) === (at === 0)), hit = like.find(z => z.line === at) || (like.length === 1 ? like[0] : null);
+        if (!hit) throw nowhere(); line = hit.line;
+      }
+      const was = now.task_raw, parts = was.split(/(<br\s*\/?>)/i); edit(parts, line); one.was = was;
+      const text = parts.join(''); return text === was ? null : {k: 'task', expect: was, text};
+    });
+    if (cell) toast(msg, undoCell(one, cell));
+  }, typed);
 }
-const taskLine = (r, at, change, msg, draw) => taskEdit(r, p => { if (p[at * 2] !== undefined) p[at * 2] = change(p[at * 2]); }, msg, draw);
+const taskLine = (r, at, change, msg, draw, said = null, typed = null) => taskEdit(r, (p, line) => { if (p[line * 2] !== undefined) p[line * 2] = change(p[line * 2]); }, msg, draw, at, said, typed);
 const lineAt = v => +v.split(':')[2];
 function writeSub(el) {
   const was = el.dataset.was, val = oneLine(el.value).trim(); if (val === was.trim()) return;
   if (!val) { setBox(el, was); return; }
   /* A line is addressed by position too: somebody may have added one above it. */
-  const r = rowOf(el), near = r ? r.subtasks.filter(z => z.text === was) : [], line = near.find(z => z.line === lineAt(el.dataset.sub)) || (near.length === 1 ? near[0] : null); if (!line) { rowGone(); return; }
+  const r = rowOf(el), near = r ? r.subtasks.filter(z => z.text === was) : [], line = near.find(z => z.line === lineAt(el.dataset.sub)) || (near.length === 1 ? near[0] : null); if (!line) { wordsLeft(S.spage.number, +el.dataset.sub.split(':')[0], val, 'as a subtask'); refresh(); return; }
   const at = line.line;
   el.dataset.was = val;
-  return taskLine(r, at, line => LINE_HEAD.exec(line)[1] + val, 'Subtask saved.', x => { const z = x.subtasks.find(y => y.line === at); if (z) z.text = val; });
+  return taskLine(r, at, line => LINE_HEAD.exec(line)[1] + val, 'Subtask saved.', x => { const z = x.subtasks.find(y => y.line === at); if (z) z.text = val; }, was, [val, 'as a subtask of']);
 }
 function tickSub(el) {
-  const at = lineAt(el.dataset.subtick), on = el.checked, r = rowOf(el); if (!r) { rowGone(); return; }
-  return taskLine(r, at, line => line.replace(/☐|☑|\[[ xX]\]/, x => x[0] === '[' ? (on ? '[x]' : '[ ]') : on ? '☑' : '☐'), on ? 'Subtask ticked.' : 'Subtask unticked.', x => { const z = x.subtasks.find(y => y.line === at); if (z) z.done = on; });
+  const at = lineAt(el.dataset.subtick), on = el.checked, r = rowOf(el), said = r && (r.subtasks.find(z => z.line === at) || {}).text; if (!r) { rowGone(); return; }
+  return taskLine(r, at, line => line.replace(/☐|☑|\[[ xX]\]/, x => x[0] === '[' ? (on ? '[x]' : '[ ]') : on ? '☑' : '☐'), on ? 'Subtask ticked.' : 'Subtask unticked.', x => { const z = x.subtasks.find(y => y.line === at); if (z) z.done = on; }, said ?? null);
 }
 /* A new line goes under the one it was asked from, past that one's own children. */
 function openDraft(r, from = null) {
   const all = r.subtasks; let i = from === null ? all.length - 1 : all.findIndex(z => z.line === from);
   const near = from === null ? all.find(z => z) : all[i];
   if (from !== null) while (all[i + 1] && all[i + 1].depth > near.depth) i++;
-  st.draft = {n: S.spage.number, block: r.block, row: r.row, after: i >= 0 ? all[i].line : 0, like: near ? near.line : 0, depth: near ? near.depth : 1, box: !near || near.done !== null, text: ''};
+  st.draft = {n: S.spage.number, who: whoOf(r), after: i >= 0 ? all[i].line : 0, like: near ? near.line : 0, depth: near ? near.depth : 1, box: !near || near.done !== null, text: ''};
   render(true); $('[data-draft]')?.focus();
 }
 function saveDraft(g) {
-  const val = oneLine(g.text).trim(), r = S.spage && S.spage.number === g.n && S.spage.rows.find(x => x.block === g.block && x.row === g.row); if (!val || !r) return null;
-  const at = g.after + 1;
-  taskEdit(r, p => { const head = g.like ? LINE_HEAD.exec(p[g.like * 2] || '')[1].replace('☑', '☐').replace(/\[[xX]\]/, '[ ]') : ''; p.splice(g.after * 2 + 1, 0, '<br>', (head.trim() ? head : '  ☐ ') + val); }, 'Subtask added.',
-    x => { x.subtasks.forEach(z => { if (z.line >= at) z.line++; }); const i = x.subtasks.findIndex(z => z.line > at), z = {line: at, depth: g.depth, done: g.box ? false : null, text: val, refs: []}; i < 0 ? x.subtasks.push(z) : x.subtasks.splice(i, 0, z); });
+  const val = oneLine(g.text).trim(), r = S.spage && S.spage.number === g.n && S.spage.rows.find(x => x.who === g.who); if (!val) return null;
+  if (!r) { wordsLeft(g.n, g.who.table.block, val, 'as a subtask'); return null; }
+  const at = g.after + 1, over = r.subtasks.find(z => z.line === g.after);
+  taskEdit(r, (p, after) => { const head = g.like ? LINE_HEAD.exec(p[(g.like + after - g.after) * 2] || '')[1].replace('☑', '☐').replace(/\[[xX]\]/, '[ ]') : ''; p.splice(after * 2 + 1, 0, '<br>', (head.trim() ? head : '  ☐ ') + val); }, 'Subtask added.',
+    x => { x.subtasks.forEach(z => { if (z.line >= at) z.line++; }); const i = x.subtasks.findIndex(z => z.line > at), z = {line: at, depth: g.depth, done: g.box ? false : null, text: val, refs: []}; i < 0 ? x.subtasks.push(z) : x.subtasks.splice(i, 0, z); }, g.after, over ? over.text : null, [val, 'as a subtask of']);
   return at;
 }
 function removeSub(el, at) {
   const r = rowOf(el); if (!r) { rowGone(); return; }
-  taskEdit(r, p => p.splice(at * 2 - 1, 2), 'Subtask removed.', x => { x.subtasks = x.subtasks.filter(z => z.line !== at); x.subtasks.forEach(z => { if (z.line > at) z.line--; }); });
+  taskEdit(r, (p, line) => p.splice(line * 2 - 1, 2), 'Subtask removed.', x => { x.subtasks = x.subtasks.filter(z => z.line !== at); x.subtasks.forEach(z => { if (z.line > at) z.line--; }); }, at, (r.subtasks.find(z => z.line === at) || {}).text ?? null);
 }
 /* Takes the row out of this sprint's file and nothing else: the deliverable it
    served stays in the plan. The page takes no typing meanwhile, because every
@@ -2423,7 +2504,7 @@ function removeRow(el) {
   return taskQueue = taskQueue.then(async () => {
     const n = S.spage.number, r = rowOf(el); if (!r) return rowGone();
     const undo = await reshape(n, r.block, rows => {
-      if (((rows[r.row] || [])[r.task_at] || '').trim() !== r.task_raw) throw new ApiError(409, 'That row changed since this was drawn. Nothing was removed.');
+      if (CELLS.some(k => colOf(r, k) >= 0 && ((rows[r.row] || [])[colOf(r, k)] || '').trim() !== cellOf(r, k))) throw new ApiError(409, 'That row changed since this was drawn. Nothing was removed.');
       const [gone] = rows.splice(r.row, 1); if (!rows.some(x => !/^\**total\**$/i.test(x[0].trim()))) rows.unshift(gone.map(() => ''));   // a table keeps a row to write in
       return rows; });
     toast(`“${r.task || 'Unnamed task'}” removed from Sprint ${n}.`, undo);
@@ -2432,7 +2513,7 @@ function removeRow(el) {
 function statusPick(btn) {
   const r0 = rowOf(btn); if (!r0) { rowGone(); return; }
   const seen = (S.statuses || []).map(s => s.value), opts = [...new Set(['Not Started', 'Development', 'PR Review', 'Testing', 'Done', 'Blocked', ...seen])].map(v => ({v, label: v}));
-  pick(btn, {opts, cur: r0.status, free: true, ph: 'Pick, or type a status', onPick: v => { const r = rowOf(btn); if (!r) return rowGone(); if (v !== r0.status) sprintCell(r, r.status_at, r0.status, v, 'Status', x => { x.status = v; }); }});
+  pick(btn, {opts, cur: r0.status, free: true, ph: 'Pick, or type a status', onPick: v => { const r = rowOf(btn); if (!r) return rowGone(); if (v !== r0.status) sprintCell(r, 'status', r0.status, v, 'Status', x => { x.status = v; }); }});
 }
 /* ---------- the keyboard on the Sprint page ----------
  * As in the classic editor's cells: Enter on a task opens a line under it, Enter

@@ -992,6 +992,80 @@ c('SPR21', 'a name typed into one of several unnamed rows goes to that row, thou
     const found = await until(async () => (await spPage(n)).rows.find(r => r.task === 'Named by sam'), 'the name was not written'); eq([found.pic, found.sp_raw], ['@sam', '3'], 'the name went to another row');
   });
 });
+/* Bare tasks above the Total, so that the cells of one read like the next one's. `held(act)` keeps the
+   page's first write waiting, runs `act`, and only then lets that write go. */
+const bare = (name, status = 'Not Started') => `| ${name} |  |  |  |  | ${status} |  |  |\n`;
+const editFile = async (n, change) => { const f = await sprintFile(n); await api('PUT', `/api/sprints/${n}`, {text: change(f.text), mtime: f.mtime}); };
+async function waitingRows(page, n, rows, fn) {
+  await keepFile(n, async () => {
+    await editFile(n, t => t.replace('| **Total** |', rows.join('') + '| **Total** |'));
+    await page.goto('about:blank'); await page.go(`#/sprint/${n}`, '.spt.rows'); let k = 0, go, came; const gate = new Promise(r => { go = r; }), first = new Promise(r => { came = r; });
+    await page.route('**/api/sprints/*/{cells,blocks}', async r => { if (!k++) { came(); await gate; } await r.continue(); });
+    await fn(async act => { await first; await act(); go(); });
+    await page.unrouteAll({behavior: 'ignoreErrors'});
+  });
+}
+const cellIn = (task, kind) => `tr:has([data-sc$=":task"][data-was="${task}"]) [data-sc$=":${kind}"]`;
+const plainRows = async (n, names) => (await spPage(n)).rows.filter(r => names.includes(r.task)).map(r => [r.task, r.pic, r.sp_raw, r.status, r.subtasks.length].join('|'));
+c('SPR22', 'a PIC, SP and Status waiting to be saved go to their own row, though one above it is removed or added; so does Undo', async page => {
+  const n = IDS.next_sprint;
+  await waitingRows(page, n, ['Bare one', 'Bare two', 'Bare three', 'Bare four'].map(x => bare(x)), async held => {
+    await page.fill(cellIn('Bare one', 'sp'), '8'); await page.fill(cellIn('Bare three', 'pic'), '@sam'); await page.fill(cellIn('Bare three', 'sp'), '3');
+    await page.click('tr:has([data-was="Bare three"]) [data-act="srstatus"]'); await page.fill('#pk .ddq', 'Testing'); await page.keyboard.press('Enter');
+    await held(() => dropRow(n, 'Bare two'));
+    await until(async () => { const r = await rowAt(n, 'Bare three'); return r.pic === '@sam' && r.sp_raw === '3' && r.status === 'Testing'; }, 'not on its own row');
+    eq((await rowAt(n, 'Bare one')).sp_raw, '8', 'the first'); eq(await plainRows(n, ['Bare four']), ['Bare four|||Not Started|0'], 'another row was written');
+    await page.waitForSelector('.toast:has-text("Status saved") button'); await editFile(n, t => t.replace('| Bare one', bare('Bare zero', 'Testing') + '| Bare one')); await undo(page);
+    await until(async () => (await rowAt(n, 'Bare three')).status === 'Not Started', 'Undo missed its row'); eq((await rowAt(n, 'Bare zero')).status, 'Testing', 'Undo wrote another row');
+  });
+}, {allow: [/status of 409/, /^409 /]});
+c('SPR23', 'names, subtasks and ticks waiting to be saved follow their row: renamed by this page, or with a line added by somebody else', async page => {
+  const n = IDS.next_sprint, find = async t => (await rowAt(n, t)) || {subtasks: []};
+  await waitingRows(page, n, [bare('Bare one'), bare('Bare two'), bare('Bare three<br>  ☐ Dry run'), bare('Bare four<br>  ☐ Dry run')], async held => {
+    await page.fill(cellIn('Bare one', 'sp'), '8'); await page.fill(cellIn('Bare three', 'task'), 'Bare three again'); await page.click('.dates'); await page.fill(cellIn('Bare three again', 'pic'), '@sam'); await page.click('.dates');
+    await page.click('tr:has([data-was="Bare three again"]) [data-subtick]'); await page.fill('tr:has([data-was="Bare four"]) [data-sub]', 'Dry run twice'); await page.click('.dates');
+    await held(async () => { await dropRow(n, 'Bare two'); await cellByApi(n, 'Bare four', 'task_at', 'Bare four<br>  ☐ First of all<br>  ☐ Dry run'); });
+    await until(async () => { const a = await find('Bare three again'), b = await find('Bare four'); return a.pic === '@sam' && a.subtasks[0].done && b.subtasks.map(z => z.text).join() === 'First of all,Dry run twice'; }, 'a write went elsewhere, or nowhere');
+    eq((await find('Bare four')).pic, '', 'PIC on another row'); eq((await find('Bare four')).subtasks.map(z => z.done), [false, false], 'tick on another row');
+  });
+  /* A subtask still being typed when the row above goes. */
+  await waitingRows(page, n, ['Bare one', 'Bare two', 'Bare three', 'Bare four'].map(x => bare(x)), async held => {
+    await page.click(cellIn('Bare three', 'task')); await page.keyboard.press('Enter'); await page.keyboard.type('Mine'); await dropRow(n, 'Bare two'); await page.waitForTimeout(600); await page.click('.dates'); await held(async () => {});
+    await until(async () => (await find('Bare three')).subtasks.map(z => z.text).join() === 'Mine', 'the subtask is not under its task'); eq((await find('Bare four')).subtasks, [], 'it is under another');
+  });
+}, {allow: [/status of 409/, /^409 /]});
+c('SPR25', 'a bare task renamed, then given a PIC: a read that crosses the rename does not lose it', async page => {
+  const n = IDS.next_sprint, old = {count: 0};
+  for (const late of [false, true]) await waitingRows(page, n, [bare('Bare one'), bare('Bare two')], async held => {
+    /* While the rename is on its way, somebody else's edit makes the page read the file. That answer, with
+       the old name in it, comes before the rename is confirmed, and then only after it. */
+    let renaming = false, answered, confirm; const read = new Promise(r => { answered = r; }), confirmed = new Promise(r => { confirm = r; });
+    await page.route('**/api/sprints/*/page', async r => { if (!renaming || old.count) return r.continue(); old.count++; const was = await r.fetch(); if (late) { answered(); await confirmed; await page.waitForTimeout(150); } await r.fulfill({response: was}); if (!late) { await page.waitForTimeout(150); answered(); } });
+    await page.fill(cellIn('Bare one', 'task'), 'Bare one again'); await page.click('.dates'); await page.fill(cellIn('Bare one again', 'pic'), '@sam'); await page.click('.dates');
+    await held(async () => { renaming = true; await api('PUT', `/api/projects/${P().search}`, {notes: 'Read again ' + late}); await read; });
+    await until(async () => (await rowAt(n, 'Bare one again')) || null, 'not renamed'); confirm();
+    await until(async () => (await rowAt(n, 'Bare one again')).pic === '@sam', 'the PIC was not written, the old name read ' + (late ? 'after' : 'before') + ' the answer'); ok(!(await page.$('.sptab .gnote')), 'said to be gone');
+    eq(old.count, 1, 'no read crossed the rename'); old.count = 0;
+  });
+});
+c('SPR24', 'a waiting write whose row has gone, or cannot be told from another, is written nowhere and its words stay on the page', async page => {
+  const n = IDS.next_sprint, pics = async names => (await spPage(n)).rows.filter(r => names.includes(r.task)).map(r => r.pic);
+  await waitingRows(page, n, ['Bare one', 'Bare two', 'Bare three', 'Bare four'].map(x => bare(x)), async held => {
+    await page.fill(cellIn('Bare one', 'sp'), '8'); await page.fill(cellIn('Bare three', 'pic'), '@sam'); await page.click('.dates'); await held(() => dropRow(n, 'Bare three'));
+    await until(async () => (await rowAt(n, 'Bare one')).sp_raw === '8', 'the first'); await page.waitForTimeout(900); eq(await pics(['Bare two', 'Bare four']), ['', ''], 'written on another row');
+    ok(/Not saved: “@sam” as PIC of “Bare three”/.test(await textOf(page, '.sptab .gnote')), 'not said'); await page.click('[data-act="srforget"]'); ok(!(await page.$('.sptab .gnote')), 'still said');
+  });
+  /* Three alike and one of them renamed: the second is still the second. */
+  await waitingRows(page, n, [bare('Bare one'), bare('Bare same'), bare('Bare same'), bare('Bare same')], async held => {
+    await page.fill(cellIn('Bare one', 'sp'), '8'); await (await page.$$(cellIn('Bare same', 'pic')))[1].fill('@sam'); await page.click('.dates');
+    await held(() => editFile(n, t => t.replace('| Bare same', '| Bare other'))); await until(async () => (await pics(['Bare other', 'Bare same'])).join('|') === '|@sam|', 'not the second one');
+  });
+  /* Two alike and one of them gone: which one is a guess. */
+  await waitingRows(page, n, [bare('Bare one'), bare('Bare same'), bare('Bare same'), bare('Bare last')], async held => {
+    await page.fill(cellIn('Bare one', 'sp'), '8'); await (await page.$$(cellIn('Bare same', 'pic')))[0].fill('@sam'); await page.click('.dates');
+    await held(() => editFile(n, t => t.replace(bare('Bare same'), ''))); await page.waitForSelector('.sptab .gnote'); eq(await pics(['Bare same', 'Bare last']), ['', ''], 'guessed');
+  });
+}, {allow: [/status of 409/, /^409 /]});
 c('SPR2', 'due soon while planning: the unplanned deliverable, and + Add row writes a linked row', async page => {
   await keepFile(IDS.next_sprint, async () => {
     await page.go(`#/sprint/${IDS.next_sprint}`, '#duesoon');
