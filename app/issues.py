@@ -258,6 +258,35 @@ def repo_ref(repo):
     return f"{(repo.get('provider') or '').lower()}:{project_path(repo)}"
 
 
+def check_address(repo):
+    """Raise `IssuesError`, naming the repository, when its address cannot be asked.
+
+    Read by the library that would request it. What that library, or the look-up
+    under it, answers with something other than an `HTTPError` is caught here, so
+    one mistyped address is one repository's failure and never the whole page's:
+    a port that is no number, a host with an empty or overlong part, no scheme.
+    """
+    typed = (repo.get("base_url") or "").strip()
+    try:
+        url = httpx.URL(api_root(repo.get("provider"), typed))
+        host = url.raw_host.decode("ascii")
+        parts = [host] if ":" in host else host.removesuffix(".").split(".")   # an IPv6 host has colons
+        good = (url.scheme in ("http", "https") and "%" not in host and bool(url.host)
+                and all(0 < len(part) < 64 for part in parts)
+                and (url.port is None or 0 < url.port < 65536))
+    except (httpx.InvalidURL, ValueError):   # ValueError: `.host` decoding a bad `xn--` name
+        good = False
+    if not good:
+        shown = typed if len(typed) <= 80 else typed[:80] + "..."
+        raise IssuesError(f"The address of {repo_label(repo)} cannot be used: {shown}. "
+                          "Write it like https://git.example.com.")
+    try:
+        httpx.URL(issues_url(repo))
+    except httpx.InvalidURL as error:
+        raise IssuesError(f"The owner or name of {repo_label(repo)} cannot be part of an "
+                          "address. Copy both from the repository's own page.") from error
+
+
 def host_of(repo):
     """The server a repository's token is sent to: scheme, host and port.
 
@@ -276,16 +305,22 @@ def carry_token(repo, stored):
     was given for.** Otherwise anybody who can open this page could change the
     address, press Test, and read somebody else's token off their own server. A
     repository whose owner or name changed has no stored token, as before.
+
+    An address that cannot be used is refused here, on the way in. **One already
+    stored and sent back as it was is not**: it is somebody else's row, or
+    yesterday's, and refusing it would stop every other repository being saved.
     """
-    if repo.get("token") is not None:
-        return clean_repo(repo)
+    kept = repo.get("token") is None
     repo = clean_repo(repo)
     held = next((one for one in stored if repo_ref(one) == repo_ref(repo)), None)
-    if not held or not held["token"]:
+    if held and held["base_url"] == repo["base_url"] and not repo["token"]:
+        return {**repo, "token": held["token"]} if kept else repo
+    check_address(repo)
+    if not kept or not held or not held["token"]:
         return repo
     try:
         same = host_of(held) == host_of(repo)
-    except httpx.InvalidURL:
+    except (httpx.InvalidURL, ValueError):   # the stored one was never a server at all
         same = False
     if not same:
         raise IssuesError(f"{repo_label(repo)} has a new address, so its stored token was not "
@@ -426,6 +461,7 @@ def http_client(timeout=FETCH_TIMEOUT_SECONDS):
 
 def fetch_repo(repo, state="open", limit=DEFAULT_LIMIT, timeout=FETCH_TIMEOUT_SECONDS):
     """Read one repository's issues. Raises `IssuesError` naming what the host said."""
+    check_address(repo)
     url = issues_url(repo)
     try:
         with http_client(timeout) as client:
@@ -485,15 +521,26 @@ def fetch_totals(repos, states=("open", "closed", "all"),
     `partial` says so -- "0 closed" and "nobody would tell me" must not read the
     same way. Called once when the tab opens, not on every filter change: it is
     one small request per repository per state.
+
+    A repository whose address cannot be used is never asked, and is named in
+    `errors`, which is there only when there is one.
     """
     totals = {}
-    partial = False
+    asked, errors = [], []
+    for repo in repos:
+        if not repo.get("enabled", True):
+            continue
+        try:
+            check_address(repo)
+            asked.append(repo)
+        except IssuesError as error:
+            errors.append({"repo_ref": repo_ref(repo), "repo_label": repo_label(repo),
+                           "message": str(error)})
+    partial = bool(errors)
     for state in states:
         running = 0
         counted = False
-        for repo in repos:
-            if not repo.get("enabled", True):
-                continue
+        for repo in asked:
             found = fetch_total(repo, state, timeout)
             if found is None:
                 partial = True
@@ -501,7 +548,7 @@ def fetch_totals(repos, states=("open", "closed", "all"),
             running += found
             counted = True
         totals[state] = running if counted else None
-    return {"totals": totals, "partial": partial}
+    return {"totals": totals, "partial": partial, **({"errors": errors} if errors else {})}
 
 
 def test_repo(repo, timeout=FETCH_TIMEOUT_SECONDS):

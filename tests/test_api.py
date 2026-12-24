@@ -6699,6 +6699,58 @@ def test_a_stored_token_is_kept_when_the_same_host_is_spelled_out(client, issues
     assert issues.repos_from_json(db.get_settings()["issues_repos"])[0]["token"] == "t0ken"
 
 
+BAD_ADDRESS = "https://git.example.com:abc"
+
+
+def store_a_bad_address():
+    """A row saved before addresses were checked: the route no longer lets one in."""
+    db.update_settings({"issues_repos": issues.repos_to_json([
+        {"provider": "forgejo", "owner": "ops", "repo": "runbooks", "base_url": BAD_ADDRESS,
+         "token": "s3cret"}, GITHUB_REPO])})
+
+
+@pytest.mark.parametrize("token", ["typed", "", None])
+def test_an_address_that_cannot_be_used_is_refused_by_name(client, issues_on, token):
+    bad = {"provider": "forgejo", "owner": "ops", "repo": "runbooks", "base_url": BAD_ADDRESS,
+           "token": token}
+    tried = client.post("/api/issues/test", json=bad)
+    assert tried.status_code == 200 and tried.json()["ok"] is False
+    saved = client.put("/api/issues/repos", json={"repos": [GITHUB_REPO, bad]})
+    assert saved.status_code == 400
+    for said in (tried.json()["message"], saved.json()["detail"]):
+        assert "ops/runbooks" in said and "cannot be used" in said
+    assert client.get("/api/issues/config").json()["repos"] == []
+
+
+def test_a_bad_address_already_stored_is_named_and_the_others_are_read(client, issues_on):
+    store_a_bad_address()
+    read = client.get("/api/issues").json()
+    assert len(read["issues"]) == 1
+    assert [error["repo_ref"] for error in read["errors"]] == ["forgejo:ops/runbooks"]
+    totals = client.get("/api/issues/totals")
+    assert totals.status_code == 200
+    assert [error["repo_ref"] for error in totals.json()["errors"]] == ["forgejo:ops/runbooks"]
+
+
+def test_a_bad_address_already_stored_can_be_left_corrected_or_removed(client, issues_on):
+    store_a_bad_address()
+    # It is still listed, so there is something to correct.
+    rows = [{**row, "token": None} for row in client.get("/api/issues/config").json()["repos"]]
+    assert [row["base_url"] for row in rows] == [BAD_ADDRESS, ""]
+    # Another repository is added and this one is not blamed for a "new address".
+    configure_repos(client, [*rows, {"provider": "gitlab", "owner": "data", "repo": "etl"}])
+    held = issues.repos_from_json(db.get_settings()["issues_repos"])
+    assert [repo["token"] for repo in held] == ["s3cret", "t0ken", ""]
+    # A corrected address is a new server, so its token is typed again.
+    right = {**rows[0], "base_url": "https://git.example.com"}
+    refused = client.put("/api/issues/repos", json={"repos": [right, rows[1]]})
+    assert refused.status_code == 400 and "Type the token again" in refused.json()["detail"]
+    configure_repos(client, [{**right, "token": "again"}, rows[1]])
+    assert client.get("/api/issues").json()["errors"] == []
+    store_a_bad_address()
+    configure_repos(client, [rows[1]])
+
+
 def test_a_failed_connection_test_is_an_answer_not_an_error(client, issues_on, monkeypatch):
     monkeypatch.setattr(
         issues, "http_client",
