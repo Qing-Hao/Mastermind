@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "2026.12.5",
+      "date": "2026-12-24",
+      "changes": [
+        {
+          "title": "An issue token stays with its own server",
+          "text": "Changing the address of a repository on the Issues page now asks for its token again. Before, the stored token was sent to whatever address was typed."
+        }
+      ]
+    },
+    {
       "version": "2026.12.4",
       "date": "2026-12-20",
       "changes": [
