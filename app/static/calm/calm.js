@@ -61,7 +61,7 @@ const I = {
   board:'<rect x="4" y="4" width="4.5" height="16" rx="1.5"/><rect x="10" y="4" width="4.5" height="10" rx="1.5"/><rect x="16" y="4" width="4.5" height="13" rx="1.5"/>',
   map:'<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="19" cy="18" r="2"/><path d="m6.5 6.5 3.3 3.3M17.4 7.2l-3 2.7M7.4 17.6l2.5-3M17.4 16.7l-2.9-2.5"/>',
   filter:'<path d="M4 6h16M7 12h10M10 18h4"/>',
-  said:'<path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4 20l1.6-4.4A7.5 7.5 0 1 1 20 11.5z"/><path d="M9 10h6M9 13h4"/>',
+  win:'<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 5.5H5a3 3 0 0 0 3.2 4M16 5.5h3a3 3 0 0 1-3.2 4M12 13v4M8.5 20h7M10 20c0-2 .8-3 2-3s2 1 2 3"/>',
   issue:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.2"/>',
   old:'<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'
 };
@@ -73,7 +73,7 @@ const st = {
   f: {track: new Set(), status: new Set(['dated', 'active', 'overdue', 'ready']), tier: new Set(), kind: new Set(), person: ''},
   as: '',                  // Home's "show for @handle", from the link only, never stored
   open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, draft: null, fopen: false, shot: false, arch: false, showIdeas: true, showDone: false,
-  fbp: 0,                  // Feedback: which project, from the link only
+  wnp: 0,                  // Wins: which project, from the link only
   spn: 0, smode: '',       // Sprint: which file, and a mode picked by hand (else today against its dates)
   mode: 'light'
 };
@@ -82,7 +82,7 @@ const S = {
   me: '', armed: false, people: [], projects: [], late: {groups: [], ready: []}, portfolio: null, graph: null,
   plan: null, planId: 0, blame: {}, versions: {}, mine: null, sprint: null, sprints: [],
   personRows: {}, settings: null, causesFromServer: null, loaded: false, error: '',
-  feedback: [], spage: null, statuses: null, issues: null, issuesAt: 0
+  wins: [], spage: null, statuses: null, issues: null, issuesAt: 0
 };
 try { const m = localStorage.getItem('mm-calm-mode'); st.mode = m === 'dark' || m === 'light' ? m : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (e) {}
 
@@ -164,8 +164,8 @@ async function load() {
   const v = st.view;
   if (v === 'home') want.push(api('/api/portfolio'), loadMine(st.as || S.me), loadSprint());
   if (v === 'plan') want.push(api('/api/portfolio'), api('/api/graph'), st.f.person ? loadPerson(st.f.person).catch(() => null) : null, api('/api/milestones').then(r => { S.allMs = r.map(m => ({...m, achieved: m.achieved ?? (m.done ? 1 : 0)})); }).catch(() => null));
-  if (v === 'project' && st.pid) want.push(api('/api/portfolio'), loadProject(st.pid), loadFeedback());
-  if (v === 'feedback') want.push(loadFeedback());
+  if (v === 'project' && st.pid) want.push(api('/api/portfolio'), loadProject(st.pid), loadWins());
+  if (v === 'wins') want.push(loadWins());
   if (v === 'sprint') want.push(loadSprintPage());
   try {
     const [projects, late, portfolio, graph] = await Promise.all(want);
@@ -587,7 +587,7 @@ function side() {
     <button type="button" class="item find" data-act="search" data-k="side-search">${ic('find', 17)}Search<kbd>Ctrl K</kbd></button>
     ${nav.map(([k, l, i, c]) => `<a class="item" href="#/${k}" data-k="nav-${k}" ${st.view === k ? 'aria-current="page"' : ''}>${ic(i)}${l}${c ? `<span class="n hot" data-tip="Late, challenged, repeating or ready to close">${c}</span>` : ''}</a>`).join('')}
     <a class="item" href="#/sprint" data-k="nav-sprint" ${st.view === 'sprint' ? 'aria-current="page"' : ''}>${ic('sprint')}Sprint</a>
-    <a class="item" href="#/feedback" data-k="nav-feedback" ${st.view === 'feedback' ? 'aria-current="page"' : ''}>${ic('said')}Feedback</a>
+    <a class="item" href="#/wins" data-k="nav-wins" ${st.view === 'wins' ? 'aria-current="page"' : ''}>${ic('win')}Wins</a>
     ${issuesOn() ? `<a class="item" href="#/issues" data-k="nav-issues" ${st.view === 'issues' ? 'aria-current="page"' : ''}>${ic('issue')}Issues</a>` : ''}
     ${S.loaded ? plist() : ''}
     <div class="bottom">
@@ -956,7 +956,7 @@ function project() {
     <section class="sec"><div class="sec-h"><h2>Linked work</h2></div>
       <div class="links">${waits.map(x => chip(x, x.predecessor_project_id, 'Waits on')).join('')}${blocks.map(x => chip(x, x.successor_project_id, 'Blocks')).join('')}
       ${!waits.length && !blocks.length ? '<span>Nothing linked.</span>' : ''}${st.shot ? '' : `<button type="button" class="ghost" data-act="link" data-k="link">${ic('plus', 16)}Link</button>`}</div></section>
-    ${st.shot ? '' : fbSection(p)}
+    ${st.shot ? '' : wnSection(p)}
   </div>${st.shot ? '' : `<aside class="pnotes" aria-label="Notes">${notesBox(p)}</aside>`}</div>${st.shot ? '<button type="button" class="btn soft shotexit" data-act="shot">Exit screenshot mode</button>' : ''}`;
 }
 
@@ -1462,7 +1462,7 @@ function linkMenu(btn) {
  * somebody else changed meanwhile is a 409 naming it, never an overwrite. It is
  * moved on as soon as the write is sent, so a second edit of the same field,
  * before any redraw, compares against the first rather than conflicting with it. */
-const ENT_PATH = {project: 'projects', phase: 'phases', milestone: 'milestones', deliverable: 'deliverables', feedback: 'feedback'};
+const ENT_PATH = {project: 'projects', phase: 'phases', milestone: 'milestones', deliverable: 'deliverables', win: 'wins'};
 const TEXT_SAVE = [
   ['[data-pname]', el => ({kind: 'project', id: +el.dataset.pname, field: 'name', value: el.textContent.replace(/\s+/g, ' ').trim()})],
   ['[data-pnotes]', el => ({kind: 'project', id: +el.dataset.pnotes, field: 'notes', value: el.value})],
@@ -2038,10 +2038,10 @@ const ACT = {
     try { await api(`/api/dependencies/${x.id}`, {method: 'DELETE'}); toast(`${x.successor_name} no longer waits on ${x.predecessor_name}.`, () => api('/api/dependencies', {method: 'POST', body: {predecessor_project_id: x.predecessor_project_id, successor_project_id: x.successor_project_id}})); } catch (e) { fail(e); } refresh(); },
   goalmine: b => saveGoal(b.dataset.key, $(`[data-goalbox="${CSS.escape(b.dataset.key)}"]`).value), goaltheirs: () => { S.goalDraft = null; render(true); }, goalmove: b => moveGoal(b.dataset.from, b.dataset.to),
   finish: () => finishDlg(S.plan.project), slips: () => slipsPop(), rebaseline: () => rebaselineDlg(S.plan.project),
-  fbadd: () => feedbackDlg(), fbedit: b => { const x = S.feedback.find(z => z.id === +b.dataset.id); if (x) feedbackDlg(x); },
-  fbrm: b => { const x = S.feedback.find(z => z.id === +b.dataset.id); if (x) removeLater('feedback', {id: x.id, name: 'Feedback'}); },
-  fbpic: b => { const im = b.querySelector('img'); $('#layer').innerHTML = `<div class="veil" data-close></div><div class="fbbig" role="dialog" aria-modal="true" aria-label="${esc(im.alt)}"><button type="button" class="x" data-close aria-label="Close">${ic('x', 18)}</button><img src="${esc(im.getAttribute('src'))}" alt="${esc(im.alt)}"></div>`; focusFirst(); $('#layer .x').focus(); },
-  fbfilter: b => pick(b, {cur: st.fbp || '', ph: 'Which project?', opts: [{v: '', label: 'Every project'}, ...S.projects.map(p => ({v: p.id, label: p.name}))], onPick: v => { location.hash = '#/feedback' + (v ? '?project=' + v : ''); }}),
+  wnadd: b => winDlg(null, b.dataset.kind, b.dataset.idea), wnedit: b => { const x = S.wins.find(z => z.id === +b.dataset.id); if (x) winDlg(x); },
+  wnrm: b => { const x = S.wins.find(z => z.id === +b.dataset.id); if (x) removeLater('win', {id: x.id, name: 'Win'}); },
+  wnpic: b => { const im = b.querySelector('img'); $('#layer').innerHTML = `<div class="veil" data-close></div><div class="wnbig" role="dialog" aria-modal="true" aria-label="${esc(im.alt)}"><button type="button" class="x" data-close aria-label="Close">${ic('x', 18)}</button><img src="${esc(im.getAttribute('src'))}" alt="${esc(im.alt)}"></div>`; focusFirst(); $('#layer .x').focus(); },
+  wnfilter: b => pick(b, {cur: st.wnp || '', ph: 'Which project?', opts: [{v: '', label: 'Every project'}, ...S.projects.map(p => ({v: p.id, label: p.name}))], onPick: v => { location.hash = '#/wins' + (v ? '?project=' + v : ''); }}),
   shot: () => { st.shot = !st.shot; render(true); },
   export: async () => { try { const data = await api('/api/export'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'})); a.download = `roadmap-${iso(TODAY)}.json`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); } catch (e) { fail(e); } },
   ffold: () => { st.fopen = !st.fopen; render(); },
@@ -2147,76 +2147,101 @@ document.addEventListener('dragend', e => { $$('.dragging, .dropover').forEach(x
 document.addEventListener('dragover', e => { const col = e.target.closest && e.target.closest('[data-col]'); if (!col) return; e.preventDefault(); $$('.dropover').forEach(x => x !== col && x.classList.remove('dropover')); col.classList.add('dropover'); });
 document.addEventListener('drop', e => { const col = e.target.closest && e.target.closest('[data-col]'); if (!col) return; e.preventDefault(); col.classList.remove('dropover'); const id = +e.dataTransfer.getData('text/plain'); if (id) cardTo(id, col); });
 
-/* ---------- good feedback: what was said, who said it, the evidence (amendment 22) ----------
+/* ---------- Wins: what the team achieved, and what others said about it (amendment 22) ----------
  * About the work, never about a teammate: nothing here is counted, grouped or
- * ranked by who said it or who owns the project, and nothing else reads it. */
-async function loadFeedback() { S.feedback = await api('/api/feedback'); }
-const fbShown = pid => S.feedback.filter(x => stays('feedback', x) && (!pid || x.project_id === pid));
-function fbCard(x, onProject) {
+ * ranked by who said it or who owns the project, and nothing else reads it.
+ * A win with somebody named is recognition; one with nobody is the team's own. */
+async function loadWins() { S.wins = await api('/api/wins'); }
+const wnShown = pid => S.wins.filter(x => stays('win', x) && (!pid || x.project_id === pid));
+/* Examples, so nobody faces an empty box: how to begin, and how it might go on. Shown, never stored. */
+const WIN_IDEAS = {
+  ours: [['We reached', 'our milestone: ten teams on the new search, two weeks early.'], ['It now takes', 'five minutes to close the month, not two hours.'], ['For the first time,', 'a whole sprint passed without an urgent support call.']],
+  theirs: [['They told us', '“I found last year\'s contract in ten seconds.”', 'Mei, Legal'], ['They thanked us for', 'fixing the export the day before month end.', 'Finance team'], ['They asked', 'if their department can use it too.', 'Regional ops lead']]
+};
+const wnKind = theirs => theirs ? '<span class="px date">Recognised</span>' : '<span class="px ok">Achieved</span>';
+function wnCard(x, onProject) {
   const host = x.link ? x.link.replace(/^https?:\/\/(www\.)?/i, '').split(/[/?#]/)[0] : '';
-  return `<article class="fb" data-fb="${x.id}"><blockquote>${esc(x.summary)}</blockquote>
-    ${x.images.length ? `<div class="fbpics">${x.images.map(im => `<button type="button" data-act="fbpic" data-im="${im.id}" data-k="fbpic-${im.id}" aria-label="Open ${esc(im.name)}"><img src="/api/feedback/images/${im.id}" alt="${esc(im.name)}" loading="lazy"></button>`).join('')}</div>` : ''}
-    <div class="fbby"><b>${esc(x.said_by)}</b><span>${fmtY(d(x.said_on))}</span>${onProject ? '' : x.project_id ? `<a href="#/project/${x.project_id}">${esc(x.project_name)}</a>` : '<span>The product as a whole</span>'}${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">${esc(host)} ↗</a>` : ''}
-      <span class="fbtools"><button type="button" class="linkb" data-act="fbedit" data-id="${x.id}" data-k="fbedit-${x.id}">Edit</button><button type="button" class="linkb" data-act="fbrm" data-id="${x.id}" data-k="fbrm-${x.id}">Remove</button></span></div></article>`;
+  return `<article class="wn" data-wn="${x.id}">${wnKind(x.said_by)}<blockquote>${esc(x.summary)}</blockquote>
+    ${x.images.length ? `<div class="wnpics">${x.images.map(im => `<button type="button" data-act="wnpic" data-im="${im.id}" data-k="wnpic-${im.id}" aria-label="Open ${esc(im.name)}"><img src="/api/wins/images/${im.id}" alt="${esc(im.name)}" loading="lazy"></button>`).join('')}</div>` : ''}
+    <div class="wnby">${x.said_by ? `<b>${esc(x.said_by)}</b>` : ''}<span>${fmtY(d(x.won_on))}</span>${onProject ? '' : x.project_id ? `<a href="#/project/${x.project_id}">${esc(x.project_name)}</a>` : '<span>The whole team</span>'}${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">${esc(host)} ↗</a>` : ''}
+      <span class="wntools"><button type="button" class="linkb" data-act="wnedit" data-id="${x.id}" data-k="wnedit-${x.id}">Edit</button><button type="button" class="linkb" data-act="wnrm" data-id="${x.id}" data-k="wnrm-${x.id}">Remove</button></span></div></article>`;
 }
-function feedbackView() {
-  const p = st.fbp ? projectById(st.fbp) : null, list = fbShown(st.fbp);
-  return `<div class="page"><div class="sphead"><h1 class="title">Feedback</h1><div class="sptools">
-      <button type="button" class="ghost" data-act="fbfilter" data-k="fbfilter" aria-haspopup="listbox">${ic('filter', 15)}${p ? esc(p.name) : 'Every project'}${ic('chev', 13, 2)}</button>
-      <button type="button" class="btn" data-act="fbadd" data-k="fbadd">${ic('plus', 16, 2)}Add feedback</button></div></div>
-    <div class="fbs">${list.map(x => fbCard(x)).join('') || `<p class="empty1">Nothing yet${p ? ` about ${esc(p.name)}` : ''}. When a user says something good, keep it here: what they said, who they are, and a screenshot.</p>`}</div></div>`;
+/* What a first visitor sees in place of an empty page: one of each sort at a time, marked as examples. */
+const wnExamples = () => `<div class="wnegs">${[['ours', 0], ['theirs', 0], ['ours', 1], ['theirs', 2]].map(([k, i]) => { const [a, b, by] = WIN_IDEAS[k][i];
+  return `<button type="button" class="wn eg" data-act="wnadd" data-kind="${k}" data-idea="${i}" data-k="wneg-${k}-${i}"><span>${wnKind(k === 'theirs')}<span class="wnex">Example</span></span><span class="q">${esc(a)} ${esc(b)}</span><span class="wnby">${by ? `<b>${esc(by)}</b>` : ''}<span class="linkb">Share one like this</span></span></button>`; }).join('')}</div>`;
+function winsView() {
+  const p = st.wnp ? projectById(st.wnp) : null, list = wnShown(st.wnp);
+  return `<div class="page"><div class="sphead"><div><h1 class="title">Wins</h1><p class="dates">What we achieved, and what others said about it. Small ones count.</p></div><div class="sptools">
+      <button type="button" class="ghost" data-act="wnfilter" data-k="wnfilter" aria-haspopup="listbox">${ic('filter', 15)}${p ? esc(p.name) : 'Every project'}${ic('chev', 13, 2)}</button>
+      <button type="button" class="btn" data-act="wnadd" data-k="wnadd">${ic('plus', 16, 2)}Share a win</button></div></div>
+    ${list.length ? `<div class="wns">${list.map(x => wnCard(x)).join('')}</div>` : `<p class="empty1 wn0">No wins ${p ? `on ${esc(p.name)} ` : ''}yet. Finished something, saved somebody time, got a thank-you? Start with one of these.</p>${wnExamples()}`}</div>`;
 }
-const fbSection = p => { const list = fbShown(p.id);
-  return `<section class="sec" data-k="fb-sec"><div class="sec-h"><h2>Good feedback</h2><button type="button" class="qbtn" aria-label="About good feedback" data-tip="What users and stakeholders said about this project, with the evidence. A complaint or a request belongs in an issue.">?</button>${list.length ? `<span class="aside">${list.length}</span>` : ''}</div>
-    ${list.length ? `<div class="fbs">${list.map(x => fbCard(x, true)).join('')}</div>` : ''}
-    <button type="button" class="addline" data-act="fbadd" data-k="fbadd">${ic('plus', 16)}Add what somebody said</button></section>`; };
+const wnSection = p => { const list = wnShown(p.id);
+  return `<section class="sec" data-k="wn-sec"><div class="sec-h"><h2>Wins</h2><button type="button" class="qbtn" aria-label="About wins" data-tip="What this project achieved, and what others said about it, with something to show for it. A complaint or a request belongs in an issue.">?</button>${list.length ? `<span class="aside">${list.length}</span>` : ''}</div>
+    ${list.length ? `<div class="wns">${list.map(x => wnCard(x, true)).join('')}</div>` : ''}
+    <button type="button" class="addline" data-act="wnadd" data-k="wnadd">${ic('plus', 16)}${list.length ? 'Share a win' : 'Share a win: a launch, time saved, a thank-you'}</button></section>`; };
 
-const FB_PICS = 3, FB_BYTES = 2 * 1024 * 1024;
+const WIN_PICS = 3, WIN_BYTES = 2 * 1024 * 1024;
 /* A big screenshot is made smaller here, so what is kept is what anybody can still read. */
 async function shrink(file) {
   let blob = file;
   if (file.type !== 'image/gif') {
     const bmp = await createImageBitmap(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
-    if (k < 1 || file.size > FB_BYTES || !/^image\/(png|jpeg|webp)$/.test(file.type)) {
+    if (k < 1 || file.size > WIN_BYTES || !/^image\/(png|jpeg|webp)$/.test(file.type)) {
       const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
       const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(bmp, 0, 0, cv.width, cv.height);
       blob = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', .88));
     }
   }
-  if (blob.size > FB_BYTES) throw new Error(`${file.name || 'That image'} is over 2 MB.`);
+  if (blob.size > WIN_BYTES) throw new Error(`${file.name || 'That image'} is over 2 MB.`);
   const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
   return {name: file.name || 'screenshot', url, data: url.slice(url.indexOf(',') + 1)};
 }
-function feedbackDlg(x = null) {
-  const was = x || {summary: '', said_by: '', said_on: iso(TODAY), link: '', project_id: st.view === 'project' ? st.pid : st.fbp || null, images: []};
-  let kept = was.images.slice(), added = [], busy = 0, expect = x && {summary: x.summary, said_by: x.said_by, said_on: x.said_on, link: x.link, project_id: x.project_id};
-  const projName = v => v ? (projectById(+v) || {}).name || was.project_name : 'The product as a whole';
-  form({title: x ? 'Edit feedback' : 'Good feedback', ok: x ? 'Save' : 'Keep it', fields: [
-    {k: 'summary', label: 'What was said', type: 'textarea', full: 1, req: 1, value: was.summary, max: 500, ph: 'Their words, or a line on what they said'},
-    {k: 'said_by', label: 'Who said it', full: 1, req: 1, value: was.said_by, max: 120, ph: 'A name, a team, a customer'},
-    {k: 'project_id', label: 'About', type: 'select', value: was.project_id || '', show: projName, opts: [{v: '', label: 'The product as a whole'}, ...S.projects.map(p => ({v: p.id, label: p.name}))]},
-    {k: 'said_on', label: 'When', type: 'date', req: 1, value: was.said_on},
-    {k: 'link', label: 'Link', full: 1, value: was.link, ph: 'https://… the message, the ticket, the survey'}],
+function winDlg(x = null, kind = '', idea = '') {
+  const was = x || {summary: '', said_by: '', won_on: iso(TODAY), link: '', project_id: st.view === 'project' ? st.pid : st.wnp || null, images: []};
+  let theirs = x ? !!x.said_by : kind === 'theirs', kept = was.images.slice(), added = [], busy = 0, expect = x && {summary: x.summary, said_by: x.said_by, won_on: x.won_on, link: x.link, project_id: x.project_id};
+  const projName = v => v ? (projectById(+v) || {}).name || was.project_name : 'The whole team';
+  form({title: x ? 'Edit the win' : 'Share a win', ok: x ? 'Save' : 'Share it', fields: [
+    {k: 'summary', label: 'What happened?', type: 'textarea', full: 1, req: 1, value: was.summary, max: 500},
+    {k: 'said_by', label: 'Who said it?', full: 1, value: was.said_by, max: 120, ph: 'A name, a team, a customer'},
+    {k: 'project_id', label: 'About', type: 'select', value: was.project_id || '', show: projName, opts: [{v: '', label: 'The whole team'}, ...S.projects.map(p => ({v: p.id, label: p.name}))]},
+    {k: 'won_on', label: 'When', type: 'date', req: 1, value: was.won_on},
+    {k: 'link', label: 'Link', full: 1, value: was.link, ph: 'https://… the message, the demo, the numbers'}],
     onOk: async v => {
       if (busy) return 'One moment, the picture is still being read.';
-      const body = {summary: v.summary.trim(), said_by: v.said_by.trim(), said_on: v.said_on, link: v.link.trim(), project_id: +v.project_id || null, images: added.map(({name, data}) => ({name, data}))};
+      if (starts.includes(v.summary.trim())) return 'Finish the sentence first: what happened?';
+      if (theirs && !v.said_by.trim()) return 'Say who said it, or choose “We achieved it”.';
+      const body = {summary: v.summary.trim(), said_by: theirs ? v.said_by.trim() : '', won_on: v.won_on, link: v.link.trim(), project_id: +v.project_id || null, images: added.map(({name, data}) => ({name, data}))};
       try {
-        if (x) await api(`/api/feedback/${x.id}`, {method: 'PUT', body: {...body, drop_images: was.images.filter(i => !kept.includes(i)).map(i => i.id), expect}});
-        else await api('/api/feedback', {method: 'POST', body});
+        if (x) await api(`/api/wins/${x.id}`, {method: 'PUT', body: {...body, drop_images: was.images.filter(i => !kept.includes(i)).map(i => i.id), expect}});
+        else await api('/api/wins', {method: 'POST', body});
       } catch (e) {
         const now = e.status === 409 && e.detail && e.detail.current; if (!now) throw e;
         /* Their version is named and what was typed stays; pressing Save again is the choice to replace it. */
         expect = Object.fromEntries(Object.keys(expect).map(k => [k, now[k]]));
-        return `Somebody changed this first. It now reads “${now.summary}”, said by ${now.said_by}. Save again to replace it with yours.`;
+        return `Somebody changed this first. It now reads “${now.summary}”${now.said_by ? `, said by ${now.said_by}` : ''}. Save again to replace it with yours.`;
       }
-      toast(x ? 'Feedback saved.' : 'Feedback kept.'); refresh();
+      toast(x ? 'Win saved.' : 'Win shared.'); refresh();
     }});
-  const fm = $('#fm'); $('.fgrid', fm).insertAdjacentHTML('beforeend', `<div class="full"><div class="lbl">Evidence</div><div class="fbdrop" id="fbdrop"></div></div>`);
-  const box = $('#fbdrop'), draw = () => { const n = kept.length + added.length;
-    box.innerHTML = [...kept.map((i, at) => [`/api/feedback/images/${i.id}`, i.name, `k${at}`]), ...added.map((i, at) => [i.url, i.name, `a${at}`])].map(([src, name, at]) => `<span class="fbth"><img src="${esc(src)}" alt="${esc(name)}"><button type="button" class="rx" data-drop="${at}" aria-label="Remove ${esc(name)}">${ic('x', 13, 2.2)}</button></span>`).join('')
-      + (n < FB_PICS ? `<label class="fbpick" tabindex="-1">${ic('plus', 15, 2)}<span>${busy ? 'Reading…' : 'Add a screenshot, or paste one'}</span><input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple></label>` : '<span class="muted small2">Three is the most an entry holds.</span>'); };
+  const fm = $('#fm'), ta = fm.elements.summary, whoBox = fm.elements.said_by.closest('label');
+  $('.fgrid', fm).insertAdjacentHTML('beforebegin', '<div class="seg wnseg" role="group" aria-label="What sort of win"><button type="button" data-w="ours">We achieved it</button><button type="button" data-w="theirs">Somebody recognised us</button></div>');
+  ta.closest('label').insertAdjacentHTML('afterend', '<div class="full wnideas"></div>');
+  /* Starting words, each with how it might go on. They only ever fill an empty box, never replace what somebody wrote. */
+  const ideas = $('.wnideas', fm), starts = Object.values(WIN_IDEAS).flat().map(i => i[0]), fresh = () => !ta.value.trim() || starts.includes(ta.value.trim());
+  const begin = i => { ta.value = WIN_IDEAS[theirs ? 'theirs' : 'ours'][i][0] + ' '; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); };
+  const dim = () => $$('button', ideas).forEach(b => { b.disabled = !fresh(); });
+  const sort = () => { $$('.wnseg button', fm).forEach(b => b.setAttribute('aria-pressed', (b.dataset.w === 'theirs') === theirs)); whoBox.hidden = !theirs;
+    ta.closest('label').querySelector('.lbl').textContent = theirs ? 'What did they say?' : 'What happened?';
+    ideas.innerHTML = `<span>Not sure how to begin?</span>${WIN_IDEAS[theirs ? 'theirs' : 'ours'].map(([a, b], i) => `<button type="button" data-i="${i}"><b>${esc(a)}</b> ${esc(b)}</button>`).join('')}`; dim(); };
+  $('.wnseg', fm).onclick = e => { const b = e.target.closest('[data-w]'); if (!b) return; if (fresh()) ta.value = ''; theirs = b.dataset.w === 'theirs'; sort(); ta.focus(); };
+  ideas.onclick = e => { const b = e.target.closest('[data-i]'); if (b) begin(+b.dataset.i); }; ta.addEventListener('input', dim);
+  sort(); if (idea !== '' && idea !== undefined) begin(+idea);
+  $('.fgrid', fm).insertAdjacentHTML('beforeend', `<div class="full"><div class="lbl">Something to show for it</div><div class="wndrop" id="wndrop"></div></div>`);
+  const box = $('#wndrop'), draw = () => { const n = kept.length + added.length;
+    box.innerHTML = [...kept.map((i, at) => [`/api/wins/images/${i.id}`, i.name, `k${at}`]), ...added.map((i, at) => [i.url, i.name, `a${at}`])].map(([src, name, at]) => `<span class="wnth"><img src="${esc(src)}" alt="${esc(name)}"><button type="button" class="rx" data-drop="${at}" aria-label="Remove ${esc(name)}">${ic('x', 13, 2.2)}</button></span>`).join('')
+      + (n < WIN_PICS ? `<label class="wnpick" tabindex="-1">${ic('plus', 15, 2)}<span>${busy ? 'Reading…' : 'Add a screenshot, or paste one'}</span><input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple></label>` : '<span class="muted small2">Three is the most an entry holds.</span>'); };
   const take = async files => { for (const f of [...files].filter(f => f.type.startsWith('image/'))) {
-    if (kept.length + added.length + busy >= FB_PICS) { $('#ferr').textContent = 'Three pictures is the most an entry holds.'; break; }
+    if (kept.length + added.length + busy >= WIN_PICS) { $('#ferr').textContent = 'Three pictures is the most an entry holds.'; break; }
     busy++; draw(); try { const one = await shrink(f); added.push(one); $('#ferr') && ($('#ferr').textContent = ''); } catch (e) { $('#ferr') && ($('#ferr').textContent = /2 MB/.test(e.message) ? e.message : `${f.name} could not be read as a picture.`); }
     busy--; if (box.isConnected) draw(); } };
   box.addEventListener('change', e => { if (e.target.files) take(e.target.files); });
@@ -2408,7 +2433,7 @@ document.addEventListener('input', e => { const k = e.target.dataset && e.target
 window.addEventListener('hashchange', () => { if (st.view === 'issues') IS.page.read = false; if (st.view === 'sprint') IS.fold.read = false; });
 
 /* ---------- routing ---------- */
-const VIEWS = {home, plan, project: projectView, sprint: sprintView, feedback: feedbackView, issues: issuesPage};
+const VIEWS = {home, plan, project: projectView, sprint: sprintView, wins: winsView, issues: issuesPage};
 const after = {
   issues: () => { if (issuesOn() && !IS.page.read) readIssues('page'); },
   plan: () => { if (st.pmode !== 'map') return; drawMap(); if (!mapObs && window.ResizeObserver) { mapObs = new ResizeObserver(() => drawMap()); } const m = $('#map'); if (m && mapObs) { mapObs.disconnect(); mapObs.observe(m); } },
@@ -2421,7 +2446,7 @@ async function route() {
   if (st.view === 'sprint') { const n = +parts[1] || 0; if (n !== st.spn) st.spn = n; const m = new URLSearchParams(qs || '').get('mode'); st.smode = m === 'planning' || m === 'during' ? m : ''; }
   if (st.view === 'project') { const id = +parts[1] || 0; if (id !== st.pid) { st.pid = id; st.open = new Set(); st.msOpen = new Set(); st.adding = 0; st.shot = false; st._phaseShown = null; S.plan = S.plan && S.plan.project.id === id ? S.plan : undefined; } if (!id) { location.replace(projectHref()); return; } }
   if (st.view === 'plan') fload(qs);
-  if (st.view === 'feedback') st.fbp = +new URLSearchParams(qs || '').get('project') || 0;
+  if (st.view === 'wins') st.wnp = +new URLSearchParams(qs || '').get('project') || 0;
   if (st.view === 'home') st.as = (new URLSearchParams(qs || '').get('as') || '').replace(/^@/, '');
   close(); pkClose();
   if (was !== st.view + ':' + st.pid + ':' + st.spn) { window.scrollTo(0, 0); render(true); }

@@ -8066,50 +8066,57 @@ def test_a_new_sprint_without_carry_is_the_template_as_before(client, sprints):
     assert (sprints / created["name"]).read_bytes().decode("utf-8").partition("\n")[2] == template_body()
 
 
-# --- good feedback (PROMPT.md amendment 22) ---------------------------------
+# --- wins (PROMPT.md amendment 22) ------------------------------------------
 
 PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"pixels").decode()
 
 
 def say(client, **fields):
-    response = client.post("/api/feedback", json={
+    response = client.post("/api/wins", json={
         "summary": "Finance closes in a day now.", "said_by": "Mei, Finance", **fields})
     assert response.status_code == 201, response.text
     return response.json()
 
 
-def test_feedback_keeps_what_was_said_who_said_it_and_the_evidence(client):
+def test_wins_keeps_what_was_said_who_said_it_and_the_evidence(client):
     project = make_project(client)
-    made = say(client, project_id=project["id"], said_on="2026-12-01",
+    made = say(client, project_id=project["id"], won_on="2026-12-01",
                link="https://chat.example.com/1", images=[{"name": "thread.png", "data": PNG}])
     assert (made["project_name"], made["said_by"]) == ("Payments", "Mei, Finance")
-    image = client.get(f"/api/feedback/images/{made['images'][0]['id']}")
+    image = client.get(f"/api/wins/images/{made['images'][0]['id']}")
     assert image.content == base64.b64decode(PNG)
     assert image.headers["content-type"] == "image/png"
     assert image.headers["x-content-type-options"] == "nosniff"
-    later = say(client, summary="The product is quicker.", said_on="2026-12-05")
-    assert [one["id"] for one in client.get("/api/feedback").json()] == [later["id"], made["id"]]
+    later = say(client, summary="The product is quicker.", won_on="2026-12-05")
+    assert [one["id"] for one in client.get("/api/wins").json()] == [later["id"], made["id"]]
     assert later["project_id"] is None
 
 
+def test_the_team_adds_a_win_of_its_own_with_nobody_named(client):
+    made = client.post("/api/wins", json={"summary": "The month closes in five minutes."})
+    assert made.status_code == 201
+    assert (made.json()["said_by"], made.json()["project_id"]) == ("", None)
+    assert made.json()["won_on"] == date.today().isoformat()
+
+
 @pytest.mark.parametrize("fields, said", [
-    ({"summary": "  "}, "what was said"), ({"said_by": ""}, "who said it"),
-    ({"summary": "x" * 501}, "500"), ({"said_on": "soon"}, "day"),
+    ({"summary": "  "}, "what happened"), ({"said_by": "x" * 121}, "120"),
+    ({"summary": "x" * 501}, "500"), ({"won_on": "soon"}, "day"),
     ({"link": "javascript:alert(1)"}, "http"),
     ({"images": [{"name": "page.png", "data": base64.b64encode(b"<svg onload=x>").decode()}]}, "page.png is not"),
     ({"images": [{"name": "a.png", "data": PNG}] * 4}, "3 images"),
     ({"images": [{"name": "big.png", "data": base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 2 * 1024 * 1024).decode()}]}, "2 MB"),
 ])
-def test_feedback_refuses_what_is_missing_or_malformed_and_stores_nothing(client, fields, said):
-    response = client.post("/api/feedback", json={"summary": "Good.", "said_by": "Mei", **fields})
+def test_wins_refuses_what_is_missing_or_malformed_and_stores_nothing(client, fields, said):
+    response = client.post("/api/wins", json={"summary": "Good.", "said_by": "Mei", **fields})
     assert response.status_code == 422
     assert said.lower() in response.json()["detail"].lower()
-    assert client.get("/api/feedback").json() == []
+    assert client.get("/api/wins").json() == []
 
 
-def test_editing_feedback_swaps_a_picture_and_refuses_a_stale_write(client):
+def test_editing_a_win_swaps_a_picture_and_refuses_a_stale_write(client):
     made = say(client, images=[{"name": "a.png", "data": PNG}], project_id=make_project(client)["id"])
-    path = f"/api/feedback/{made['id']}"
+    path = f"/api/wins/{made['id']}"
     saved = client.put(path, json={"summary": "Two days, not ten.", "project_id": None,
                                    "images": [{"name": "b.png", "data": PNG}],
                                    "drop_images": [made["images"][0]["id"]],
@@ -8119,24 +8126,24 @@ def test_editing_feedback_swaps_a_picture_and_refuses_a_stale_write(client):
     stale = client.put(path, json={"summary": "Mine.", "expect": {"summary": made["summary"]}})
     assert stale.status_code == 409 and stale.json()["detail"]["fields"] == ["summary"]
     assert client.delete(path).status_code == 204
-    assert client.get(f"/api/feedback/images/{saved['images'][0]['id']}").status_code == 404
+    assert client.get(f"/api/wins/images/{saved['images'][0]['id']}").status_code == 404
 
 
-def test_feedback_and_its_pictures_survive_the_export_round_trip_and_a_deleted_project(client):
+def test_wins_and_its_pictures_survive_the_export_round_trip_and_a_deleted_project(client):
     project = make_project(client)
     made = say(client, project_id=project["id"], images=[{"name": "a.png", "data": PNG}])
     exported = client.get("/api/export").json()
     client.delete(f"/api/projects/{project['id']}")
-    left = client.get("/api/feedback").json()
+    left = client.get("/api/wins").json()
     assert [(one["summary"], one["project_id"]) for one in left] == [(made["summary"], None)]
     client.post("/api/import", json=exported)
-    assert client.get("/api/feedback").json() == [made]
-    assert client.get(f"/api/feedback/images/{made['images'][0]['id']}").content == base64.b64decode(PNG)
+    assert client.get("/api/wins").json() == [made]
+    assert client.get(f"/api/wins/images/{made['images'][0]['id']}").content == base64.b64decode(PNG)
 
 
 def test_an_import_brings_in_no_script_link_and_no_file_that_is_not_a_picture(client):
-    client.post("/api/import", json={"version": 17, "projects": [], "feedback": [
-        {"id": 1, "project_id": None, "summary": "Hi", "said_by": "A", "said_on": "2026-12-01", "link": "javascript:x"}],
-        "feedback_images": [{"id": 1, "feedback_id": 1, "name": "x", "data": base64.b64encode(b"<html>").decode()}]})
-    [entry] = client.get("/api/feedback").json()
+    client.post("/api/import", json={"version": 17, "projects": [], "wins": [
+        {"id": 1, "project_id": None, "summary": "Hi", "said_by": "A", "won_on": "2026-12-01", "link": "javascript:x"}],
+        "win_images": [{"id": 1, "win_id": 1, "name": "x", "data": base64.b64encode(b"<html>").decode()}]})
+    [entry] = client.get("/api/wins").json()
     assert (entry["link"], entry["images"]) == ("", [])

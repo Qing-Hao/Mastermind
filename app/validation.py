@@ -1961,12 +1961,12 @@ def _end_changes(before, patch):
                for field in END_FIELDS if field in patch)
 
 
-# --- good feedback (PROMPT.md amendment 22) ---------------------------------
+# --- wins (PROMPT.md amendment 22) ------------------------------------------
 
-FEEDBACK_SUMMARY_MAX = 500
-FEEDBACK_SAID_BY_MAX = 120
-FEEDBACK_IMAGES_MAX = 3
-FEEDBACK_IMAGE_BYTES = 2 * 1024 * 1024
+WIN_SUMMARY_MAX = 500
+WIN_SAID_BY_MAX = 120
+WIN_IMAGES_MAX = 3
+WIN_IMAGE_BYTES = 2 * 1024 * 1024
 
 
 def web_link(text):
@@ -1974,21 +1974,21 @@ def web_link(text):
     return bool(re.fullmatch(r"https?://[^\s<>\"']+", text or "", re.I))
 
 
-def feedback_problem(entry):
-    """Why this feedback entry is refused, or None. Missing or malformed data only:
-    what was said and who said it are the entry, and a link is drawn as a link."""
+def win_problem(entry):
+    """Why this win is refused, or None. Missing or malformed data only.
+
+    Who said it may be empty: that is a win of the team's own.
+    """
     if not entry["summary"]:
-        return "Write what was said. Nothing was saved."
-    if len(entry["summary"]) > FEEDBACK_SUMMARY_MAX:
-        return f"Keep what was said to {FEEDBACK_SUMMARY_MAX} characters. Nothing was saved."
-    if not entry["said_by"]:
-        return "Say who said it: a name, a team or a customer. Nothing was saved."
-    if len(entry["said_by"]) > FEEDBACK_SAID_BY_MAX:
-        return f"Keep who said it to {FEEDBACK_SAID_BY_MAX} characters. Nothing was saved."
+        return "Write what happened. Nothing was saved."
+    if len(entry["summary"]) > WIN_SUMMARY_MAX:
+        return f"Keep the win to {WIN_SUMMARY_MAX} characters. Nothing was saved."
+    if len(entry["said_by"]) > WIN_SAID_BY_MAX:
+        return f"Keep who said it to {WIN_SAID_BY_MAX} characters. Nothing was saved."
     try:
-        date.fromisoformat(entry["said_on"])
+        date.fromisoformat(entry["won_on"])
     except ValueError:
-        return "Pick the day it was said. Nothing was saved."
+        return "Pick the day it happened. Nothing was saved."
     if entry["link"] and not web_link(entry["link"]):
         return "The link must start with http:// or https://. Nothing was saved."
     return None
