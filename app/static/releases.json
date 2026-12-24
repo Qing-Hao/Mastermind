@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "2026.12.6",
+      "date": "2026-12-24",
+      "changes": [
+        {
+          "title": "Long wording is no longer cut off",
+          "text": "In the new view, a long name on Home, in the project list, on the Plan and on a project page is shown in full, on as many lines as it needs."
+        }
+      ]
+    },
+    {
       "version": "2026.12.5",
       "date": "2026-12-24",
       "changes": [
