@@ -819,3 +819,51 @@ button.xtag:hover{background:var(--press);color:var(--ink)}button.dchip:hover{bo
 .wnideas button{text-align:left;padding:4px 8px;margin:0 -8px;border-radius:8px;line-height:1.45}.wnideas b{color:var(--ink);font-weight:600}
 .wnideas button:hover{background:var(--hover)}.wnideas button:disabled{opacity:.45;pointer-events:none}
 @media(max-width:700px){.wnegs{grid-template-columns:minmax(0,1fr)}}
+/* ---------- Issues: other people's words, so every line wraps ---------- */
+.isq1{display:inline-grid;vertical-align:middle}
+.ispage .sphead{align-items:center;gap:10px}
+.ispage .sigband .sig[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--date)}
+.isq{display:flex;align-items:center;gap:8px;height:42px;border:1px solid var(--hair);border-radius:12px;padding:0 14px;margin-top:20px;color:var(--faint)}
+.isq:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.isq input{flex:1;border:0;background:none;outline:0;height:100%;font-size:15px;color:var(--ink)}
+.isres .knock{margin-top:14px}
+.isres .knock small,.isr b,.isl,.isrepo{overflow-wrap:anywhere}
+.ischips{margin-top:14px}
+.ischips .fchip[aria-pressed=true]{background:var(--well);color:var(--ink);border-color:transparent}
+.ischips .fchip[aria-pressed=false]{text-decoration:line-through}
+.isbusy{opacity:.5}
+.islist{margin-top:12px}
+.isr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 14px;padding:13px 10px;margin:0 -10px;border-radius:10px;position:relative}
+.isr+.isr::before{content:"";position:absolute;left:10px;right:10px;top:0;height:1px;background:var(--hair)}
+a.isr:hover{background:var(--hover)}a.isr:hover b{text-decoration:underline}
+.isr b{font-weight:550;font-size:15px}
+.isl{display:inline-block;font-size:11.5px;font-weight:600;padding:0 8px;border-radius:999px;margin-left:2px;line-height:1.7}
+.isgo{color:var(--faint)}
+.ism{grid-column:1/-1;font-size:13px;color:var(--muted)}
+.isrepo i,.isline i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;box-shadow:inset 0 0 0 1px currentColor}
+.ispg{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:14px}
+.ispg-r{margin-left:auto;display:flex;gap:4px}
+.ghost[disabled]{opacity:.4;cursor:default;pointer-events:none}
+.isnone{padding:34px 0;display:grid;justify-items:center;gap:12px;color:var(--muted)}
+.isfold{margin-top:26px;border-top:1px solid var(--hair);padding-top:12px}
+.isfb{display:flex;align-items:center;gap:8px;padding:8px 10px;margin-left:-10px;border-radius:9px;font-size:16px}
+.isfb:hover{background:var(--hover)}.isfb svg{color:var(--muted);transition:transform .15s}.isfb[aria-expanded=true] svg{transform:rotate(90deg)}
+.isfb b{font-weight:650}
+.isfh{display:flex;align-items:center;gap:6px;margin-top:8px}.isfh .isq{flex:1;margin:0;height:38px}
+/* the repositories sheet */
+.isent{padding:10px 0;border-top:1px solid var(--hair)}.isent:first-child{border-top:0}
+#isrows{margin-top:16px}
+.isline{display:flex;align-items:center;gap:8px;min-height:36px}
+.isline i{flex:none;margin:0}.isline b{font-weight:600;overflow-wrap:anywhere}.isline .ghost{margin-left:auto;flex:none}.isline>span{flex:none}
+.isform{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;padding:10px 0 8px}
+.isform .full{grid-column:1/-1}
+.isform .seg{justify-self:start}
+.isform .lbl{display:block;font-size:12.5px;font-weight:600;color:var(--muted);margin-bottom:5px}
+.isform input:not([type=checkbox]){width:100%;height:38px;border:1px solid var(--hair);border-radius:9px;background:var(--bg);padding:0 11px;font-size:14.5px}
+.isbtns{display:flex;flex-wrap:wrap;align-items:center;gap:4px}.isbtns .isrm{margin-left:auto;color:var(--late)}
+.isset .err{color:var(--late);font-size:13px;overflow-wrap:anywhere}.isset .err:empty{display:none}
+.isset .btn[disabled]{opacity:.4;cursor:not-allowed}
+.islog{margin-top:22px;font-size:13.5px}.islog summary{cursor:pointer;color:var(--muted)}
+.islg{display:grid;grid-template-columns:120px minmax(0,1fr);gap:10px;padding:7px 0;border-top:1px solid var(--hair);overflow-wrap:anywhere}
+@media (max-width:1000px){.ispage .sigband.s3{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:640px){.ispage .sigband.s3,.isform{grid-template-columns:minmax(0,1fr)}}

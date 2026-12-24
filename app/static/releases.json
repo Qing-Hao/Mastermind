@@ -15,6 +15,10 @@
         {
           "title": "Wins",
           "text": "Share what the team achieved, or what somebody else said about it, on the new Wins page or on the project: a line on what happened, a link, and up to three pictures. Paste a screenshot straight into the box. Not sure what to write? The page shows examples and gives you the first words. When a checkpoint is reached, you can share it with one press. Small ones count."
+        },
+        {
+          "title": "Issues, in the new view",
+          "text": "Every open issue from your repositories, newest first, with search, a chip per repository and a link to each one on its host. Open issues also fold out under a sprint."
         }
       ]
     },

@@ -74,9 +74,12 @@ async function until(fn, msg, ms = 6000) {
 
 /* ---------- the browser ---------- */
 let browser;
-async function openPage({dark = false, allow = []} = {}) {
-  const ctx = await browser.newContext({viewport: {width: 1440, height: 960}, deviceScaleFactor: 1, acceptDownloads: true});
+async function openPage({dark = false, allow = [], issues = false, width = 1440} = {}) {
+  const ctx = await browser.newContext({viewport: {width, height: 960}, deviceScaleFactor: 1, acceptDownloads: true});
   if (dark) await ctx.addInitScript(() => { try { localStorage.setItem('mm-calm-mode', 'dark'); } catch (e) {} });
+  /* ui_server has the Issues feature on, over pretend hosts. A case that is not about
+     issues sees the ordinary deployment, which has it off. */
+  if (!issues) await ctx.route('**/api/issues/config', r => r.fulfill({json: {enabled: false, repos: []}}));
   const page = await ctx.newPage(), problems = [];
   const allowed = s => allow.some(re => re.test(s));
   page.on('pageerror', e => problems.push('page error: ' + e.message));
@@ -864,7 +867,7 @@ c('SET', 'settings: one field each, template guarded, export downloads', async p
   await page.fill('[data-set="sprint_length_days"]', '10'); await page.keyboard.press('Tab');
   await page.fill('[data-set="project_template"]', '## Why\n\n## Done when'); await page.click('.sheet h2');
   await until(async () => { const s = (await proj(P().search)).settings; return s.department_name === 'Search & Data' && s.sprint_length_days === 10 && s.project_template.startsWith('## Why'); }, 'settings not saved');
-  ok(await page.$('.sheet a[href="/#/issues"]') && await page.$('.sheet a[href="/auth/settings"]'), 'connections links');
+  ok(await page.$('.sheet a[href="/auth/settings"]') && !(await page.$('.sheet [data-act="isrepos"]')), 'connections: sign-in, and no issue repositories with the feature off');
   ok(!(await page.$('.sheet [data-set*="year"]')), 'a planning-year setting is shown');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act="export"]')]);
   ok(/^roadmap-\d{4}-\d{2}-\d{2}\.json$/.test(dl.suggestedFilename()), 'export name');
@@ -1142,6 +1145,103 @@ c('SPR6', 'new sprint copies the ticked unfinished rows; the ended file is byte-
   eq(made.mode, 'planning', 'the new sprint does not open in planning');
 });
 
+/* ----- Issues (amendment 7): over ui_server's pretend hosts ----- */
+const REPOS = [{provider: 'github', owner: 'acme', repo: 'search-service', label: 'Search', token: 'secret-one'}, {provider: 'gitlab', owner: 'data', repo: 'etl'}, {provider: 'forgejo', owner: 'ops', repo: 'runbooks', base_url: 'https://git.example.test'}];
+const setRepos = repos => api('PUT', '/api/issues/repos', {repos: REPOS.filter(r => !repos || repos.includes(r.repo))});
+const onIssues = {page: {issues: true}};
+/* Every element that hides what runs over it, and every line that is cut short. */
+const clipped = page => page.evaluate(() => [document.documentElement.scrollWidth > innerWidth ? 'the page scrolls sideways' : '',
+  ...[...document.querySelectorAll('#view *')].filter(e => e.clientWidth && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible').map(e => (e.className || e.tagName) + ': ' + e.textContent.slice(0, 40))].filter(Boolean));
+c('IS1', 'issues: list, totals, links out, and other people\'s text stays text', async page => {
+  await setRepos(); await page.go('#/home', '#attn');
+  await page.click('[data-k="nav-issues"]'); await page.waitForSelector('#is-page .isr');
+  const T = (await GET('/api/issues/totals')).totals, L = await GET('/api/issues');
+  await until(async () => (await textOf(page, '[data-k="is-open"] .big')) === String(T.open), 'open total');
+  eq([await textOf(page, '[data-k="is-closed"] .big'), await textOf(page, '[data-k="is-all"] .big')], [String(T.closed), String(T.all)], 'totals');
+  ok(/one host did not say/.test(await textOf(page, '#is-tiles')), 'a missing count is not said');
+  ok(/ops\/runbooks could not be read/.test(await textOf(page, '#is-page .knock')) && /Connection refused/.test(await textOf(page, '#is-page .knock')), 'the host that is down is not named');
+  ok((await textOf(page, '.ispg')).includes(`1–25 of ${L.issues.length}`) && (await textOf(page, '.ispg')).includes(`the newest of ${T.open}`), 'pager: ' + await textOf(page, '.ispg'));
+  const a = await page.$eval('#is-page a.isr', x => [x.target, x.rel, x.protocol]); eq(a, ['_blank', 'noopener noreferrer', 'https:'], 'a row opens on its host');
+  await page.click('[data-act="ispage"][data-n="1"]'); ok((await textOf(page, '.ispg')).includes('26–50'), 'second page');
+  /* The hostile one is the 60th: asked for only when more are read. */
+  await page.click('[data-act="islimit"]'); await page.click('#pk button:has-text("100 per")'); await page.waitForSelector('.isr >> text=quotes');
+  const bad = page.locator('.isr', {hasText: 'quotes'});
+  eq(await bad.evaluate(x => [x.tagName, x.getAttribute('href')]), ['DIV', null], 'a javascript: address became a link');
+  ok((await bad.textContent()).includes('<img src=x onerror=') && (await bad.textContent()).includes('<b>bold</b>') && (await bad.textContent()).includes('<i>eve</i>'), 'hostile text not shown as text');
+  ok(!(await page.$('#view .isr img')) && !(await page.evaluate(() => window.pwned)), 'markup ran');
+  eq(await clipped(page), [], 'cut-off text');
+}, onIssues);
+c('IS2', 'issues: search keeps its caret, chips, closed, and no match', async page => {
+  await setRepos(); await page.go('#/issues', '#is-page .isr');
+  await page.type('[data-isq="page"]', 'PARTITION'); eq(await page.$$eval('#is-page .isr', r => r.length), 1, 'filtered by title');
+  ok(await page.evaluate(() => document.activeElement.dataset.isq === 'page' && document.activeElement.selectionStart === 9), 'the search box lost its caret');
+  await page.fill('[data-isq="page"]', 'nothing like this'); await page.click('[data-act="isclear"]'); ok(await page.$$eval('#is-page .isr', r => r.length) === 25, 'show everything');
+  await page.click('[data-act="ischip"][data-ref="github:acme/search-service"]'); eq(await page.$$eval('#is-page .isr', r => r.length), 3, 'a repository switched off');
+  ok(await page.$('[data-ref="github:acme/search-service"][aria-pressed="false"]'), 'chip not drawn off');
+  await page.click('[data-act="ischip"][data-ref="github:acme/search-service"]');
+  await page.click('[data-k="is-closed"]'); await page.waitForSelector('.isr >> text=Fixed long ago 3'); eq(await page.$$eval('#is-page .isr', r => r.length), 12, 'closed ones');
+  ok(await page.$('.isr .px >> text=closed'), 'closed not marked');
+}, onIssues);
+c('IS3', 'repositories: a token is tried, saved, and never shown again', async page => {
+  await setRepos(['search-service']); await page.go('#/issues', '#is-page .isr');
+  await page.click('[data-k="is-repos"]'); await page.click('.isset [data-b="edit"]');
+  ok(!(await page.innerHTML('.isset')).includes('secret-one'), 'the stored token is on the page');
+  eq(await page.$eval('.isset [data-f="token"]', x => [x.type, x.value, x.placeholder]), ['password', '', 'Stored. Type to replace it'], 'token box');
+  await page.type('.isset [data-f="token"]', 'wrong'); await page.waitForSelector('.isset .issaid >> text=refused');
+  ok(/refused the token \(401\)/.test(await textOf(page, '.ismsg')) && await page.$eval('.isset [data-f="token"]', x => x === document.activeElement && x.value === 'wrong'), 'the test took the box away');
+  eq((await GET('/api/issues/config')).repos.length, 1, 'a test saved something');
+  await page.fill('.isset [data-f="token"]', 'secret-two'); await page.waitForSelector('.isset .issaid >> text=answers');
+  await page.click('#isadd'); await page.click('.isset [data-v="gitlab"]'); await page.fill('.isset [data-f="owner"]', 'data'); await page.fill('.isset [data-f="repo"]', 'etl');
+  await page.click('#issave'); await page.waitForSelector('.isr >> text=Retry on a 502');
+  const C = await GET('/api/issues/config'), log = JSON.stringify(await GET('/api/issues/changes'));
+  eq(C.repos.map(r => [r.owner, r.token_set]), [['acme', true], ['data', false]], 'saved');
+  ok(!(JSON.stringify(C) + log).includes('secret'), 'a token value came back'); ok(/"token"/.test(log) && /changed/.test(log), 'the change is not logged');
+  await page.click('[data-k="is-repos"]'); await page.click('.islog summary'); await page.waitForSelector('#islog .islg'); ok(/token: changed/.test(await textOf(page, '#islog')), 'log: ' + (await textOf(page, '#islog')).slice(0, 200));
+  await page.click('#isadd'); await page.click('#issave'); ok(/needs both an owner and a name/.test(await until(() => textOf(page, '#iserr'), 'no reason given')), 'refusal');
+  await page.click('.isset [data-i="0"] [data-b="edit"]'); await page.click('.isset [data-i="0"] [data-b="forget"]'); await page.click('.isset [data-i="2"] [data-b="edit"]'); await page.click('.isset [data-i="2"] [data-b="remove"]'); await page.click('#issave');
+  await until(async () => !(await GET('/api/issues/config')).repos[0].token_set, 'token not forgotten');
+}, {...onIssues, allow: [/400/]});
+c('IS4', 'issues off: no nav item, no fold, and the address says so without asking a host', async page => {
+  const asked = []; page.on('request', r => { if (/\/api\/issues(\?|\/(totals|changes))/.test(r.url())) asked.push(r.url()); });
+  await page.go('#/issues'); await page.waitForSelector('text=not switched on');
+  ok(!(await page.$('[data-k="nav-issues"]')), 'nav item'); await page.go(`#/sprint/${IDS.sprint}`, '.spage'); ok(!(await page.$('.isfold')), 'fold');
+  eq(asked, [], 'requests');
+});
+c('IS5', 'issues: nothing set up yet, and a read that fails whole', async page => {
+  await api('PUT', '/api/issues/repos', {repos: []}); await page.go('#/issues'); await page.click('[data-act="isrepos"]:has-text("Add")'); await page.waitForFunction(() => document.activeElement.matches('.isset [data-f="owner"]'));   // ready to type
+  await page.keyboard.press('Escape'); await page.route('**/api/issues?*', r => r.fulfill({status: 500, json: {detail: 'The reader fell over.'}})); await page.route('**/api/issues/totals', r => r.fulfill({status: 500, json: {}}));
+  await page.click('[data-k="is-read"]'); await page.waitForSelector('text=could not be read at all'); ok(/The reader fell over/.test(await textOf(page, '#is-page')), 'why'); ok(await page.$('[data-k="nav-issues"]'), 'the nav item went with it');
+}, {...onIssues, allow: [/500/]});
+c('IS6', 'sprint: open issues fold, on its own search, and hosts are not re-asked by a plan edit', async page => {
+  await setRepos(); let asked = 0; page.on('request', r => { if (/\/api\/issues\?/.test(r.url())) asked++; });
+  await page.go(`#/sprint/${IDS.sprint}`, '.isfb'); eq(asked, 0, 'a closed fold asked the hosts');
+  await until(async () => (await textOf(page, '.isfb .muted')) === '63', 'count'); eq(await page.getAttribute('[data-k="sp-issues"]', 'href'), '#/issues', 'the tile goes to the calm page');
+  await page.click('.isfb'); await page.waitForSelector('#is-fold .isr'); eq(await page.$$eval('#is-fold .isr', r => r.length), 5, 'five at a time');
+  await page.fill('[data-isq="fold"]', '502'); eq(await page.$$eval('#is-fold .isr', r => r.length), 1, 'filtered');
+  await page.click('.isfb b'); await page.click('.isfb'); const before = asked;
+  await api('PUT', `/api/projects/${P().search}`, {notes: 'Edited elsewhere.'}); await page.waitForTimeout(700); eq(asked, before, 'a plan edit re-read the hosts');
+  await page.click('[data-k="is-all"]'); await page.waitForSelector('#is-page .isr'); eq(await page.inputValue('[data-isq="page"]'), '', 'the fold\'s search moved the page\'s');
+}, onIssues);
+
+c('IS7', 'repositories: a stored token is lost only by Forget token, and a renamed repository asks for one', async page => {
+  await setRepos(['search-service']); await page.go('#/issues', '#is-page .isr'); const T = '.isset [data-f="token"]', set = async () => (await GET('/api/issues/config')).repos.map(r => [r.repo, r.token_set]);
+  await page.click('[data-k="is-repos"]'); await page.click('.isset [data-b="edit"]');
+  await page.type(T, 'x'); await page.keyboard.press('Backspace'); eq(await page.getAttribute(T, 'placeholder'), 'Stored. Type to replace it', 'hint after emptying');
+  await page.click('#issave'); await page.waitForSelector('.isset', {state: 'detached'}); eq(await set(), [['search-service', true]], 'emptying the box forgot the token');
+  await page.click('[data-k="is-repos"]'); await page.click('.isset [data-b="edit"]'); await page.click('.isset [data-b="test"]'); await page.waitForSelector('.isset .issaid >> text=answers');
+  await page.fill('.isset [data-f="repo"]', 'other'); ok(/Needed again/.test(await page.getAttribute(T, 'placeholder')), 'still says stored'); eq(await textOf(page, '.isset .issaid'), '', 'still says it answers');
+  await page.click('#issave'); ok(/another repository now/.test(await until(() => textOf(page, '#iserr'), 'saved without a word')), 'why'); eq(await set(), [['search-service', true]], 'saved');
+  await page.fill('.isset [data-f="repo"]', 'search-service'); eq(await page.getAttribute(T, 'placeholder'), 'Stored. Type to replace it', 'named back');
+  await page.fill('.isset [data-f="repo"]', 'other'); await page.click('.isset [data-b="forget"]'); await page.click('#issave'); await until(async () => JSON.stringify(await set()) === '[["other",false]]', 'going without one');
+}, {...onIssues, allow: [/40\d/]});
+c('IS8', 'issues: a read of nothing but pull requests is not told as no issues', async page => {
+  await setRepos(['search-service']);
+  await page.route('**/api/issues?*', r => r.fulfill({json: {issues: [], errors: [], counts: [{repo_ref: 'github:acme/search-service', repo_label: 'Search', count: 0}]}}));
+  await page.route('**/api/issues/totals', r => r.fulfill({json: {totals: {open: 300, closed: 0, all: 300}, repos: []}}));
+  await page.go('#/issues', '#is-page .isnone'); await until(async () => /300 open issues are further back/.test(await textOf(page, '#is-page')), 'says none: ' + await textOf(page, '#is-page'));
+  await page.click('#is-page [data-act="islimit"]'); await page.waitForSelector('#pk [role=option], #pk button');
+}, onIssues);
+
 /* ---------- evidence screenshots ---------- */
 async function shots(dir) {
   fs.mkdirSync(dir, {recursive: true});
@@ -1190,7 +1290,7 @@ async function shots(dir) {
     for (const k of run) {
       await reset();
       const pages = [], extra = async o => { const p = await openPage({...o, allow: [...(k.allow || []), ...((o && o.allow) || [])]}); pages.push(p); return p; };
-      const page = await extra({});
+      const page = await extra(k.page || {});
       let err = null;
       try { await k.fn(page, extra); await page.waitForTimeout(150); } catch (e) { err = e; }
       const probs = pages.flatMap(p => p.problems);
