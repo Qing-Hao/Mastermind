@@ -87,7 +87,7 @@ h1,h2,h3,p{margin:0}
 
 /* plan: rows with their own bars on one axis */
 .plan{--name:minmax(150px,240px)}
-.p-axis,.p-row{display:grid;grid-template-columns:30px var(--name) minmax(0,1fr) 44px;align-items:center;column-gap:14px}
+.p-axis,.p-row{display:grid;grid-template-columns:30px var(--name) minmax(0,1fr) 78px;align-items:center;column-gap:14px}
 .p-axis{height:28px;font-size:12px;color:var(--faint)}
 .lane{position:relative;height:100%}
 .lane .m{position:absolute;top:6px;transform:translateX(-2px)}
@@ -113,7 +113,7 @@ h1,h2,h3,p{margin:0}
 .chk input:checked::after{content:"";width:5px;height:9px;border:solid var(--on-accent);border-width:0 2px 2px 0;transform:translate(0,-1px) rotate(45deg)}
 .chk input:checked+span{color:var(--faint);text-decoration:line-through;text-decoration-color:var(--faint)}
 .note{font-size:13.5px;color:var(--warn);display:flex;gap:8px;align-items:center;padding:6px 8px}
-.ms-act{font-size:12.5px;color:var(--accent);font-weight:600;opacity:0}
+.ms-act{flex:none;font-size:12.5px;color:var(--accent);font-weight:600;opacity:0}
 .p-row:hover .ms-act,.ms-act:focus{opacity:1}
 .addline{display:flex;align-items:center;gap:10px;color:var(--faint);font-size:14.5px;padding:10px 8px;border-radius:10px;width:100%;text-align:left}
 .addline:hover{background:var(--hover);color:var(--muted)}
@@ -488,7 +488,7 @@ tr:hover .lnk.add,.lnk.add:focus{opacity:1}
 .pli{display:flex;align-items:center;gap:9px;width:100%;padding:6px 10px;border-radius:var(--rs);font-size:14px;text-align:left;color:var(--ink);text-decoration:none;min-height:32px}
 .pli:hover{background:var(--hover)}
 .pli[aria-current]{background:var(--press);font-weight:550}
-.pli > span:first-of-type{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pli > span:first-of-type{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.35}
 .pli.fold{color:var(--muted);margin-top:8px}
 .pli .n{flex:none;font-size:12px;color:var(--faint)}
 @media (max-width:900px){.side .plist{display:none}}
@@ -508,7 +508,7 @@ html[data-mode=dark] .chalflag{color:var(--warn)}
 .oc{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--muted);white-space:nowrap;font-weight:500}
 .oc i{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font:600 10px system-ui,sans-serif;font-style:normal}
 .noown{font-size:12.5px;color:var(--late);font-weight:600;white-space:nowrap}
-.sigband{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:14px;margin-top:22px}
+.sigband{display:grid;grid-template-columns:1.2fr 1.2fr 1fr;gap:14px;margin-top:22px}
 .sig{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:center;padding:16px 18px;border-radius:var(--r);text-align:left;background:var(--well)}
 .sig:hover{filter:brightness(.98)}
 .sig .big{font-size:40px;font-weight:750;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
@@ -519,15 +519,16 @@ html[data-mode=dark] .chalflag{color:var(--warn)}
 .sig.blue{background:var(--date-soft)}.sig.blue .big{color:var(--date)}
 .sig.calm .big{color:var(--ok)}
 .mtr{display:block;height:5px;border-radius:3px;background:var(--hair);margin-top:8px;overflow:hidden}.mtr i{display:block;height:100%;background:var(--accent)}
-.cols3b{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:20px;align-items:start;margin-top:26px}
+.cols3b{display:grid;grid-template-columns:1.2fr 1.2fr 1fr;gap:20px;align-items:start;margin-top:26px}
 .cols3b .col3{padding:14px 14px 8px}
 @media(max-width:1000px){.sigband,.cols3b{grid-template-columns:1fr}}
-.r1{display:grid;grid-template-columns:4px minmax(0,1fr) auto auto;gap:10px;align-items:center;width:100%;padding:8px 8px 8px 0;border-radius:8px;text-align:left;min-height:40px}
+.r1{display:grid;grid-template-columns:4px minmax(0,1fr) auto;gap:10px;align-items:start;width:100%;padding:8px 8px 8px 0;border-radius:8px;text-align:left;min-height:40px}
 .r1:hover{background:var(--hover)}
 .r1 .k{align-self:stretch;border-radius:2px;background:var(--hair)}
 .r1.late .k{background:var(--late)}.r1.warn .k{background:var(--warn)}.r1.ok .k{background:var(--ok)}.r1.blue .k{background:var(--accent)}
-.r1 .t{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14.5px}
-.r1 .t b{font-weight:550}.r1 .t .pn{color:var(--faint);margin-left:8px;font-size:13px}
+.r1 .t{min-width:0;font-size:14.5px;line-height:1.4;overflow-wrap:anywhere}
+.r1 .t b{display:block;font-weight:550}.r1 .t .pn{color:var(--faint);font-size:13px}
+.r1 .under{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;margin-top:2px}
 .rm{--label:300px}
 .rm-name .nmw{min-width:0;flex:1}
 .rm-name .l1{display:flex;align-items:center;gap:8px;min-width:0}
@@ -668,13 +669,15 @@ a{color:inherit;text-decoration:none}
 .who{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
 .who i{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:600;font-style:normal;flex:none}
 .r1 .who i{width:20px;height:20px}
-.prop dd{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.propbtn{white-space:nowrap}
-.p-row .nm .nmt{flex-wrap:nowrap;white-space:nowrap}
+/* Names are read whole, on as many lines as they need. */
+.prop dd,.propbtn{overflow-wrap:anywhere}
+.p-row .nm .nmt{flex-wrap:nowrap;align-items:flex-start}
+.p-row .nm .nmt>.chev2,.oc,.oc i{flex:none}
+.p-row .nm .nmt .ell,.pnm,.rm-name .l1 b{white-space:normal;overflow:visible;overflow-wrap:anywhere}
 .p-row .nm{min-width:0;overflow:hidden}
 .p-row .nm .nmt{min-width:0}
 .p-row .nm .nmt .ell{flex:0 1 auto}
-.dlpill{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dlpill{flex:none;white-space:nowrap}
 @media(min-width:1101px){.plan{--name:minmax(170px,300px)}}
 .dlrow .chk{flex:none}
 .p-row .nm .nmt{max-width:100%}
