@@ -216,8 +216,11 @@ function removeLater(kind, row) {
   toast(`${row.name} removed.`, () => { const one = leaving.get(key); if (one) clearTimeout(one.timer); leaving.delete(key); draw(); });
 }
 window.addEventListener('pagehide', () => { for (const {path, timer} of leaving.values()) { clearTimeout(timer); fetch(path, {method: 'DELETE', keepalive: true}); } leaving.clear(); });
+let planAsked = 0, planKept = 0;
 async function loadProject(id) {
-  const plan = await api(`/api/projects/${id}`);
+  const seq = ++planAsked, plan = await api(`/api/projects/${id}`);
+  if (seq < planKept || id !== st.pid) return plan;   // a read answered late: another project is open by now, or a newer answer is in
+  planKept = seq;
   S.planRead = plan; S.plan = prune(plan); S.planId = id; S.settings = plan.settings;
   if (!S.people.length) api('/api/people').then(p => { S.people = p; drawMentions(); }).catch(() => {});
   loadBlame(plan); loadVersions(plan);
@@ -1976,7 +1979,7 @@ function writeSprintCell(el) {
   const r = rowOf(el); if (!r) { rowGone(); return; }
   el.dataset.was = val;
   if (kind === 'task') return taskLine(r, 0, line => { const toks = line.match(REF_TOKEN) || []; return [toks.reduce((v, x) => v.replace(x, ''), val).trim(), ...toks].join(' ').trim(); }, 'Task saved.', x => { x.task = val; });
-  return kind === 'sp' ? sprintCell(r, r.points_at, r.sp_raw, val, 'SP', x => { x.sp_raw = val; }) : sprintCell(r, r.pic_at, r.pic, val, 'PIC', x => { x.pic = val; });
+  return kind === 'sp' ? sprintCell(r, r.points_at, was, val, 'SP', x => { x.sp_raw = val; }) : sprintCell(r, r.pic_at, was, val, 'PIC', x => { x.pic = val; });
 }
 const putCell = (n, r, c, expect, text) => api(`/api/sprints/${n}/cells`, {method: 'PATCH', body: {at: r.block, head: S.spage.tables.find(x => x.block === r.block).head, cells: [{r: r.row, c, expect, text}]}});
 function sprintCell(r, c, expect, text, name, draw) {
@@ -1995,9 +1998,11 @@ function taskEdit(r, edit, msg, draw = () => {}) {
 const taskLine = (r, at, change, msg, draw) => taskEdit(r, p => { if (p[at * 2] !== undefined) p[at * 2] = change(p[at * 2]); }, msg, draw);
 const lineAt = v => +v.split(':')[2];
 function writeSub(el) {
-  const at = lineAt(el.dataset.sub), was = el.dataset.was, val = oneLine(el.value).trim(); if (val === was.trim()) return;
+  const was = el.dataset.was, val = oneLine(el.value).trim(); if (val === was.trim()) return;
   if (!val) { setBox(el, was); return; }
-  const r = rowOf(el); if (!r) { rowGone(); return; }
+  /* A line is addressed by position too: somebody may have added one above it. */
+  const r = rowOf(el), near = r ? r.subtasks.filter(z => z.text === was) : [], line = near.find(z => z.line === lineAt(el.dataset.sub)) || (near.length === 1 ? near[0] : null); if (!line) { rowGone(); return; }
+  const at = line.line;
   el.dataset.was = val;
   return taskLine(r, at, line => LINE_HEAD.exec(line)[1] + val, 'Subtask saved.', x => { const z = x.subtasks.find(y => y.line === at); if (z) z.text = val; });
 }
@@ -2042,7 +2047,7 @@ function removeRow(el) {
 function statusPick(btn) {
   const r0 = rowOf(btn); if (!r0) { rowGone(); return; }
   const seen = (S.statuses || []).map(s => s.value), opts = [...new Set(['Not Started', 'Development', 'PR Review', 'Testing', 'Done', 'Blocked', ...seen])].map(v => ({v, label: v}));
-  pick(btn, {opts, cur: r0.status, free: true, ph: 'Pick, or type a status', onPick: v => { const r = rowOf(btn); if (!r) return rowGone(); if (v !== r.status) sprintCell(r, r.status_at, r.status, v, 'Status', x => { x.status = v; }); }});
+  pick(btn, {opts, cur: r0.status, free: true, ph: 'Pick, or type a status', onPick: v => { const r = rowOf(btn); if (!r) return rowGone(); if (v !== r0.status) sprintCell(r, r.status_at, r0.status, v, 'Status', x => { x.status = v; }); }});
 }
 /* ---------- the keyboard on the Sprint page ----------
  * As in the classic editor's cells: Enter on a task opens a line under it, Enter
@@ -2222,10 +2227,14 @@ document.addEventListener('change', async e => {
   if (el.matches('[data-goalbox]')) { const was = el.dataset.was; el.dataset.was = el.value; return saveGoal(el.dataset.goalbox, el.value, was); }
   if (await saveText(el)) return;
   if (el.matches('[data-pf="duration_weeks"], [data-pf="effort_points"]')) {
-    const q = phaseOf(+el.dataset.q), f = el.dataset.pf, v = +el.value;
-    if (!(v >= (f === 'duration_weeks' ? 0.2 : 0)) || v === +q[f]) { el.value = +q[f]; return; }
-    if (f === 'duration_weeks' && q.start_date) return phaseMove(q, f, v);
-    return writeField('phase', q.id, f, v, q[f], {msg: `${q.name}: ${FIELD_NAME[f].toLowerCase()} saved.`});
+    /* Judged by what the box was drawn with: the plan behind it may have moved on under the caret. */
+    const q = phaseOf(+el.dataset.q), f = el.dataset.pf, v = +el.value, was = +(el.dataset.was ?? el.defaultValue);
+    if (!q) { toast('That phase is not there any more.', null, 'bad'); return refresh(); }
+    if (!(v >= (f === 'duration_weeks' ? 0.2 : 0)) || v === was) { el.value = was; return; }
+    if (f === 'duration_weeks' && q.start_date) return phaseMove({...q, [f]: was}, f, v);
+    el.dataset.was = v;
+    await writeField('phase', q.id, f, v, was, {msg: `${q.name}: ${FIELD_NAME[f].toLowerCase()} saved.`});
+    return;
   }
   if (el.matches('[data-dl]')) { const id = +el.dataset.dl; return writeField('deliverable', id, 'done', el.checked, !el.checked, {msg: el.checked ? 'Ticked.' : 'Unticked.'}); }
   if (el.matches('[data-goaltick]')) { const per = el.dataset.goaltick; try { await api(`/api/quarter-goals/${per}`, {method: 'PUT', body: {achieved: el.checked}}); toast(el.checked ? 'Goal reached.' : 'Goal not reached.', () => api(`/api/quarter-goals/${per}`, {method: 'PUT', body: {achieved: !el.checked}})); } catch (x) { fail(x); } return refresh(); }
