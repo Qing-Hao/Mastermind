@@ -85,7 +85,8 @@ const S = {
   me: '', armed: false, people: [], projects: [], late: {groups: [], ready: []}, portfolio: null, graph: null,
   plan: null, planId: 0, blame: {}, versions: {}, mine: null, sprint: null, sprints: [],
   personRows: {}, settings: null, causesFromServer: null, loaded: false, error: '',
-  wins: [], spage: null, statuses: null, issues: null, issuesAt: 0
+  wins: null, spage: undefined,   // not read yet; `spage` null is a team with no sprint file
+  statuses: null, issues: null, issuesAt: 0
 };
 try { const m = localStorage.getItem('mm-calm-mode'); st.mode = m === 'dark' || m === 'light' ? m : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (e) {}
 
@@ -147,8 +148,14 @@ function editingNow() {
   const pk = $('#pk'); return !!(pk && pk.innerHTML);
 }
 let renderWanted = false, drawnAt = '';
+/* What a page cannot be drawn without. `S.loaded` only says that some page has
+   been read, and the next one reads other things: until they are here it says
+   Loading, never an empty answer. What is here already is drawn at once. The
+   project, Issues and the review look after their own. */
+const NEEDS = {home: () => S.portfolio, plan: () => S.portfolio && (st.pmode === 'time' || S.graph), sprint: () => S.spage !== undefined, wins: () => S.wins};
+const isRead = () => S.loaded && (!NEEDS[st.view] || !!NEEDS[st.view]());
 function render(force) {
-  const at = [S.loaded, st.view, st.pid, st.view === 'sprint' && S.spage ? S.spage.number : st.spn, st.pmode, st.shot].join();
+  const read = isRead(), at = [read, st.view, st.pid, st.view === 'sprint' && S.spage ? S.spage.number : st.spn, st.pmode, st.shot].join();
   soft = !force && at === drawnAt;
   if (!force && (pressing || liveBusy() || (!soft && editingNow()))) { renderWanted = true; return false; }
   drawnAt = at; changed = [];
@@ -157,8 +164,8 @@ function render(force) {
   clearLive();
   side();
   const v = $('#view');
-  renderWanted = !paint(v, !S.loaded ? `<div class="page"><p class="lede">${S.error ? esc(S.error) : 'Loading…'}</p></div>` : VIEWS[st.view]());
-  after[st.view] && S.loaded && after[st.view]();
+  renderWanted = !paint(v, !read ? `<div class="page"><p class="lede">${S.error ? esc(S.error) : 'Loading…'}</p></div>` : VIEWS[st.view]());
+  after[st.view] && read && after[st.view]();
   if (!(soft && mention.el && mention.el === document.activeElement)) mentionClose();
   drawMentions(); $$('#view textarea.grow').forEach(grow);
   drawBlame();
@@ -2687,7 +2694,7 @@ document.addEventListener('drop', e => { const col = e.target.closest && e.targe
  * ranked by who said it or who owns the project, and nothing else reads it.
  * A win with somebody named is recognition; one with nobody is the team's own. */
 async function loadWins() { S.wins = await api('/api/wins'); }
-const wnShown = pid => S.wins.filter(x => stays('win', x) && (!pid || x.project_id === pid));
+const wnShown = pid => (S.wins || []).filter(x => stays('win', x) && (!pid || x.project_id === pid));
 /* Examples, so nobody faces an empty box: how to begin, and how it might go on. Shown, never stored. */
 const WIN_IDEAS = {
   ours: [['We reached', 'our milestone: ten teams on the new search, two weeks early.'], ['It now takes', 'five minutes to close the month, not two hours.'], ['For the first time,', 'a whole sprint passed without an urgent support call.']],
@@ -3162,7 +3169,7 @@ async function route() {
   if (st.view === 'home') st.as = (new URLSearchParams(qs || '').get('as') || '').replace(/^@/, '');
   if (st.view === 'review') rvRoute(parts);
   close(); pkClose();
-  if (was !== st.view + ':' + st.pid + ':' + st.spn || (st.view === 'review' && !RV.data)) { window.scrollTo(0, 0); render(true); }
+  if (was !== st.view + ':' + st.pid + ':' + st.spn || (st.view === 'review' && !RV.data)) { S.error = ''; window.scrollTo(0, 0); render(true); }   // what went wrong on the page before is not this one's news
   sendHere();
   if (await load()) render(true);
 }
