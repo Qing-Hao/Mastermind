@@ -35,6 +35,7 @@ from app.markdown import (
     document_blocks,
     find_table,
     is_number,
+    same_cell,
     serialise_table,
     total_row,
     splice_blocks,
@@ -4372,6 +4373,11 @@ def apply_cells(path, body):
     )
 
 
+def changed_cells(body):
+    """The cells a write changes, without the ones it only names to be sure of its row."""
+    return [cell for cell in body.cells if not same_cell(cell.expect, cell.text)]
+
+
 def landed_cells(body, result):
     """What a cell write did, in the shape the other pages need to repeat it.
 
@@ -4379,13 +4385,17 @@ def landed_cells(body, result):
     applies any other write. `cells` rides along beside it for the pages that do
     have something open there: knowing *which* cells moved is what lets one of
     them take these without giving up the cell its own caret is in.
+
+    Only the cells that changed. A write may name others with the text they
+    already have, to be sure of its row; telling a page about one of those would
+    write it over what somebody there is typing in it.
     """
     at = result["at"]
     return {
         "at": at,
         "expect": [result["was"]],
         "blocks": result["blocks"][at:at + 1],
-        "cells": [cell.model_dump() for cell in body.cells],
+        "cells": [cell.model_dump() for cell in changed_cells(body)],
     }
 
 
@@ -4397,7 +4407,7 @@ def write_sprint_cells(request: Request, number: int, body: CellWrite):
     snapshot = snapshot_sprint_file(path, author)
     result = apply_cells(path, body)
     db.log_sprint_edit(os.path.basename(path), author,
-                       f"wrote {len(body.cells)} cell(s)", snapshot)
+                       f"wrote {len(changed_cells(body))} cell(s)", snapshot)
     announce_sprint(number, result["mtime"], landed_cells(body, result))
     return result
 

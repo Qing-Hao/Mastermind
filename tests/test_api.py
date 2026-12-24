@@ -3457,6 +3457,24 @@ def test_a_cell_write_announces_the_splice_and_the_cells_it_wrote(client, cell_f
     assert splice["cells"] == [{"r": 0, "c": 1, "expect": "10", "text": "12"}]
 
 
+def test_a_cell_named_only_to_be_sure_of_its_row_guards_and_is_not_announced(client, cell_file):
+    """The row's other cells go along unchanged, so a blank cell cannot match on
+    the wrong row. Announcing one would write it over what somebody is typing there."""
+    with client.websocket_connect("/ws") as socket:
+        assert client.patch("/api/sprints/1/cells", json=cells(
+            CAPACITY_AT, CAPACITY_HEAD,
+            [capacity_cell(0, 1, "10", "12"), capacity_cell(0, 0, "@qh", "@qh")])).status_code == 200
+        message = next_change(socket)
+    assert message["splice"]["cells"] == [{"r": 0, "c": 1, "expect": "10", "text": "12"}]
+    assert db.list_sprint_edits("01.md")[0]["summary"] == "wrote 1 cell(s)"
+
+    before = file_text(cell_file)
+    refused = client.patch("/api/sprints/1/cells", json=cells(
+        CAPACITY_AT, CAPACITY_HEAD,
+        [capacity_cell(0, 1, "12", "9"), capacity_cell(0, 0, "@sam", "@sam")]))
+    assert refused.status_code == 409 and file_text(cell_file) == before
+
+
 # A Total row is recalculated by the server on every write that serialises its
 # table, so two people changing two SP cells never meet on the Total cell.
 
