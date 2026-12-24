@@ -142,9 +142,49 @@ c('P5', 'set kind to a new word', async page => {
 });
 c('P6', 'edit the goal', async page => {
   await page.go(`#/project/${P().search}`);
-  await page.click('.goal'); await page.keyboard.press('Control+End'); await page.keyboard.type(' Under a second.');
+  await page.click('[data-goalbox="earlier"]'); await page.keyboard.press('Control+End'); await page.keyboard.type(' Under a second.');
   await page.click('.crumb');
   await until(async () => (await proj(P().search)).project.goal === 'Teams find a document in one query. Under a second.', 'goal not saved');
+});
+const goalOf = async id => (await proj(id)).project.goal;
+const box = k => `[data-goalbox="${k}"]`;
+c('G1', 'the goal is one box per template heading, written back as one goal, and Undo', async page => {
+  await api('PUT', '/api/settings', {project_template: '## Goal\nWhy does this exist?\n\n## Objective\nWhat is different after?\n\n## Problem statement\nWhat hurts today?\n'});
+  await page.go(`#/project/${P().tokens}`);
+  eq(await page.$$eval('.goalbox .gl', els => els.map(e => e.textContent.trim())), ['Goal', 'Objective', 'Problem statement'], 'boxes');
+  eq(await page.getAttribute(box('problem-statement'), 'placeholder'), 'What hurts today?', 'hint');
+  /* Tabbing from box to box is several saves in a row, none refusing the next. */
+  await page.click(box('goal')); await page.keyboard.type('One set of tokens.'); await page.keyboard.press('Tab');
+  await page.keyboard.type('Two kits become one.'); await page.keyboard.press('Tab');
+  await page.keyboard.type('Every team picks its own grey.\nNobody knows which is right.'); await page.click('.crumb');
+  const want = '## Goal\nOne set of tokens.\n\n## Objective\nTwo kits become one.\n\n## Problem statement\nEvery team picks its own grey.\nNobody knows which is right.';
+  await until(async () => await goalOf(P().tokens) === want, 'not saved: ' + JSON.stringify(await goalOf(P().tokens)));
+  await undo(page); await until(async () => await goalOf(P().tokens) === want.split('\n\n## Problem')[0], 'undo took back more than the last box');
+});
+c('G2', 'a goal from before the template keeps its words, and moves into a box when somebody says so', async page => {
+  await api('PUT', `/api/projects/${P().search}`, {goal: 'Find it in one query.\n\n## Goal\nKept.\n\n## Risks\nThe vendor.'});
+  await page.go(`#/project/${P().search}`);
+  eq(await page.$$eval('.goalbox textarea', els => els.map(e => [e.dataset.goalbox, e.value])), [['earlier', 'Find it in one query.'], ['goal', 'Kept.'], ['objective', ''], ['success-criteria', ''], ['risks', 'The vendor.']], 'boxes');
+  await page.click('[data-act="goalmove"][data-from="earlier"][data-to="goal"]');
+  await until(async () => await goalOf(P().search) === '## Goal\nKept.\n\nFind it in one query.\n\n## Risks\nThe vendor.', 'not moved, or something else changed');
+});
+c('G3', 'a new project starts with an empty goal, not the hints; one already stored with them reads as empty', async page => {
+  await page.go('#/plan'); await page.fill('#new-idea', 'Fresh idea'); await page.keyboard.press('Enter');
+  const made = await until(async () => (await GET('/api/projects')).find(p => p.name === 'Fresh idea'), 'not made'); eq(made.goal, '', 'stored goal');
+  await api('PUT', `/api/projects/${made.id}`, {goal: (await proj(made.id)).settings.project_template});
+  await page.go(`#/project/${made.id}`); eq(await page.$$eval('.goalbox textarea', els => els.map(e => e.value)), ['', '', ''], 'hints drawn as answers');
+});
+c('G4', 'two people in one goal: a box they did not touch is kept, the same box is never written over, and what was typed stays', async (page, extra) => {
+  const put = goal => api('PUT', `/api/projects/${P().search}`, {goal});
+  await put('## Goal\nOurs.'); await page.go(`#/project/${P().search}`);
+  await page.click(box('objective')); await page.keyboard.type('Mine.');
+  await put('## Goal\nTheirs.'); await page.waitForTimeout(500); await page.click('.crumb');
+  await until(async () => await goalOf(P().search) === '## Goal\nTheirs.\n\n## Objective\nMine.', 'the other box was lost: ' + JSON.stringify(await goalOf(P().search)));
+  await page.waitForTimeout(400); await page.click(box('goal')); await page.keyboard.press('Control+A'); await page.keyboard.type('Typed over.');
+  await put('## Goal\nTheirs again.\n\n## Objective\nMine.'); await page.waitForTimeout(500); await page.click('.crumb');
+  await page.waitForSelector('.gnote'); eq(await goalOf(P().search), '## Goal\nTheirs again.\n\n## Objective\nMine.', 'written over');
+  eq(await page.inputValue(box('goal')), 'Typed over.', 'what was typed'); ok(/Theirs again\./.test(await textOf(page, '.gnote')), 'does not show theirs');
+  await page.click('[data-act="goalmine"]'); await until(async () => /^## Goal\nTyped over\./.test(await goalOf(P().search)), 'Save mine did nothing'); await page.waitForSelector('.gnote', {state: 'detached'});
 });
 c('P7', 'edit notes', async page => {
   await page.go(`#/project/${P().search}`);
@@ -462,7 +502,7 @@ c('FOCUS', 'type in several fields quickly, with live refreshes landing, and eve
   await page.go(`#/project/${P().search}`);
   await page.click(`[data-tw="${Q().index}"]`);
   await page.click('h1.title'); await page.keyboard.press('End'); await page.keyboard.type(' A');
-  await page.click('.goal'); await page.keyboard.press('Control+End'); await page.keyboard.type(' B');
+  await page.click('[data-goalbox="earlier"]'); await page.keyboard.press('Control+End'); await page.keyboard.type(' B');
   await api('PUT', `/api/projects/${P().tokens}`, {notes: 'poke 1'});           // somebody else's write: a live refresh
   await page.click('textarea.notes'); await page.keyboard.press('Control+End'); await page.keyboard.type(' C');
   await page.click(`[data-pf="name"][data-q="${Q().index}"]`); await page.keyboard.press('End'); await page.keyboard.type(' D');
