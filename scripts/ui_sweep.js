@@ -891,25 +891,58 @@ async function keepFile(n, fn) {
   const before = (await GET(`/api/sprints/${n}`)).text;
   try { await fn(); } finally { const now = await GET(`/api/sprints/${n}`); if (now.text !== before) await api('PUT', `/api/sprints/${n}`, {text: before, mtime: now.mtime}); }
 }
-c('SPR1', 'add row asks which deliverable first: soonest phase end first, extra work last', async page => {
-  await keepFile(IDS.next_sprint, async () => {
-    await page.go(`#/sprint/${IDS.next_sprint}`, '.spt');
-    await page.click('[data-act="sradd"]'); await page.waitForSelector('#pk .linkpick');
-    const opts = await page.$$eval('#pk .ddl button', bs => bs.map(b => b.textContent.replace(/\s+/g, ' ').trim()));
-    const ids = opts.map(t => (/^D-(\d+)/.exec(t) || [])[1]).filter(Boolean).map(Number);
-    eq(ids, [D().backfill, D().spacing, D().typescale, D().golden], 'picker order');
-    ok(/Type scale.*not planned/.test(opts[2]) && !/not planned/.test(opts[1]), 'due note: ' + opts[2]);
-    ok(/No deliverable, it's extra work/.test(opts[opts.length - 1]), 'extra is not last');
-    await page.click('#pk .ddl button >> nth=2');
-    await until(async () => (await spPage(IDS.next_sprint)).rows.some(r => r.ref === D().typescale && r.task === 'Type scale' && r.status === 'Not Started'), 'linked row not written');
-    await page.waitForFunction(() => document.activeElement && document.activeElement.matches('[data-sc$=":task"]'));
-    await page.click('[data-act="sradd"]'); await page.waitForSelector('#pk .linkpick');
-    await page.click('#pk .ddl button >> text=No deliverable');
-    await page.waitForFunction(() => document.activeElement && document.activeElement.value === 'New task');
-    await page.keyboard.type('Write release notes'); await page.keyboard.press('Enter');
-    await until(async () => { const r = (await spPage(IDS.next_sprint)).rows.find(x => x.task === 'Write release notes'); return r && !r.linked && r.ref === null; }, 'extra row not named');
+c('SPR1', 'add row: a blank row at once, no question first; written once it has a name, nothing left behind if not', async page => {
+  const n = IDS.next_sprint, K = k => page.keyboard.press(k), T = t => page.keyboard.type(t), text = async () => (await GET(`/api/sprints/${n}`)).text, find = async t => (await spPage(n)).rows.find(r => r.task === t);
+  await keepFile(n, async () => {
+    const before = await text(); await page.go(`#/sprint/${n}`, '.spt');
+    await page.click('[data-act="sradd"]'); ok(!(await page.$('#pk .dd')), 'a picker opened'); eq(await focused(page), 'new', 'the caret is not in the new row');
+    eq(await page.inputValue('[data-newrow]'), '', 'the new row has filler text');
+    /* Left empty by each way out: the file has not heard of it. */
+    await page.click('.dates'); await page.waitForFunction(() => !document.querySelector('[data-newrow]')); await page.click('[data-act="sradd"]'); await K('Escape'); eq(await focused(page), 'sradd', 'after Escape');
+    await K('Enter'); eq(await focused(page), 'new', 'Add row by key'); await K('Enter'); await page.waitForTimeout(200); eq(await text(), before, 'an empty row was written');
+    /* Two in a row, by the button: pressing it while the first is being typed loses neither. */
+    await page.click('[data-act="sradd"]'); await T('Write release notes');
+    const b = await (await page.$('[data-act="sradd"]')).boundingBox(); await page.mouse.move(b.x + 9, b.y + 9); await page.mouse.down(); await page.waitForTimeout(150); await page.mouse.up();
+    eq(await focused(page), 'new', 'the second Add row was lost'); eq(await page.inputValue('[data-newrow]'), '', 'the second row is not blank'); await T('Book the demo room');
+    /* On to its other cells without waiting. */
+    await K('Tab'); eq(await focused(page), 'pic', 'Tab from a new task'); await T('@ri'); await page.waitForSelector('#mention'); await K('Enter'); await K('Enter'); eq(await focused(page), 'sp', 'Enter on PIC'); await T('2'); await K('Enter');
+    await until(async () => { const a = await find('Write release notes'), z = await find('Book the demo room'); return a && z && a.row === z.row - 1 && !a.linked && a.ref === null && a.status === 'Not Started' && z.pic === '@riley' && z.sp_raw === '2'; }, 'the rows are not in the file as typed');
+    await page.click('.dates'); await page.reload(); await page.waitForSelector('tr:has([data-was="Book the demo room"])');
     ok(/extra/.test(await textOf(page, `tr:has([data-was="Write release notes"])`)), 'extra row has no grey tag');
     ok(!(await page.$('tr:has([data-was="Write release notes"]) .late, tr:has([data-was="Write release notes"]) .px.late')), 'extra row drawn red');
+  });
+});
+c('SPR16', 'two people add a row at the same moment: both rows are there, and a subtask typed straight on follows its own', async page => {
+  const n = IDS.next_sprint;
+  await keepFile(n, async () => {
+    await page.go(`#/sprint/${n}`, '.spt'); let k = 0;
+    /* Theirs goes in after the page has read where there is room and before it writes there. */
+    await page.route('**/api/sprints/*/{cells,blocks}', async r => { if (!k++) { const f = await GET(`/api/sprints/${n}`); await api('PUT', `/api/sprints/${n}`, {text: f.text.replace('| **Total** |', '| Theirs | | | | | Not Started | | |\n| **Total** |'), mtime: f.mtime}); } await r.continue(); });
+    await page.click('[data-act="sradd"]'); await page.keyboard.type('Mine'); await page.keyboard.press('Enter'); eq(await focused(page), 'draft', 'Enter on a new task'); await page.keyboard.type('My line'); await page.click('.dates');
+    await until(async () => { const rows = (await spPage(n)).rows, of = x => rows.find(r => r.task === x); return of('Mine') && of('Theirs') && of('Mine').subtasks.map(z => z.text).join() === 'My line' && !of('Theirs').subtasks.length; }, 'a row or the subtask is missing, or on the wrong row');
+    await page.unrouteAll({behavior: 'ignoreErrors'});
+  });
+}, {allow: [/status of 409/, /^409 /]});
+c('SPR20', 'a row whose save fails while the next one is open is still there to try again', async page => {
+  const n = IDS.next_sprint, names = async () => (await spPage(n)).rows.map(r => r.task);
+  await keepFile(n, async () => {
+    await page.go(`#/sprint/${n}`, '.spt'); let k = 0; await page.route('**/api/sprints/*/{cells,blocks}', r => k++ ? r.continue() : r.fulfill({status: 500, json: {detail: 'Disk is full.'}}));
+    await page.click('[data-act="sradd"]'); await page.keyboard.type('First task'); await page.click('[data-act="sradd"]'); await page.keyboard.type('Second task'); await page.waitForTimeout(500); await page.click('.dates');
+    await until(async () => (await names()).includes('Second task'), 'the second was not saved'); ok(!(await names()).includes('First task'), 'the first save did not fail');
+    ok(/Not saved: .First task/.test(await textOf(page, '.sptab .gnote')), 'the first is nowhere'); await page.click('[data-act="srretry"]');
+    await until(async () => (await names()).includes('First task'), 'Try again did nothing'); await until(async () => !(await page.$('.sptab .gnote')), 'still said to be unsaved');
+    await page.unrouteAll({behavior: 'ignoreErrors'});
+  });
+}, {allow: [/500/]});
+c('SPR21', 'a name typed into one of several unnamed rows goes to that row, though one above it went', async page => {
+  const n = IDS.next_sprint;
+  await keepFile(n, async () => {
+    const f = await GET(`/api/sprints/${n}`), row = (pic, sp) => `|  | ${pic} |  | ${sp} |  | Not Started |  |  |\n`;
+    await api('PUT', `/api/sprints/${n}`, {text: f.text.replace('| **Total** |', `${row('@sam', 3)}${row('@riley', 5)}| **Total** |`), mtime: f.mtime});
+    await page.go(`#/sprint/${n}`, '.spt'); const mine = 'tr:has([data-sc$=":pic"][data-was="@sam"]) [data-sc$=":task"][data-was=""]'; await page.click(mine); await page.keyboard.type('Named by sam');
+    const g = await GET(`/api/sprints/${n}`); await api('PUT', `/api/sprints/${n}`, {text: g.text.split('\n').filter(l => !l.startsWith('| Upgrade CI runners')).join('\n'), mtime: g.mtime});
+    await page.waitForTimeout(600); await page.click('.dates');
+    const found = await until(async () => (await spPage(n)).rows.find(r => r.task === 'Named by sam'), 'the name was not written'); eq([found.pic, found.sp_raw], ['@sam', '3'], 'the name went to another row');
   });
 });
 c('SPR2', 'due soon while planning: the unplanned deliverable, and + Add row writes a linked row', async page => {
@@ -950,7 +983,6 @@ c('SPR7', 'subtasks: drawn under the task, one line written at a time, the rest 
     const before = await raw();
     await page.go(`#/sprint/${n}`, '.sub');
     eq(await page.$$eval('[data-sub]', els => els.map(e => e.value)), ['Move the cache', 'New image'], 'subtasks drawn');
-    eq(await page.$$eval('[data-sc$=":task"]', els => els.filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.value)), [], 'task names cut off');
     ok(!/<br/.test(await page.inputValue('[data-was="Upgrade CI runners"]')), 'raw markup in the task box');
     /* Two lines of one cell, one straight after the other: neither write loses the other's. */
     await page.fill('[data-was="Upgrade CI runners"]', 'Upgrade CI'); await page.fill('[data-was="Move the cache"]', 'Move both caches'); await page.keyboard.press('Tab');
@@ -995,7 +1027,7 @@ c('SPR11', 'a read answered late does not get the next edit refused', async page
     await page.unrouteAll({behavior: 'ignoreErrors'});
   });
 });
-const focused = page => page.evaluate(() => { const a = document.activeElement; return a ? a.dataset.draft !== undefined ? 'draft' : (a.dataset.sc || '').split(':')[3] || (a.dataset.sub ? 'sub' : a.dataset.act || a.className) : ''; });
+const focused = page => page.evaluate(() => { const a = document.activeElement; return a ? a.dataset.newrow !== undefined ? 'new' : a.dataset.draft !== undefined ? 'draft' : (a.dataset.sc || '').split(':')[3] || (a.dataset.sub ? 'sub' : a.dataset.act || a.className) : ''; });
 c('SPR12', 'a sprint planned from the keyboard alone: tasks, subtasks, PIC, SP, status', async page => {
   const n = IDS.next_sprint, K = k => page.keyboard.press(k), T = t => page.keyboard.type(t);
   const row = async name => (await spPage(n)).rows.find(r => r.task === name);
@@ -1006,12 +1038,11 @@ c('SPR12', 'a sprint planned from the keyboard alone: tasks, subtasks, PIC, SP, 
     await T('Pull the numbers'); await K('Enter'); await T('Compare them'); await K('Enter'); await T('Write it up'); await K('Enter'); await K('Enter');
     eq(await focused(page), 'pic', 'Enter on an empty subtask'); await K('Enter'); eq(await focused(page), 'sp', 'Enter on PIC'); await T('8'); await K('Enter'); eq(await focused(page), 'srstatus', 'Enter on SP');
     await until(async () => { const r = await row('Verify counts'); return r.subtasks.map(z => z.text).join() === 'Pull the numbers,Compare them,Write it up' && r.subtasks.every(z => z.done === false && z.depth === 1) && r.sp_raw === '8' && r.ref === D().backfill; }, 'subtasks or SP not written');
-    /* Shift+Enter: the same deliverable leads, so Enter takes it. */
-    await page.focus('[data-was="Verify counts"]'); await K('Shift+Enter'); await page.waitForSelector('#pk .linkpick');
-    ok(new RegExp(`^D-${D().backfill}(?!\\d)`).test((await textOf(page, '#pk .ddl button')).trim()), 'the row it came from does not lead'); await K('Enter');
-    await page.waitForFunction(() => document.activeElement && document.activeElement.value === 'Backfill job'); await T('Publish the counts'); await K('Enter'); await T('Tell the team');
-    await K('Shift+Enter'); await page.waitForSelector('#pk .linkpick'); await K('Escape');
-    await until(async () => { const r = await row('Publish the counts'); return r && r.ref === D().backfill && r.subtasks.length === 1 && r.subtasks[0].text === 'Tell the team'; }, 'the second task or its subtask is missing');
+    /* Shift+Enter: a blank row at once, whatever the row it came from serves. */
+    await page.focus('[data-was="Verify counts"]'); await K('Shift+Enter'); eq(await focused(page), 'new', 'Shift+Enter on a linked task'); ok(!(await page.$('#pk .dd')), 'a picker opened');
+    await T('Publish the counts'); await K('Enter'); eq(await focused(page), 'draft', 'Enter on a new task'); await T('Tell the team');
+    await K('Shift+Enter'); eq(await focused(page), 'new', 'Shift+Enter on a subtask'); await T('Close the ticket'); await K('Shift+Enter'); await K('Escape');
+    await until(async () => { const r = await row('Publish the counts'), z = await row('Close the ticket'); return r && z && !r.linked && !z.linked && r.subtasks.length === 1 && r.subtasks[0].text === 'Tell the team'; }, 'a task or its subtask is missing');
     /* An abandoned subtask leaves nothing in the file. */
     const before = (await GET(`/api/sprints/${n}`)).text; await page.focus('[data-was="Golden set review"]'); await K('Enter'); await K('Escape'); await K('Enter'); await K('Tab'); await page.waitForTimeout(250);
     eq((await GET(`/api/sprints/${n}`)).text, before, 'an empty subtask was written'); ok(!(await page.$('[data-draft]')), 'the empty line stayed');
@@ -1035,18 +1066,31 @@ c('SPR15', 'the tag in front of a task links it, changes the link, or makes it e
   await keepFile(n, async () => {
     const f = await GET(`/api/sprints/${n}`);
     await api('PUT', `/api/sprints/${n}`, {text: f.text.replace('Upgrade CI runners', 'Upgrade CI runners<br>  ☐ Move the cache').replace('| Fix flaky login test | @sam |  | 1 | LOW | Done | |', `| Fix flaky login test | @sam |  | 1 | LOW | Done | D-${D().golden} |`), mtime: f.mtime});
-    const was = (await row()).task_raw;
+    const was = (await row()).task_raw, names = () => page.$$eval('#pk .ddl button', bs => bs.map(b => (b.querySelector('.back') ? 'All projects' : [...b.querySelector('.pkn').childNodes].find(x => x.nodeType === 3).textContent)));
     await page.go(`#/sprint/${n}`, '.spt.rows');
     await page.click(tag); await page.waitForSelector('#pk .linkpick'); ok(!/extra work/.test(await textOf(page, '#pk .ddl')), 'an extra row is offered extra');
+    eq(await names(), ['Search revamp', 'Design tokens'], 'projects first, soonest phase end first');
+    await page.click('#pk .ddl button:has-text("Search revamp")'); eq(await names(), ['All projects', 'Backfill job', 'Golden query set'], 'inside a project');
+    eq(await page.$$eval('#pk .ddg', gs => gs.map(g => g.firstChild.textContent)), ['Index rebuild', 'Relevance harness'], 'grouped by phase'); ok(/phase ended \d+ days ago/.test(await textOf(page, '#pk .ddg')), 'no due note');
     await page.click('#pk .ddl button:has-text("Golden query set")');
     await until(async () => (await row()).ref === D().golden, 'not linked');
     eq((await row()).task_raw, was.replace('Upgrade CI runners', `Upgrade CI runners [#D-${D().golden}]`), 'more than the link changed');
     await page.waitForSelector('tr.grp:has-text("Search revamp") ~ tr:has([data-was="Upgrade CI runners"]) button.dchip');
-    await page.click(tag); await page.click('#pk .ddl button:has-text("Type scale")');
+    /* Linked: it opens on that project, with the way out of it on top and extra work above all; typing looks everywhere. */
+    await page.click(tag); eq(await names(), ["No deliverable, it's extra work", 'All projects', 'Backfill job', 'Golden query set'], 'opened on its own project');
+    ok(/Golden/.test(await textOf(page, '#pk [aria-selected=true]')), 'the present link is not marked');
+    await page.keyboard.press('Backspace'); ok(/Design tokens/.test((await names()).join()), 'no way back to the projects');
+    await page.keyboard.type('scale'); eq(await names(), ['Type scale'], 'the filter does not look across projects'); ok(/Design tokens · Token audit/.test(await textOf(page, '#pk .ddl')) && /not planned/.test(await textOf(page, '#pk .ddl')), 'no project or due note on a hit');
+    await page.keyboard.press('Enter');
     await until(async () => { const r = await row(); return r.ref === D().typescale && r.refs.length === 1; }, 'the old link stayed, or the new one is missing');
     await page.waitForSelector('tr.grp:has-text("Design tokens")');
     await page.click(tag); await page.click('#pk .ddl button:has-text("No deliverable")');
     await until(async () => (await row()).task_raw === was, 'unlinking did not give back what was there');
+    /* The keyboard alone: into a project, down, and take it. */
+    await until(async () => await page.$(tag + '.xtag'), 'not drawn as extra'); await page.focus(tag); for (const k of ['Enter', 'ArrowDown', 'ArrowRight']) await page.keyboard.press(k); eq(await names(), ['All projects', 'Spacing inventory', 'Type scale'], 'by key into Design tokens');
+    await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await until(async () => (await row()).ref === D().typescale, 'not linked by key'); await until(async () => /linked to/.test(await textOf(page, '.toast')), 'no toast');
+    await page.click('.toast button'); await until(async () => (await row()).task_raw === was, 'Undo did not unlink'); await page.waitForSelector(tag + '.xtag'); await page.click(tag); await page.keyboard.type('type sc'); await page.keyboard.press('Enter'); await until(async () => (await row()).ref === D().typescale, 'not linked again');
+    await page.waitForSelector('tr.grp:has-text("Design tokens")'); await page.click(tag); await page.click('#pk .ddl button:has-text("No deliverable")'); await until(async () => (await row()).ref === null, 'not unlinked'); await until(async () => /extra work now/.test(await textOf(page, '.toast')), 'no toast');
     await page.click('.toast button'); await until(async () => (await row()).ref === D().typescale, 'Undo did not link it again');
     ok(!(await page.$('tr:has([data-was="Fix flaky login test"]) [data-act="srlink"]')) && await page.$('tr:has([data-was="Fix flaky login test"]) span.dchip'), 'a link in another column is offered here');
   });
@@ -1074,17 +1118,83 @@ c('SPR13', 'remove a task or a subtask, by key or by button, each with Undo; the
     /* The last row of a table can go too, and the table still takes a new one. */
     for (const x of await names()) { await page.click(`tr:has([data-was="${x}"]) [data-act="srrm"]`); await until(async () => !(await names()).includes(x), x + ' not removed'); await page.waitForFunction(() => !document.querySelector('#view').inert); }
     ok(/Nothing here yet/.test(await textOf(page, '.sptab[data-sec]')), 'the section is not drawn empty');
-    await page.click('[data-act="sradd"]'); await page.click('#pk .ddl button >> text=No deliverable'); await until(async () => (await names()).join() === 'New task', 'cannot add to an emptied table');
+    await page.click('[data-act="sradd"]'); await page.keyboard.type('Start again'); await K('Tab'); await until(async () => (await names()).join() === 'Start again', 'cannot add to an emptied table');
     ok(text.split('\n').length - (await GET(`/api/sprints/${n}`)).text.split('\n').length <= all.length, 'more than the rows went');
   });
 });
 c('SPR8', 'unplanned work can be added during the sprint, in its own section', async page => {
   await keepFile(IDS.sprint, async () => {
     await page.go(`#/sprint/${IDS.sprint}`, '.sigband');
-    await page.click('.sptab[data-sec]:has(h2:has-text("Unplanned")) [data-act="sradd"]'); await page.click('#pk .ddl button >> text=No deliverable');
-    await page.waitForFunction(() => document.activeElement && document.activeElement.value === 'New task');
-    await page.keyboard.type('Customer outage'); await page.keyboard.press('Enter');
+    await page.click('.sptab[data-sec]:has(h2:has-text("Unplanned")) [data-act="sradd"]'); eq(await focused(page), 'new', 'the caret is not in the new row');
+    await page.keyboard.type('Customer outage'); await page.click('.dates');
     await until(async () => { const P = await spPage(IDS.sprint), s = P.sections[2]; return s.extra.length === 1 && P.rows[s.extra[0]].task === 'Customer outage'; }, 'not in the unplanned table');
+  });
+});
+c('SPR17', 'people are tagged: names offered in the PIC cell and at an @ in a task, shares left as written', async page => {
+  const n = IDS.next_sprint, K = k => page.keyboard.press(k), T = t => page.keyboard.type(t), row = async t => (await spPage(n)).rows.find(r => r.task.startsWith(t)), box = t => `tr:has([data-was^="${t}"]) [data-sc$=":pic"]`, open = () => page.$('#mention');
+  await keepFile(n, async () => {
+    const f = await GET(`/api/sprints/${n}`); await api('PUT', `/api/sprints/${n}`, {text: f.text.replace('| Upgrade CI runners | @riley |', '| Upgrade CI runners |  |'), mtime: f.mtime});
+    await page.go(`#/sprint/${n}`, '.spt.rows'); await until(async () => (await page.$$('.cw mark')).length === 3, 'names are not marked');
+    /* Empty: everybody is offered, and the keys still belong to the cell until one is chosen. */
+    await page.click(box('Upgrade')); await page.waitForSelector('#mention'); eq(await page.$$eval('#mention button', bs => bs.length), 4, 'the directory');
+    await K('Enter'); eq(await focused(page), 'sp', 'Enter on an offer nobody chose from'); ok(!(await open()), 'the list stayed open'); await K('Shift+Tab'); await page.waitForSelector('#mention');
+    await K('ArrowDown'); await K('Enter'); eq(await page.inputValue(box('Upgrade')), '@avery ', 'picked from the empty cell');
+    /* A share, then a second person without an @, who is offered without the first. */
+    await T('60%'); ok(!(await open()), 'a list over a share'); await T(' j'); await page.waitForSelector('#mention'); await K('Tab'); eq(await focused(page), 'pic', 'Tab left the cell instead of picking'); await T('40%');
+    eq(await page.inputValue(box('Upgrade')), '@avery 60% @jordan 40%', 'text'); await K('Enter'); eq(await focused(page), 'sp', 'Enter with the list shut');
+    await until(async () => (await row('Upgrade')).pic === '@avery 60% @jordan 40%', 'not saved as typed');
+    ok((await GET('/api/mine?handle=jordan')).rows.some(r => /Upgrade CI/.test(r.task)), 'the row is not on jordan\'s list');
+    /* Shares that do not add up are said, and not when they do. */
+    await page.click('.dates'); ok(!(await page.$('.picw')), 'a good split is flagged');
+    await page.fill(box('Upgrade'), '@avery 60% @jordan 30%'); await page.click('.dates'); await until(async () => /90%, not 100%/.test(await textOf(page, 'tr:has([data-was^="Upgrade"]) .picw')), 'a bad split is not flagged');
+    /* In a task and in a subtask, at an @ and only there. Escape shuts the list and keeps the edit. */
+    await page.click('[data-was="Fix flaky login test"]'); await K('End'); await T(' sam'); ok(!(await open()), 'a list without an @'); await T(' @ri'); await page.waitForSelector('#mention'); await K('Escape'); ok(!(await open()), 'Escape did not shut the list'); eq(await focused(page), 'task', 'Escape left the box');
+    await T('l'); await page.waitForSelector('#mention'); await K('Enter'); eq(await focused(page), 'task', 'Enter did more than pick'); await K('Enter'); eq(await focused(page), 'draft', 'the next Enter'); await T('Ask @sa'); await page.waitForSelector('#mention'); await page.click('#mention button'); await K('Enter'); await K('Escape');
+    await until(async () => { const r = await row('Fix flaky'); return r.task === 'Fix flaky login test sam @riley' && r.subtasks.map(z => z.text).join() === 'Ask @sam'; }, 'names in a task or subtask not saved');
+  });
+});
+c('SPR18', 'a long task is all there: wrapped at every width, one line of the file, the arrows go through its lines first', async page => {
+  const n = IDS.next_sprint, K = k => page.keyboard.press(k), long = 'Verify that the document counts in the rebuilt index match the source system for every connector, including the archived spaces that the vendor export leaves out by default', sub = 'Move the build cache to the new volume and check that a cold build still finishes inside the ten minutes we promised the team in March';
+  await keepFile(n, async () => {
+    const f = await GET(`/api/sprints/${n}`); await api('PUT', `/api/sprints/${n}`, {text: f.text.replace('Upgrade CI runners |', `${long}<br>  ☐ ${sub} |`).replace('| @riley |', '| @riley 50% @sam 30% @avery 20% |'), mtime: f.mtime});
+    for (const width of [1000, 1100, 1200, 1300, 1360, 1600]) for (const mode of ['planning', 'during']) {
+      await page.setViewportSize({width, height: 960}); await page.go(`#/sprint/${n}?mode=${mode}`, '.spt.rows');
+      eq(await page.$$eval('.spt.rows .scell', els => els.filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map(e => e.value)), [], `cut off at ${width}`);
+      ok(await page.$eval(`[data-was="${long}"]`, e => e.clientHeight > 50 && e.clientWidth > 200), `the long task is not wrapped, or a ribbon, at ${width}`);
+      ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.spt.rows')].every(t => t.scrollWidth <= t.parentNode.clientWidth)), `the page scrolls sideways at ${width}`);
+    }
+    await page.setViewportSize({width: 1360, height: 960}); const box = `[data-was="${long}"]`, at = () => page.evaluate(() => document.activeElement.dataset.was);
+    await page.focus('[data-was="Golden set review"]'); await K('ArrowDown'); eq(await at(), long, 'down into it'); await K('ArrowDown'); eq(await at(), long, 'left from the first of its lines');
+    for (let i = 0; i < 12 && await at() === long; i++) await K('ArrowDown'); eq(await at(), sub, 'down out of its last line'); await K('ArrowUp'); eq(await at(), long, 'back up'); await K('ArrowUp'); eq(await at(), long, 'up left from the last of its lines');
+    /* Grows with the typing, and what is pasted comes in as one line. */
+    const tall = await page.$eval(box, e => e.clientHeight); await K('Control+End');
+    await page.evaluate(() => { const d = new DataTransfer(); d.setData('text/plain', ' and then\n  report\r\nwhat is missing, connector by connector, to the vendor'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true, cancelable: true})); });
+    ok(await page.$eval(box, (e, tall) => e.clientHeight > tall && e.scrollHeight <= e.clientHeight + 1 && !/\n/.test(e.value), tall), 'it did not grow, or took a line break'); await page.click('.dates');
+    await until(async () => (await spPage(n)).rows.some(r => r.task === long + 'and then report what is missing, connector by connector, to the vendor' && r.subtasks.length === 1), 'the pasted text was not saved as one line');
+  });
+});
+c('SPR19', 'a Total row: the file says what it sums, it follows the typing, is no task, and can be taken away and added', async page => {
+  const n = IDS.next_sprint, K = k => page.keyboard.press(k), text = async () => (await GET(`/api/sprints/${n}`)).text, tot = '.tot td.n', names = async () => (await spPage(n)).rows.map(r => r.task), last = async () => (await text()).split('\n').filter(l => /Total\*{0,2} *\|/.test(l))[0].split('|').map(x => x.trim());
+  await keepFile(n, async () => {
+    const all = await names(); await page.go(`#/sprint/${n}`, '.tot');
+    eq((await page.$$('.tot')).length, 1, 'one table has tasks and a Total'); ok(/Σ 10/.test(await textOf(page, tot)), 'sum: ' + await textOf(page, tot)); ok(/^10 SP in this sprint/.test(await textOf(page, '.lleg')), 'the whole sprint');
+    ok(!(await page.$('.tot [data-act="srlink"], .tot [data-act="srrm"], .tot textarea, .tot input')) && !all.includes('Total'), 'the Total is drawn as a task'); eq((await textOf(page, '.sptab[data-sec] .cnt')), '4', 'the Total is counted');
+    /* As it is typed, before any save; what is not a plain number is left out and said so. */
+    const sp = 'tr:has([data-was="Upgrade CI runners"]) [data-sc$=":sp"]'; await page.fill(sp, '6.5'); ok(/Σ 12.5/.test(await textOf(page, tot)), 'not live: ' + await textOf(page, tot));
+    await page.fill(sp, '3h'); ok(/Σ 6 *1 skipped/.test(await textOf(page, tot)), 'skipped: ' + await textOf(page, tot)); await page.fill(sp, '6'); await K('Enter');
+    await until(async () => /^12 SP in this sprint/.test(await textOf(page, '.lleg')), 'the sprint total waits for the caret to leave'); await until(async () => (await last())[4] === '12', 'the file has another sum'); await page.click('.dates');
+    /* Which columns, as the classic menu writes it. */
+    await page.click('[data-act="srtotal"]'); await page.click('.menu button:has-text("Stop summing SP")'); await until(async () => (await last())[4] === '', 'still summed'); await page.waitForSelector('.tot [data-act="srsum"]'); await page.click('.tot [data-act="srsum"]'); await until(async () => (await last())[4] === '12', 'not summed again');
+    await until(async () => /Σ 12/.test(await textOf(page, tot)), 'sum not drawn again');
+    const before = await text(); await page.click('.tot [data-act="srtotrm"]'); await page.waitForSelector('[data-act="srtotadd"]'); eq(await names(), all, 'the tasks changed with the Total'); ok(!(await page.$('.tot')), 'still drawn');
+    await page.click('.toast button'); await page.waitForSelector('.tot'); await page.click('.tot [data-act="srtotrm"]'); await page.waitForSelector('[data-act="srtotadd"]');
+    await page.click('[data-act="srtotadd"]'); await page.waitForSelector('.tot'); eq((await last()).slice(1, 6), ['**Total**', '', '', '12', ''], 'what classic writes');
+    eq(await text(), before, 'taking it away and adding it back did not end where it began');
+    /* Left plain by the classic view, it is still no task, and Add total makes it one again. */
+    const f = await GET(`/api/sprints/${n}`); await api('PUT', `/api/sprints/${n}`, {text: f.text.replace('| **Total** ', '| Total     '), mtime: f.mtime}); await page.waitForSelector('[data-act="srtotadd"]'); eq(await names(), all, 'a plain Total is a task');
+    await page.click('[data-act="srtotadd"]'); await until(async () => (await text()) === before, 'a second Total row, or another label');
+    /* A row added goes above it. */
+    await page.click('[data-act="sradd"]'); await page.keyboard.type('Above the line'); await page.click('.dates'); await until(async () => (await names()).includes('Above the line'), 'not added'); ok((await text()).indexOf('Above the line') < (await text()).indexOf('**Total** |'), 'below the Total');
   });
 });
 c('SPR9', 'the title is the way to another sprint', async page => {

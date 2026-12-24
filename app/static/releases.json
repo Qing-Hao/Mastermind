@@ -23,6 +23,10 @@
         {
           "title": "The year in review, in the new view",
           "text": "It opens at its usual address. For the team it now also shows how many dates each quarter landed on time, and what was behind the rest."
+        },
+        {
+          "title": "The Sprint page listens to how you plan",
+          "text": "In the new view, Add row gives you an empty row at once, and you link it afterwards if you want, choosing the project first and then the deliverable. Type @ to name people in PIC, a task or a subtask. Long tasks wrap, and the Total row is back."
         }
       ]
     },

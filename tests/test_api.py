@@ -8016,6 +8016,46 @@ def test_the_sprint_page_answers_sections_projects_and_subtasks(client, sprints)
     assert carried["task_raw"] == row["task_raw"]
 
 
+def test_the_sprint_page_reads_the_total_row_the_file_marks_and_never_as_a_task(client, sprints):
+    sprint = start_sprint(client)
+    url = f"/api/sprints/{sprint['number']}"
+    write_rows(client, sprint["number"], ["| One | | | 2.5 | | | | 4 |", "| Two | | | 3 | | | | |",
+                                          "| Three | | | 3h | | | | |"])
+    page = client.get(f"{url}/page").json()
+    block = page["rows"][0]["block"]
+    table = lambda: next(one for one in client.get(f"{url}/page").json()["tables"] if one["block"] == block)
+    total = table()["total"]
+    marked = lambda found: {one["name"]: (one["sum"], one["skipped"]) for one in found["columns"] if one["sum"] is not None}
+    # SP is marked by the template; `Actual` holds a number and is not.
+    assert total["on"] and marked(total) == {"SP": ("5.5", 1)}
+    assert [row["task"] for row in page["rows"]] == ["One", "Two", "Three"]
+    # `next` is where a row goes: above the Total, now that no blank row is left.
+    assert table()["next"] == {"row": 3, "blank": False} and total["row"] == 3
+    # Left plain by the editor's "Remove Total format", it sums nothing and is still no task.
+    client.patch(f"{url}/cells", json={"at": block, "head": table()["head"],
+                                       "cells": [{"r": 3, "c": 0, "expect": "**Total**", "text": "Total"}]})
+    assert not table()["total"]["on"] and marked(table()["total"]) == {}
+    page = client.get(f"{url}/page").json()
+    assert len(page["rows"]) == 3 and page["split"]["sp"] == 8.5
+    # With a PIC it is a task somebody named "Total": drawn, and its points counted.
+    pic = table()["positions"]["pic"]
+    client.patch(f"{url}/cells", json={"at": block, "head": table()["head"],
+                                       "cells": [{"r": 3, "c": pic, "expect": "", "text": "@sam"}]})
+    page = client.get(f"{url}/page").json()
+    assert [row["task"] for row in page["rows"]][-1] == "Total" and table()["total"] is None
+    # A table with no such row has none.
+    assert page["tables"][-1]["total"] is None
+
+
+def test_the_sprint_page_flags_a_pic_split_that_does_not_add_up(client, sprints):
+    client.put("/api/sso", json={"allowlist": "sam, avery"})
+    sprint = start_sprint(client)
+    write_rows(client, sprint["number"], ["| One | @sam 60% @avery 30% | | 2 | | | | |", "| Two | @sam 60% @avery 40% | | 3 | | | | |",
+                                          "| Three | @sam @avery | | 3 | | | | |"])
+    rows = client.get(f"/api/sprints/{sprint['number']}/page").json()["rows"]
+    assert [row["pic_problem"] for row in rows] == ["Shares add up to 90%, not 100%.", "", ""]
+
+
 def test_the_sprint_page_writes_nothing(client, sprints):
     sprint_page_plan(client)
     sprint = start_sprint(client)
