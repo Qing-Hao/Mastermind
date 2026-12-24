@@ -761,30 +761,41 @@ c('H10', 'long names are read whole on Home, in the sidebar, on the Plan and on 
   });
 });
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-c('FB1', 'good feedback: added on its project with a pasted screenshot, read on the Feedback page, removed and brought back', async page => {
-  await page.go(`#/project/${P().search}`); await page.click('[data-act="fbadd"]');
+c('WN1', 'a win: recognition added on its project with a pasted screenshot, read on the Wins page, removed and brought back', async page => {
+  await page.go(`#/project/${P().search}`); await page.click('[data-act="wnadd"]');
   await page.fill('#fm [name=summary]', 'We found last year\'s contract in ten seconds.\nIt used to take a day.');
-  await page.click('#fm [type=submit]'); ok(/Who said it is needed/.test(await textOf(page, '#ferr')), 'kept without who said it');
+  ok(!(await page.isVisible('#fm [name=said_by]')), 'the team\'s own win asks who said it'); await page.click('[data-w="theirs"]');
+  await page.click('#fm [type=submit]'); ok(/Say who said it/.test(await textOf(page, '#ferr')), 'recognition kept without who said it');
   await page.fill('#fm [name=said_by]', 'Mei, Legal'); await page.fill('#fm [name=link]', 'https://chat.example.com/t/42');
-  await page.setInputFiles('#fbdrop input[type=file]', {name: 'thread.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64')}); await page.waitForSelector('.fbth');
+  await page.setInputFiles('#wndrop input[type=file]', {name: 'thread.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64')}); await page.waitForSelector('.wnth');
   await page.evaluate(b64 => { const dt = new DataTransfer(); dt.items.add(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'pasted.png', {type: 'image/png'})); document.querySelector('#fm').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true})); }, PNG);
-  await page.waitForSelector('.fbth >> nth=1'); await page.click('#fm [type=submit]');
-  const one = await until(async () => (await GET('/api/feedback'))[0], 'not kept');
-  eq([one.project_id, one.said_by, one.said_on, one.images.map(i => i.name)], [P().search, 'Mei, Legal', iso(TODAY), ['thread.png', 'pasted.png']], 'stored');
-  await page.waitForSelector(`.sec [data-fb="${one.id}"]`);
-  await page.go('#/feedback', '.fb'); ok(/ten seconds/.test(await textOf(page, '.fb blockquote')) && /Search revamp/.test(await textOf(page, '.fbby')), 'not on the page');
-  eq(await page.getAttribute('.fbby a[target]', 'rel'), 'noopener noreferrer', 'link out');
-  await until(() => page.$eval('.fbpics img', i => i.naturalWidth === 1), 'the picture does not draw');
-  await page.hover('.fb'); await page.click('[data-act="fbrm"]'); await page.waitForSelector('.fb', {state: 'detached'}); await undo(page); await page.waitForSelector('.fb'); eq((await GET('/api/feedback')).length, 1, 'gone after Undo');
-  await page.go(`#/feedback?project=${P().tokens}`, '.empty1'); eq(await page.$$eval('.fb', x => x.length), 0, 'the filter shows another project');
+  await page.waitForSelector('.wnth >> nth=1'); await page.click('#fm [type=submit]');
+  const one = await until(async () => (await GET('/api/wins'))[0], 'not kept');
+  eq([one.project_id, one.said_by, one.won_on, one.images.map(i => i.name)], [P().search, 'Mei, Legal', iso(TODAY), ['thread.png', 'pasted.png']], 'stored');
+  await page.waitForSelector(`.sec [data-wn="${one.id}"]`);
+  await page.go('#/wins', '.wn'); ok(/ten seconds/.test(await textOf(page, '.wn blockquote')) && /Search revamp/.test(await textOf(page, '.wnby')), 'not on the page');
+  eq(await page.getAttribute('.wnby a[target]', 'rel'), 'noopener noreferrer', 'link out');
+  await until(() => page.$eval('.wnpics img', i => i.naturalWidth === 1), 'the picture does not draw');
+  await page.hover('.wn'); await page.click('[data-act="wnrm"]'); await page.waitForSelector('[data-wn]', {state: 'detached'}); await undo(page); await page.waitForSelector('[data-wn]'); eq((await GET('/api/wins')).length, 1, 'gone after Undo');
+  await page.go(`#/wins?project=${P().tokens}`, '.empty1'); eq(await page.$$eval('.wn:not(.eg)', x => x.length), 0, 'the filter shows another project');
 });
-c('FB2', 'feedback changed by two people: the second is told what it reads now and keeps what they typed', async page => {
-  const made = await api('POST', '/api/feedback', {summary: 'Quick.', said_by: 'Ops'});
-  await page.go('#/feedback', '.fb'); await page.hover('.fb'); await page.click('[data-act="fbedit"]'); await page.fill('#fm [name=summary]', 'Very quick.');
-  await api('PUT', `/api/feedback/${made.id}`, {summary: 'Quick and calm.'}); await page.click('#fm [type=submit]');
-  await until(async () => /now reads “Quick and calm\./.test(await textOf(page, '#ferr')), 'not told'); eq(await page.inputValue('#fm [name=summary]'), 'Very quick.', 'typed'); eq((await GET('/api/feedback'))[0].summary, 'Quick and calm.', 'written over');
-  await page.click('#fm [type=submit]'); await until(async () => (await GET('/api/feedback'))[0].summary === 'Very quick.', 'saving again did nothing');
+c('WN2', 'a win changed by two people: the second is told what it reads now and keeps what they typed', async page => {
+  const made = await api('POST', '/api/wins', {summary: 'Quick.', said_by: 'Ops'});
+  await page.go('#/wins', '.wn'); await page.hover('.wn'); await page.click('[data-act="wnedit"]'); await page.fill('#fm [name=summary]', 'Very quick.');
+  await api('PUT', `/api/wins/${made.id}`, {summary: 'Quick and calm.'}); await page.click('#fm [type=submit]');
+  await until(async () => /now reads “Quick and calm\./.test(await textOf(page, '#ferr')), 'not told'); eq(await page.inputValue('#fm [name=summary]'), 'Very quick.', 'typed'); eq((await GET('/api/wins'))[0].summary, 'Quick and calm.', 'written over');
+  await page.click('#fm [type=submit]'); await until(async () => (await GET('/api/wins'))[0].summary === 'Very quick.', 'saving again did nothing');
 }, {allow: [/status of 409/, /^409 /]});
+c('WN3', 'wins: an empty page shows marked examples; one starts the sentence, a bare start is not a win, and nothing of it is stored', async page => {
+  await page.go('#/wins', '.wnegs'); eq(await page.$$eval('.wn.eg', x => x.length), 4, 'examples'); eq(await page.$$eval('.wnex', x => x.map(e => e.textContent)), Array(4).fill('Example'), 'marked');
+  eq(await page.$$eval('.wn.eg .px', x => [...new Set(x.map(e => e.textContent))].sort()), ['Achieved', 'Recognised'], 'both sorts'); eq(await GET('/api/wins'), [], 'an example was stored');
+  await page.click('.wn.eg >> nth=0'); ok(await page.$eval('#fm [name=summary]', e => e === document.activeElement && e.value === 'We reached ' && e.selectionStart === e.value.length), 'the sentence is not begun');
+  await page.click('#fm [type=submit]'); ok(/Finish the sentence/.test(await textOf(page, '#ferr')), 'a bare start was kept');
+  await page.click('.wnideas button >> nth=1'); eq(await page.inputValue('#fm [name=summary]'), 'It now takes ', 'another start'); await page.keyboard.type('a minute.');
+  ok(await page.isDisabled('.wnideas button >> nth=0'), 'a start could replace what was written'); await page.click('#fm [type=submit]');
+  const [one] = await until(async () => { const w = await GET('/api/wins'); return w.length && w; }, 'not kept'); eq([one.summary, one.said_by, one.project_id], ['It now takes a minute.', '', null], 'stored');
+  await page.waitForSelector('.wns .wn'); ok(!(await page.$('.wn.eg')) && /Achieved/.test(await textOf(page, '.wns .wn')), 'examples stay beside a real one');
+});
 c('H8', 'a task on Home, and a sprint found by search, open on this page and not the classic one', async page => {
   await page.go('#/home?as=jordan', '[data-k="mine-0"]');
   for (const k of ['mine-0', 'sig-mine']) ok(/^#\/sprint/.test(await page.getAttribute(`[data-k="${k}"]`, 'href')), k + ' leaves for the classic view');
