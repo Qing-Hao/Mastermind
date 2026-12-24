@@ -26,6 +26,9 @@ yourself choosing between a working feature and a better-looking one, ship the w
 
 ## Non-goals
 
+*(Replaced by amendment 23, which keeps three lines out of this list. The list
+stays as what the brief first asked for.)*
+
 This is NOT a replacement for Jira, Linear, or a full project management system. Do not build:
 
 - Ticket/issue tracking, comments, mentions, or activity feeds
@@ -1269,6 +1272,75 @@ the text above, **the amendment wins** — the code follows the amendments.
       notification; no "new since you last looked".
     - **Not an inbox for requests.** A complaint or a feature request belongs
       in the issue tracker; this has no "open" or "resolved".
+
+23. **The non-negotiables are trimmed to what still protects the plan.**
+    *(Added 2026-12-24. Replaces **Non-goals** and non-negotiable 7, shortens
+    non-negotiable 8 without changing it, and moves 6 out of the list. 1 to 5
+    are untouched, word for word. Tightens amendment 7 on one point: writing back
+    to an issue host.)*
+
+    The requester, asked whether a new record fitted non-negotiable 7: *"what is
+    each non-negotiable doing? is it really necessary? or is it blocking how this
+    app can progress?"*
+
+    **What was wrong with 7.** The brief was written for one person on one
+    machine, and 7 carried its list of things never to build: tickets, comments,
+    activity feeds, notifications, accounts, integrations, dashboards, mobile.
+    Sign-in, the directory, Issues, the change log, sprint history, owners, the
+    year review, the person filter and Wins each had to be written as an
+    exception to it. A rule with that many exceptions was no longer deciding
+    anything; it made every feature argue the same case again, and the few lines
+    that did matter were hard to find among them.
+
+    **What 7 says now**, the four things the exceptions kept protecting:
+
+    - **No scoring or ranking people, anywhere.** What somebody has open now may
+      be shown, as Home and the who-has-what page do; what they have done is not
+      added up to compare them. The year review adds up a person's work for a
+      conversation with them. It does not rank, and amendment 17's refusal to
+      count causes per person holds there too.
+    - **Everyone sees the same thing.** No roles, permissions, or page that shows
+      one viewer more than another. Kept as a rule, and not left to each
+      feature's design, because the year review holds figures about each person:
+      that is fair only while nobody has a special view of it.
+    - **No notifications.** A readout is worked out when read and is the same for
+      everyone; a notification remembers who looked, or reaches out.
+    - **Never write to an outside system.** Reading one is allowed. **This is
+      firmer than amendment 7**, which dropped writing back to an issue host for
+      its cost, "not principle", and left it to be argued fresh. It can still be
+      argued, but now as a change to this rule.
+
+    **What 8 says now** is what it said, in one paragraph: nothing sums points
+    across a window, not even to look at. The two sums already allowed stay: a
+    Total inside one sprint file, and the year review looking back.
+
+    **6 is housekeeping**, that numbers are never reused, and moves to "How a
+    change lands". 7 and 8 keep their numbers, because code comments cite them.
+
+    **What this opens.** Comments, an activity feed, dashboards and a mobile
+    layout are no longer refused outright. **None is approved either.** Each is asked for, questioned
+    and decided like any other feature.
+
+    **What this does not change:**
+
+    - **Every earlier amendment stands**, with the lines it drew for its own
+      feature. The directory still has no timestamp, an issue is still not linked
+      to a deliverable, and a win still has no field for a teammate. Those are
+      now that feature's design, changed by a new amendment, and no longer an
+      exception to a rule.
+    - **A deliverable is still not a task** (non-negotiable 4): no assignee, no
+      dates, no status. That line, not 7, is what keeps this from becoming a
+      ticket tracker.
+    - **Decisions first** still holds: changing a non-negotiable or an earlier
+      amendment is its own PR.
+    - **A won't-build entry** in `feature_request.md` stays one until somebody
+      asks for it again. "Non-negotiable 7" is no longer a reason by itself.
+
+    **The cost, accepted knowingly.** The old list is part of why the app is small:
+    each exception made somebody write down why. With it gone, nothing but
+    judgement stops a feature that is reasonable alone and one too many
+    together. If that starts to show, the answer is to say no to a feature,
+    not to bring the list back.
 
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
