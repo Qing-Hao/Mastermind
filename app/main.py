@@ -121,6 +121,7 @@ from app.validation import (
     FOLLOWED_MARK,
     uncommit_needs_reason,
     DATED_FIELDS,
+    END_CLOSED,
     end_problem,
     end_on_write,
     end_writes,
@@ -132,6 +133,8 @@ from app.validation import (
     due_soon,
     link_split,
     phase_due,
+    planning_accuracy,
+    promised_items,
     rows_into_table,
     sprint_capacity,
     sprint_day,
@@ -3545,6 +3548,10 @@ SLIP_FIELDS = ("start_date", "duration_weeks", "target_date", "stage", "baseline
                "delivered_on", "achieved_on")
 
 
+# What moves a day something was due, and the reset that starts its count again.
+ACCURACY_FIELDS = ("start_date", "duration_weeks", "target_date", "baseline")
+
+
 def review_slips(year, projects, phases, milestones):
     """Dates moved on committed work in `year`, with the reason given at the time.
 
@@ -3577,7 +3584,8 @@ def review_slips(year, projects, phases, milestones):
         key = (version["entity"], version["entity_id"], version["at"], version["reason"])
         entry = entries.setdefault(key, {
             "at": version["at"], "author": version["author"], "reason": version["reason"],
-            "entity": version["entity"], "entity_id": version["entity_id"],
+            # Drawn on its own line, and never summed by who moved it (amendment 17).
+            "cause": version["cause"], "entity": version["entity"], "entity_id": version["entity_id"],
             "project_id": project_id,
             "project": names["project"].get(project_id, {}).get("name", ""),
             "item": row.get("name", "") if version["entity"] != "project" else "",
@@ -3588,6 +3596,22 @@ def review_slips(year, projects, phases, milestones):
         if moved is not None:
             entry["days"] = (entry["days"] or 0) + moved
     return list(entries.values())
+
+
+def review_accuracy(year, today, projects, phases, milestones):
+    """Planning accuracy per quarter (PROMPT.md amendment 17). The team view's only.
+
+    Committed projects, and never one closed without finishing (amendment 18).
+    On a project already done, an item nobody marked is left out: it is not
+    still running late, and no day says when it landed.
+    """
+    counted = {one["id"]: one for one in projects
+               if is_committed(one.get("stage"))
+               and not (one.get("stage") == "done" and one.get("end_kind") == END_CLOSED)}
+    items = [one for one in promised_items(phases, milestones)
+             if one["project_id"] in counted
+             and (one["on"] or counted[one["project_id"]].get("stage") != "done")]
+    return planning_accuracy(items, db.versions_of_fields(ACCURACY_FIELDS), year, today)
 
 
 def review_projects(year, today, big_points):
@@ -3670,8 +3694,7 @@ def build_review(year, subject, today=None):
     def closed_apart(rows):
         # Amendment 18: a project closed without finishing is never delivered
         # (`validation.project_delivery`) and is listed apart with its cause.
-        # Planning accuracy per quarter (amendment 17) is not built yet; when it
-        # is, a closed project must not count toward it either.
+        # Planning accuracy leaves it out too (`review_accuracy`).
         return [{"id": one["id"], "name": one["name"], "owner": one["owner"],
                  "end_cause": one["end_cause"], "end_note": one["end_note"]}
                 for one in rows if one["closed"]]
@@ -3713,6 +3736,7 @@ def build_review(year, subject, today=None):
             "kinds": sorted(({"kind": kind, "count": count} for kind, count in kinds.items()),
                             key=lambda one: (-one["count"], one["kind"])),
             "slips": slips,
+            "accuracy": review_accuracy(year, today, projects, flat_phases, flat_milestones),
             "glance": glance,
             "problems": work["problems"],
         })

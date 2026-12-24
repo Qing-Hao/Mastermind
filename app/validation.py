@@ -64,6 +64,7 @@ points across a window is a points-per-day constant in disguise.
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
+from statistics import median
 
 DAYS_PER_WEEK = 7
 UNSCHEDULED = ""
@@ -2694,6 +2695,90 @@ def quarter_goal_tally(goals, year):
         "achieved": sum(1 for goal in mine if goal.get("achieved")),
         "missed": [goal["period"] for goal in mine if not goal.get("achieved")],
     }
+
+
+def promised_items(phases, milestones):
+    """Phase ends and checkpoints with a day they were due, as planning accuracy reads them.
+
+    The day is the promise, or the plan's date where none was recorded
+    (`promise_check`'s fallback). One finished before the day was recorded is
+    left out: nobody can say whether it landed on time.
+    """
+    items = []
+    for phase in phases:
+        due, on = phase_due(phase), phase.get("delivered_on") or ""
+        if phase.get("status") == "done" and not on:
+            continue
+        items.append({"entity": "phase", "id": phase["id"], "project_id": phase.get("project_id"),
+                      "due": phase.get("baseline_end") or (due.isoformat() if due else ""),
+                      "on": on})
+    for one in milestones:
+        on = one.get("achieved_on") or ""
+        if one.get("achieved") and not on:
+            continue
+        items.append({"entity": "milestone", "id": one["id"], "project_id": one.get("project_id"),
+                      "due": one.get("baseline_target") or one.get("target_date") or "",
+                      "on": on})
+    return [one for one in items if one["due"]]
+
+
+def planning_accuracy(items, versions, year, today):
+    """Per quarter of `year`: what was due, what landed on its promise, and why not.
+
+    PROMPT.md amendment 17, for the team view only. `items` are
+    `promised_items`; `versions` are the logged date changes, oldest first. An
+    item belongs to the quarter it was **due** in, and is counted once that day
+    has passed or it has landed. One still open past its day is late by the days
+    so far, which is why a quarter's median can grow.
+
+    `causes` counts items, not moves: a phase moved twice for one cause is one.
+    A move that brought a date forward explains nothing late; one that followed
+    another item, or was undone, is left out as in the slips list; and a reset
+    baseline starts the count again. An item with no cause on record is counted
+    in `no_cause`, never guessed. **Nothing here is keyed by a person**, and no
+    row carries who moved the date.
+    """
+    today = as_date(today)
+    undone = reversed_changes(versions)
+    resets, moves = {}, {}
+    for version in versions:
+        if version["entity"] == "project" and version["field"] == "baseline":
+            resets[version["entity_id"]] = version["at"]
+        elif (version.get("cause") and version["id"] not in undone
+                and not is_followed_reason(version["reason"])
+                and (days_moved(version["field"], version["old_value"],
+                                version["new_value"]) or 0) > 0):
+            moves.setdefault((version["entity"], version["entity_id"]), []).append(version)
+
+    quarters = [{"quarter": f"{int(year)}-Q{number}", "due": 0, "kept": 0, "late": 0,
+                 "open": 0, "median_late_days": 0, "causes": {}, "no_cause": 0, "days": []}
+                for number in (1, 2, 3, 4)]
+    for item in items:
+        due, on = as_date(item["due"]), as_optional_date(item["on"])
+        if due.year != int(year) or (on is None and due >= today):
+            continue
+        box = quarters[(due.month - 1) // 3]
+        box["due"] += 1
+        late = ((on or today) - due).days
+        if late <= 0:
+            box["kept"] += 1
+            continue
+        box["late"] += 1
+        box["open"] += 1 if on is None else 0
+        box["days"].append(late)
+        since = resets.get(item["project_id"], "")
+        found = {one["cause"] for one in moves.get((item["entity"], item["id"]), [])
+                 if one["at"] > since}
+        for cause in found:
+            box["causes"][cause] = box["causes"].get(cause, 0) + 1
+        box["no_cause"] += 0 if found else 1
+    for box in quarters:
+        days = box.pop("days")
+        box["median_late_days"] = round(median(days), 1) if days else 0
+        box["causes"] = [{"cause": cause, "count": count} for cause, count in
+                         sorted(box["causes"].items(), key=lambda one: (-one[1], one[0]))]
+    return {"quarters": quarters, **{key: sum(box[key] for box in quarters)
+                                     for key in ("due", "kept", "late")}}
 
 
 def reversed_changes(versions):

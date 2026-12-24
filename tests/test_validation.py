@@ -1974,6 +1974,8 @@ from app.validation import (  # noqa: E402 -- grouped with the tests that use th
     parse_hours,
     parse_points,
     pic_split,
+    planning_accuracy,
+    promised_items,
     project_delivery,
     project_in_year,
     promise_check,
@@ -2210,6 +2212,74 @@ def test_quarter_goals_of_the_year_only():
              {"period": "2026-Q3", "goal": "", "achieved": 0},
              {"period": "2025-Q4", "goal": "Old", "achieved": 1}]
     assert quarter_goal_tally(goals, 2026) == {"set": 2, "achieved": 1, "missed": ["2026-Q2"]}
+
+
+def _move(id, entity_id, at, cause, old="2026-01-10", new="2026-01-20", **over):
+    return {"id": id, "entity": "milestone", "entity_id": entity_id, "field": "target_date",
+            "old_value": old, "new_value": new, "reason": "Because", "cause": cause,
+            "author": "QingHao", "at": at, **over}
+
+
+def test_planning_accuracy_counts_what_was_due_in_each_quarter():
+    def item(id, due, on=""):
+        return {"entity": "milestone", "id": id, "project_id": 1, "due": due, "on": on}
+
+    items = [item(1, "2026-01-10", "2026-01-10"),   # on the day
+             item(2, "2026-02-10", "2026-02-13"),   # 3 late
+             item(3, "2026-03-10", "2026-04-09"),   # 30 late, still the quarter it was due in
+             item(4, "2026-04-20"),                 # open, 10 days past
+             item(5, "2026-04-30"),                 # due today: not judged yet
+             item(6, "2026-12-01", "2026-04-01"),   # landed early: judged already
+             item(7, "2025-12-01", "2026-01-05")]   # last year's
+    moves = [_move(1, 2, "2026-01-05", "Scope grew"),
+             _move(2, 2, "2026-01-06", "Scope grew", "2026-01-20", "2026-02-01"),  # one item, once
+             _move(3, 3, "2026-01-05", "People away", "2026-03-10", "2026-03-01")]  # brought forward
+    found = planning_accuracy(items, moves, 2026, "2026-04-30")
+    first, second, third, fourth = found["quarters"]
+    assert first == {"quarter": "2026-Q1", "due": 3, "kept": 1, "late": 2, "open": 0,
+                     "median_late_days": 16.5, "no_cause": 1,
+                     "causes": [{"cause": "Scope grew", "count": 1}]}
+    assert (second["due"], second["late"], second["open"], second["median_late_days"]) == (1, 1, 1, 10)
+    assert third["due"] == 0
+    assert (fourth["due"], fourth["kept"]) == (1, 1)
+    assert (found["due"], found["kept"], found["late"]) == (5, 2, 3)
+    # Amendment 17: causes are never counted per person, and nothing here names one.
+    assert "QingHao" not in str(found)
+
+
+def test_planning_accuracy_leaves_out_followers_undone_moves_and_what_a_reset_forgave():
+    items = [{"entity": "milestone", "id": 1, "project_id": 9, "due": "2026-01-10",
+              "on": "2026-01-12"}]
+
+    def causes(*moves):
+        box = planning_accuracy(items, list(moves), 2026, "2026-06-01")["quarters"][0]
+        return [one["cause"] for one in box["causes"]], box["no_cause"]
+
+    assert causes(_move(1, 1, "2026-01-05", "Other")) == (["Other"], 0)
+    assert causes(_move(1, 1, "2026-01-05", "Other", reason=FOLLOWED_MARK + "Because")) == ([], 1)
+    assert causes(_move(1, 1, "2026-01-05", "Other"),
+                  _move(2, 1, "2026-01-05", "", "2026-01-20", "2026-01-10")) == ([], 1)
+    reset = {"id": 2, "entity": "project", "entity_id": 9, "field": "baseline",
+             "old_value": "", "new_value": "reset", "reason": "Replan", "cause": "Other",
+             "at": "2026-01-06"}
+    assert causes(_move(1, 1, "2026-01-05", "Other"), reset) == ([], 1)
+
+
+def test_promised_items_read_the_promise_and_skip_an_unrecorded_day():
+    phases = [{"id": 1, "project_id": 1, "status": "done", "delivered_on": "2026-01-15",
+               "baseline_end": "2026-01-16", "start_date": "2026-01-12", "duration_weeks": 2},
+              {"id": 2, "project_id": 1, "status": "done", "delivered_on": "",
+               "baseline_end": "2026-01-16", "start_date": "2026-01-05", "duration_weeks": 2},
+              {"id": 3, "project_id": 1, "status": "planned", "start_date": "2026-01-05",
+               "duration_weeks": 2},
+              {"id": 4, "project_id": 1, "status": "planned", "start_date": "",
+               "duration_weeks": 2}]
+    milestones = [{"id": 5, "project_id": 1, "achieved": 1, "achieved_on": "",
+                   "target_date": "2026-01-05"},
+                  {"id": 6, "project_id": 1, "achieved": 0, "achieved_on": "",
+                   "baseline_target": "2026-01-05", "target_date": "2026-02-05"}]
+    assert [(one["id"], one["due"], one["on"]) for one in promised_items(phases, milestones)] == [
+        (1, "2026-01-16", "2026-01-15"), (3, "2026-01-16", ""), (6, "2026-01-05", "")]
 
 
 def test_days_moved_by_a_logged_change():
