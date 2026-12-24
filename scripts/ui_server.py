@@ -55,6 +55,57 @@ def monday(day):
     return day - timedelta(days=day.weekday())
 
 
+def issue_hosts(request):
+    """Three pretend issue hosts, in the shapes `app/issues.py` reads. No socket.
+
+    `acme/search-service` (GitHub) has 60 open and 12 closed, one of them hostile:
+    markup in its title and label, and a `javascript:` address. `data/etl`
+    (GitLab) has three, one with a very long word. `git.example.test` (Forgejo)
+    is down. The token `wrong` is refused by all of them.
+    """
+    import httpx
+    if "wrong" in " ".join(request.headers.get(key, "") for key in ("authorization", "private-token")):
+        return httpx.Response(401, json={"message": "Bad credentials"})
+    path, params, today = request.url.path, request.url.params, date.today()
+    if request.url.host == "git.example.test":
+        raise httpx.ConnectError("[Errno 111] Connection refused")
+
+    def day(ago):
+        return f"{iso(today - timedelta(days=ago))}T09:00:00Z"
+
+    if "acme" in path or "acme" in params.get("q", ""):
+        rows = [{"number": n, "title": f"Search result {n} opens the wrong tab", "state": "open",
+                 "html_url": f"https://github.com/acme/search-service/issues/{n}",
+                 "labels": [{"name": "bug" if n % 2 else "ranking"}], "user": {"login": "mona"},
+                 "comments": n % 4, "created_at": day(200 + n), "updated_at": day(n)}
+                for n in range(1, 60)]
+        rows.append({"number": 60, "state": "open", "html_url": "javascript:alert(1)",
+                     "title": "<img src=x onerror=\"window.pwned=1\"> title & \"quotes\"",
+                     "labels": [{"name": "<b>bold</b>"}], "user": {"login": "<i>eve</i>"},
+                     "comments": 0, "created_at": day(9), "updated_at": day(0)})
+        shut = [{**rows[n], "number": 100 + n, "title": f"Fixed long ago {n}", "state": "closed"}
+                for n in range(12)]
+        if path.endswith("/search/issues"):
+            wanted = params["q"]
+            return httpx.Response(200, json={"total_count": 60 if "state:open" in wanted
+                                             else 12 if "state:closed" in wanted else 72})
+        found = {"open": rows, "closed": shut}.get(params["state"], rows + shut)
+        return httpx.Response(200, json=found[:int(params["per_page"])])
+    if "etl" in path:
+        names = ["Nightly load drops the last partition when the warehouse is resized while the "
+                 "job is still writing, and nobody is told until finance asks", "Retry on a 502",
+                 "Rename " + "customer_lifetime_value_v2_" * 6]
+        rows = [{"iid": n + 1, "title": name, "state": "opened", "labels": ["data quality"],
+                 "web_url": f"https://gitlab.com/data/etl/-/issues/{n + 1}",
+                 "author": {"username": "sam"}, "user_notes_count": n,
+                 "created_at": day(40), "updated_at": day(3 + n)}
+                for n, name in enumerate(names)]
+        rows = [] if params["state"] == "closed" else rows
+        return httpx.Response(200, headers={"X-Total": str(len(rows))},
+                              json=rows[:int(params["per_page"])])
+    return httpx.Response(404, json={"message": "Not Found"})
+
+
 def seed(base):
     """A small known plan. Every dated fact is relative to today, so it reads the
     same whenever the sweep runs: one phase late, one checkpoint late, one
@@ -229,6 +280,11 @@ def main():
     args = parser.parse_args()
 
     os.environ["MASTERMIND_SSO"] = "off"
+    # On, over pretend hosts (`issue_hosts`), so nothing here reaches the internet.
+    # The sweep answers `/api/issues/config` itself in the cases that are not
+    # about issues, so they see the ordinary deployment, which has them off.
+    os.environ["MASTERMIND_ISSUES"] = "on"
+    os.environ["OPENAI_API_KEY"] = ""
     folder = tempfile.mkdtemp(prefix="mastermind-ui-")
     for sub in ("data", "sprints", "templates"):
         os.makedirs(os.path.join(folder, sub))
@@ -241,6 +297,9 @@ def main():
 
     from app import db
     from app import main as app_main
+    import httpx
+    app_main.issues.http_client = lambda timeout=10: httpx.Client(
+        transport=httpx.MockTransport(issue_hosts), timeout=timeout)
     db.set_db_path(os.path.join(folder, "data", "roadmap.db"))
     app_main.SPRINTS_DIR = os.path.join(folder, "sprints")
     app_main.SPRINT_TEMPLATE = os.path.join(folder, "templates", "sprint.md")

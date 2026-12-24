@@ -1,4 +1,4 @@
-/* Mastermind, calm front end: Home, Plan and Project, on the real API.
+/* Mastermind, calm front end, on the real API.
  *
  * A second front end beside the old one (app.js), built from the agreed
  * decisions mockup in .design/redesign/. Sprint is the amendment 19 page; the
@@ -62,6 +62,7 @@ const I = {
   map:'<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="19" cy="18" r="2"/><path d="m6.5 6.5 3.3 3.3M17.4 7.2l-3 2.7M7.4 17.6l2.5-3M17.4 16.7l-2.9-2.5"/>',
   filter:'<path d="M4 6h16M7 12h10M10 18h4"/>',
   said:'<path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4 20l1.6-4.4A7.5 7.5 0 1 1 20 11.5z"/><path d="M9 10h6M9 13h4"/>',
+  issue:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.2"/>',
   old:'<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'
 };
 const ic = (k, s = 18, w = 1.7) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[k]}</svg>`;
@@ -181,6 +182,7 @@ async function load() {
     if (v === 'project' && e.status === 404) { S.loaded = true; S.plan = null; }
   }
   if (v === 'home') loadRepeats();
+  if (!S.issues) loadIssuesOn().then(on => { if (on || st.view === 'issues') render(); });
   if (!S.causesFromServer) { S.causesFromServer = []; api('/api/causes').then(r => { S.causesFromServer = r.causes; }).catch(() => {}); }
   return true;
 }
@@ -586,6 +588,7 @@ function side() {
     ${nav.map(([k, l, i, c]) => `<a class="item" href="#/${k}" data-k="nav-${k}" ${st.view === k ? 'aria-current="page"' : ''}>${ic(i)}${l}${c ? `<span class="n hot" data-tip="Late, challenged, repeating or ready to close">${c}</span>` : ''}</a>`).join('')}
     <a class="item" href="#/sprint" data-k="nav-sprint" ${st.view === 'sprint' ? 'aria-current="page"' : ''}>${ic('sprint')}Sprint</a>
     <a class="item" href="#/feedback" data-k="nav-feedback" ${st.view === 'feedback' ? 'aria-current="page"' : ''}>${ic('said')}Feedback</a>
+    ${issuesOn() ? `<a class="item" href="#/issues" data-k="nav-issues" ${st.view === 'issues' ? 'aria-current="page"' : ''}>${ic('issue')}Issues</a>` : ''}
     ${S.loaded ? plist() : ''}
     <div class="bottom">
       <button type="button" class="item" data-act="mode" data-k="side-mode">${ic(st.mode === 'dark' ? 'sun' : 'moon', 16)}${st.mode === 'dark' ? 'Light' : 'Dark'}</button>
@@ -1344,7 +1347,7 @@ async function settingsSheet(focusTracks) {
     <h3>Projects</h3><label class="srow2"><span><b>Goal template</b><small>Each “## ” heading is a box on every project's goal; the line under it is its hint</small></span><span></span><textarea data-set="project_template" data-k="set-tpl" data-was="${esc(s.project_template || '')}">${esc(s.project_template || '')}</textarea></label>
     <h3>Year review</h3>${num('review_big_points', 'Big project at', s.review_big_points, 'SP')}${num('review_credit', 'Review credit', s.review_credit, '', 'Weight of a reviewed row against an owned one', 'any')}
     <h3>Tracks <button type="button" class="qbtn" aria-label="About tracks" data-tip="A track nests on “/”. Insert a level above one to group it; remove a level and what was under it rises one. No project is deleted.">?</button></h3><div id="tracked">${trackEditorHTML()}</div>
-    <h3>Connections</h3><div class="sbtns"><a class="btn soft" href="/#/issues">Issues…</a><a class="btn soft" href="/auth/settings">Sign-in…</a></div>
+    <h3>Connections</h3><div class="sbtns">${issuesOn() ? '<button type="button" class="btn soft" data-act="isrepos">Issue repositories…</button>' : ''}<a class="btn soft" href="/auth/settings">Sign-in…</a></div>
     <h3>Data</h3><div class="sbtns"><button type="button" class="btn soft" data-act="export">Export JSON</button><label class="btn soft" style="cursor:pointer">Import…<input type="file" accept="application/json,.json" id="importfile" style="position:absolute;width:1px;height:1px;opacity:0"></label></div>
     <p style="color:var(--faint);font-size:13px;margin-top:18px">Quarters are calendar quarters; there is no planning-year setting.</p></aside>`;
   wireTrackEditor();
@@ -1642,11 +1645,7 @@ async function loadSprintPage() {
   const seq = ++spageAsked, page = n ? await api(`/api/sprints/${n}/page`) : null;
   if (seq > spageKept) { spageKept = seq; S.spage = page; saving.forEach(drawSaving); }
   if (!S.statuses) api('/api/sprints/statuses').then(r => { S.statuses = r; }).catch(() => {});
-  if (!S.issuesAt || Date.now() - S.issuesAt > 60000) {
-    S.issuesAt = Date.now();
-    api('/api/issues/config').then(c => c.enabled ? api('/api/issues/totals').then(t => { S.issues = {on: true, open: t.totals.open, partial: t.partial}; }) : (S.issues = {on: false}))
-      .then(() => { if (st.view === 'sprint') render(); }).catch(() => { S.issues = {on: false}; });
-  }
+  loadIssueCount();
 }
 const spMode = () => { const P = S.spage; if (!P) return 'during'; return st.smode || (P.mode === 'planning' ? 'planning' : 'during'); };
 function spDates(P) {
@@ -1658,7 +1657,7 @@ function spDates(P) {
 }
 function issuesLink(cls = '') {
   const I2 = S.issues; if (!I2 || !I2.on || I2.open == null) return '';
-  return `<a class="${cls}" href="/#/issues" data-k="sp-issues" data-tip="Read from the issue hosts just now; opens the Issues page">${cls === 'sig' ? `<span class="big">${I2.open}</span><span><b>open issues ↗</b><small>${I2.partial ? 'some hosts did not say' : 'across the repositories'}</small></span>` : `${plural(I2.open, 'open issue')} ↗`}</a>`;
+  return `<a class="${cls}" href="#/issues" data-k="sp-issues" data-tip="Read from the issue hosts just now; opens the Issues page">${cls === 'sig' ? `<span class="big">${I2.open}</span><span><b>open issues</b><small>${I2.partial ? 'some hosts did not say' : 'across the repositories'}</small></span>` : plural(I2.open, 'open issue')}</a>`;
 }
 /* The row's tag carries what a deliverable's heading used to: its name, its phase, and at risk. */
 function refTag(P, r) {
@@ -1756,6 +1755,7 @@ function sprintView() {
     <div class="seg spmode" role="group" aria-label="Mode"><button type="button" data-smode="planning" aria-pressed="${mode === 'planning'}">Planning</button><button type="button" data-smode="during" aria-pressed="${mode === 'during'}">During the sprint</button></div>
     <div class="spgoal"><small>Sprint goal</small>${P.goal ? esc(P.goal) : '<span class="muted">No goal written in the file yet</span>'}</div>
     ${mode === 'planning' ? spPlanning(P) : spDuring(P)}
+    ${sprintIssues()}
   </div>`;
 }
 
@@ -2226,16 +2226,198 @@ function feedbackDlg(x = null) {
   fm.addEventListener('drop', e => { e.preventDefault(); take(e.dataTransfer.files); });
   draw();
 }
+
+/* ---------- Issues: somebody else's tracker, read live (amendment 7) ----------
+ * A window, not a tracker: read from each host when the page opens, kept only
+ * until the next read, and every row is a link out to where it is answered.
+ * Nothing is written to a host, nothing here is kept per person, and no issue
+ * is tied to a project, a deliverable or a sprint row. Titles, labels, names
+ * and addresses are other people's text: all of it goes through `esc`, and an
+ * address is a link only when it is http(s). */
+const ISSUE_HOSTS = [['github', 'GitHub'], ['gitlab', 'GitLab'], ['forgejo', 'Forgejo']];
+const ISSUE_STATES = ['open', 'closed', 'all'];
+const issueView = size => ({rows: [], counts: [], errors: [], q: '', off: new Set(), page: 0, size, seq: 0, read: false, busy: false});
+/* `page` is the Issues page and `fold` the one under a sprint: each keeps its own
+   search and place, so typing in one never moves the other. */
+const IS = {state: 'open', limit: 50, totals: null, repos: [], page: issueView(25), fold: issueView(5), foldOpen: false};
+const issuesOn = () => !!(S.issues && S.issues.on);
+const webUrl = u => { try { const x = new URL(String(u || '')); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch (e) { return ''; } };
+/* One word, one colour, everywhere. Four hues that mean nothing about the plan. */
+const hue = n => `style="background:var(--b${n % 4 + 1});color:var(--i${n % 4 + 1})"`;
+const wordHue = w => hue([...String(w)].reduce((a, c) => a + c.charCodeAt(0), 0));
+/* A repository takes its place in the list, so neighbours never share one. */
+const repoHue = ref => hue(Math.max(0, IS.repos.findIndex(r => r.ref === ref)));
+function ago(at) {
+  const n = Math.floor((Date.now() - Date.parse(at)) / 864e5); if (!Number.isFinite(n)) return '';
+  return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n < 14 ? `${n} days ago` : n < 60 ? `${Math.floor(n / 7)} weeks ago` : n < 730 ? `${Math.floor(n / 30)} months ago` : `${Math.floor(n / 365)} years ago`;
+}
+async function loadIssuesOn() {
+  try { const c = await api('/api/issues/config'); S.issues = {...(S.issues || {}), on: !!c.enabled}; IS.repos = c.repos || []; }
+  catch (e) { S.issues = S.issues || {on: false}; }
+  return S.issues.on;
+}
+/* The Sprint page's figure. Asked at most once a minute: it is a request to every host. */
+async function loadIssueCount() {
+  if (S.issuesAt && Date.now() - S.issuesAt < 60000) return;
+  S.issuesAt = Date.now();
+  if (await loadIssuesOn()) { try { const t = await api('/api/issues/totals'); S.issues = {on: true, open: t.totals.open, partial: t.partial}; } catch (e) { S.issues = {on: true}; } }
+  if (st.view === 'sprint') render();
+}
+async function readIssues(k) {
+  const v = IS[k], seq = ++v.seq; v.read = v.busy = true; drawIssues(k);
+  let got; try { got = await api(`/api/issues?state=${k === 'page' ? IS.state : 'open'}&limit=${IS.limit}`); } catch (e) { got = {errors: [{repo_label: '', message: e.message}]}; }
+  if (seq !== v.seq) return;
+  const day = x => x.updated_at || x.created_at || '';
+  v.rows = (got.issues || []).slice().sort((a, b) => day(a) < day(b) ? 1 : day(a) > day(b) ? -1 : 0);
+  v.counts = got.counts || []; v.errors = got.errors || []; v.page = 0; v.busy = false;
+  /* A repository no longer read has no chip to switch it back on. */
+  v.off = new Set([...v.off].filter(ref => v.counts.some(c => c.repo_ref === ref)));
+  drawIssues(k);
+  if (k !== 'page') return;
+  let t = null; try { t = await api('/api/issues/totals'); } catch (e) {}
+  if (seq === v.seq) { IS.totals = t; drawIssues(k); }
+}
+/* Only the results are redrawn, so the search box keeps its caret. */
+function swap(el, html) {
+  if (!el) return; const a = document.activeElement, key = a && el.contains(a) && a.dataset.k;
+  el.innerHTML = html; if (key) $(`[data-k="${CSS.escape(key)}"]`, el)?.focus({preventScroll: true});
+}
+function drawIssues(k) { if (k === 'page') swap($('#is-tiles'), issueTiles()); swap($(`#is-${k}`), issueResults(k)); }
+const issueHit = (x, q) => !q || [x.title, x.repo_label, x.author, '#' + x.number, ...(x.labels || [])].join(' ').toLowerCase().includes(q);
+function issueTiles() {
+  const T = IS.totals && IS.totals.totals;
+  return ISSUE_STATES.map(s => { const n = T ? T[s] : null, on = IS.state === s;
+    return `<button type="button" class="sig ${on ? 'blue' : ''}" data-act="isstate" data-s="${s}" data-k="is-${s}" aria-pressed="${on}" data-tip="${n == null ? (T ? 'No host would give a count' : 'Counting…') : `Show ${s === 'all' ? 'open and closed' : s} issues`}"><span class="big">${n == null ? '–' : n}</span><span><b>${s === 'all' ? 'in all' : s}</b><small>${[on ? 'shown below' : '', T && IS.totals.partial && n != null ? 'one host did not say' : ''].filter(Boolean).join(' · ') || 'show these'}</small></span></button>`; }).join('');
+}
+function issueRow(x, k) {
+  const url = webUrl(x.url), age = ago(x.updated_at || x.created_at), tag = url ? 'a' : 'div';
+  const meta = [x.number ? '#' + esc(x.number) : '', esc(x.author), age ? `updated ${age}` : '', x.comments ? plural(+x.comments || 0, 'comment') : ''].filter(Boolean).join(' · ');
+  return `<${tag} class="isr" ${url ? `href="${esc(url)}" target="_blank" rel="noopener noreferrer"` : ''} data-k="isr-${k}-${esc(x.repo_ref)}-${esc(x.number)}" ${x.created_at ? `data-tip="Opened ${esc(ago(x.created_at))}"` : ''}>
+    <span class="ist">${x.state && x.state !== 'open' ? `<span class="px plain">${esc(x.state)}</span> ` : ''}<b>${esc(x.title || 'No title')}</b>${(x.labels || []).map(l => ` <span class="isl" ${wordHue(l)}>${esc(l)}</span>`).join('')}</span>
+    <span class="isgo" aria-hidden="true">${url ? '↗' : ''}</span>
+    <span class="ism"><span class="isrepo"><i ${repoHue(x.repo_ref)}></i>${esc(x.repo_label)}</span>${meta ? ` · ${meta}` : ''}</span></${tag}>`;
+}
+function issueResults(k) {
+  const v = IS[k], q = v.q.trim().toLowerCase(), hit = v.rows.filter(x => !v.off.has(x.repo_ref) && issueHit(x, q));
+  const pages = Math.max(1, Math.ceil(hit.length / v.size)); v.page = Math.max(0, Math.min(v.page, pages - 1));
+  const from = v.page * v.size, some = hit.slice(from, from + v.size), what = k === 'page' && IS.state !== 'open' ? (IS.state === 'closed' ? 'closed ' : '') : 'open ';
+  if (v.busy && !v.rows.length) return '<p class="empty1">Asking the hosts…</p>';
+  /* What a host said, in full: unreachable and quiet are different answers. */
+  const bad = v.errors.length ? `<div class="knock" role="status">${v.errors.map(e => `<div class="kr"><span>${ic('warn', 16)}</span><span><b>${esc(e.repo_label || 'Issues')}</b> ${e.repo_label ? 'could not be read' : 'could not be read at all'}<small>${esc(e.message)}</small></span></div>`).join('')}</div>` : '';
+  if (!v.counts.length && !v.errors.length) return `<div class="isnone"><p>No repository is being read yet.</p><button type="button" class="btn" data-act="isrepos" data-k="is-first-${k}">${ic('plus', 16, 2)}Add a repository</button></div>`;
+  const chips = v.counts.length > 1 ? `<div class="fgrp ischips">${v.counts.map(c => `<button type="button" class="fchip" data-act="ischip" data-is="${k}" data-ref="${esc(c.repo_ref)}" data-k="isc-${k}-${esc(c.repo_ref)}" aria-pressed="${!v.off.has(c.repo_ref)}">${esc(c.repo_label)}<span class="c">${c.count == null ? '–' : c.count >= IS.limit ? c.count + '+' : c.count}</span></button>`).join('')}</div>` : '';
+  const list = some.length ? `<div class="islist">${some.map(x => issueRow(x, k)).join('')}</div>`
+    : v.rows.length ? `<div class="isnone"><p>Nothing here matches.</p><button type="button" class="ghost" data-act="isclear" data-is="${k}" data-k="is-clear-${k}">Show everything</button></div>`
+    : v.counts.some(c => c.count != null) ? `<div class="isnone"><p>No ${what}issues${v.errors.length ? ' in the ones that answered' : ''}.</p></div>` : '';
+  const step = (n, text, stop) => `<button type="button" class="ghost" data-act="ispage" data-is="${k}" data-n="${n}" data-k="is-go-${k}${n}" ${stop ? 'disabled' : ''}>${text}</button>`;
+  const total = k === 'page' && IS.totals && IS.totals.totals[IS.state], cut = total && v.rows.length < total;
+  const sizes = k !== 'page' ? '' : `<span class="ispg-r"><button type="button" class="ghost" data-act="issize" data-k="is-size" aria-haspopup="listbox">${v.size} per page</button><button type="button" class="ghost" data-act="islimit" data-k="is-limit" aria-haspopup="listbox" data-tip="How many each host is asked for">${IS.limit} per repository</button></span>`;
+  const pager = !v.rows.length ? '' : `<div class="ispg">${pages > 1 ? step(-1, '‹ Newer', !v.page) : ''}<span class="muted small2">${hit.length ? `${from + 1}–${from + some.length} of ${hit.length}` : '0'}${cut ? ` · the newest of ${total}` : ''}</span>${pages > 1 ? step(1, 'Older ›', v.page >= pages - 1) : ''}${sizes}</div>`;
+  return `${bad}${chips}<div class="${v.busy ? 'isbusy' : ''}" aria-busy="${v.busy}">${list}${pager}</div>`;
+}
+const issueSearch = k => `<label class="isq">${ic('find', 16)}<input type="search" data-isq="${k}" data-k="isq-${k}" value="${esc(IS[k].q)}" placeholder="Title, label, repository, person" aria-label="Filter the issues" autocomplete="off"></label>`;
+function issuesPage() {
+  if (!S.issues) return '<div class="page wide"><h1 class="title">Issues</h1><p class="lede">Loading…</p></div>';
+  if (!issuesOn()) return `<div class="page wide"><h1 class="title">Issues</h1><p class="lede">Issues are not switched on here. <button type="button" class="qbtn isq1" aria-label="How to switch it on" data-tip="Whoever runs the server sets MASTERMIND_ISSUES=on. It is off unless a deployment asks for it.">?</button></p></div>`;
+  return `<div class="page wide ispage">
+    <div class="sphead"><h1 class="title">Issues</h1><button type="button" class="qbtn isq1" aria-label="About this page" data-tip="Read from each host as the page opens, and kept nowhere. A row opens the issue on its own host, which is where it is answered.">?</button>
+      <div class="sptools"><button type="button" class="ghost" data-act="isread" data-is="page" data-k="is-read" data-tip="Ask the hosts again">Refresh</button><button type="button" class="ghost" data-act="isrepos" data-k="is-repos">${ic('gear', 16)}Repositories${IS.repos.length ? `<span class="muted">${IS.repos.length}</span>` : ''}</button></div></div>
+    <div class="sigband s4 s3" id="is-tiles">${issueTiles()}</div>
+    ${issueSearch('page')}
+    <div id="is-page" class="isres">${issueResults('page')}</div>
+  </div>`;
+}
+/* The same list under a sprint, folded: what is open is a planning question. */
+function sprintIssues() {
+  if (!issuesOn()) return '';
+  if (IS.foldOpen && !IS.fold.read) setTimeout(() => readIssues('fold'), 0);
+  return `<section class="isfold"><button type="button" class="isfb" data-act="isfold" data-k="is-fold" aria-expanded="${IS.foldOpen}">${ic('chev', 16, 2)}<b>Open issues</b>${S.issues.open != null ? `<span class="muted">${S.issues.open}</span>` : ''}</button>
+    ${IS.foldOpen ? `<div class="isfh">${issueSearch('fold')}<button type="button" class="ghost" data-act="isread" data-is="fold" data-k="is-read-fold" data-tip="Ask the hosts again">Refresh</button><a class="ghost" href="#/issues" data-k="is-all">All issues</a></div><div id="is-fold" class="isres">${issueResults('fold')}</div>` : ''}</section>`;
+}
+/* ----- which repositories are read. A draft until Save, held on the sheet itself:
+   closing drops it, and a token typed into it, with the element. ----- */
+const repoName = r => (r.label || '').trim() || [r.owner, r.repo].filter(Boolean).join('/') || 'New repository';
+async function repoSheet(add = false) {
+  await loadIssuesOn(); if (!issuesOn()) { render(); return; }
+  $('#layer').innerHTML = `<div class="veil" data-close></div><aside class="sheet sett isset" role="dialog" aria-modal="true" aria-label="Repositories"><button type="button" class="x" data-close aria-label="Close">${ic('x', 18)}</button>
+    <h2>Repositories</h2><p class="sub2">Read for the whole team. A read-only token is enough. <button type="button" class="qbtn isq1" aria-label="About tokens" data-tip="Nothing here writes to a host. A token is stored with the sign-in secrets, never shown again, and left out of every export.">?</button></p>
+    <div id="isrows"></div>
+    <div class="sbtns"><button type="button" class="ghost" id="isadd">${ic('plus', 15, 2)}Add repository</button></div>
+    <p class="err" id="iserr" role="alert"></p>
+    <div class="sbtns"><button type="button" class="btn" id="issave">Save</button><button type="button" class="ghost" data-close>Cancel</button></div>
+    <details class="islog"><summary>Change log</summary><div id="islog"></div></details></aside>`;
+  const box = $('.isset'); box.draft = IS.repos.map(r => ({...r, token: null})); box.editing = null;
+  const more = () => { box.draft.push({provider: 'github', base_url: '', owner: '', repo: '', label: '', enabled: true, token: '', token_set: false}); box.editing = box.draft.length - 1; repoRows(); $('#isrows [data-f=owner]')?.focus(); };
+  $('#isadd').onclick = more; $('#issave').onclick = saveRepos;
+  $('.islog').addEventListener('toggle', e => { if (e.target.open) repoLog(); });
+  add ? more() : (repoRows(), $('.isset .x').focus());
+}
+const saidHTML = r => !r.said ? '' : r.said.busy ? '<span class="px plain">asking…</span>' : r.said.ok ? '<span class="px ok">✓ answers</span>' : '<span class="px late">refused</span>';
+function repoRows() {
+  const D = $('.isset'), box = $('#isrows'); if (!box) return;
+  box.innerHTML = D.draft.map((r, i) => { const open = D.editing === i;
+    return `<div class="isent" data-i="${i}"><div class="isline"><i ${hue(i)}></i><b>${esc(repoName(r))}</b><span class="muted small2">${esc((ISSUE_HOSTS.find(h => h[0] === r.provider) || ['', ''])[1])}${r.enabled === false ? ' · not read' : ''}</span><span class="issaid">${saidHTML(r)}</span><button type="button" class="ghost sm" data-b="edit" aria-expanded="${open}">${open ? 'Done' : 'Edit'}</button></div>
+      ${open ? `<div class="isform"><div class="seg full" role="group" aria-label="Host">${ISSUE_HOSTS.map(([v, l]) => `<button type="button" data-b="host" data-v="${v}" aria-pressed="${r.provider === v}">${l}</button>`).join('')}</div>
+        ${[['owner', 'Owner', 'Person, organisation or group'], ['repo', 'Repository', 'Its own name'], ['base_url', 'Address', r.provider === 'forgejo' ? 'https://git.example.com' : 'Blank for the public one'], ['label', 'Shown as', 'Blank for owner/name']].map(([f, l, ph]) => `<label><span class="lbl">${l}</span><input data-f="${f}" value="${esc(r[f] || '')}" placeholder="${ph}" autocomplete="off" spellcheck="false"></label>`).join('')}
+        <label class="full"><span class="lbl">Token</span><input type="password" data-f="token" value="" placeholder="${r.token ? 'Typed, kept on Save' : r.token_set ? 'Stored. Type to replace it' : 'Read-only token'}" autocomplete="new-password"></label>
+        <p class="err full ismsg">${r.said && !r.said.ok && !r.said.busy ? esc(r.said.message) : ''}</p>
+        <div class="full isbtns"><label class="chk rip"><input type="checkbox" data-f="enabled" ${r.enabled !== false ? 'checked' : ''}><span>Read this one</span></label><button type="button" class="ghost" data-b="test">Test</button>${r.token_set ? '<button type="button" class="ghost" data-b="forget">Forget token</button>' : ''}<button type="button" class="ghost isrm" data-b="remove">Remove</button></div></div>` : ''}</div>`; }).join('') || '<p class="empty1">None yet.</p>';
+  $$('.isent', box).forEach(el => { const i = +el.dataset.i, r = D.draft[i];
+    const again = sel => { repoRows(); $(`.isent[data-i="${i}"] ${sel}`, $('#isrows'))?.focus(); };
+    const on = {edit: () => { D.editing = D.editing === i ? null : i; again('[data-b=edit]'); }, test: () => testRepo(r, el),
+      forget: () => { r.token = ''; r.token_set = false; r.said = null; again('[data-f=token]'); },
+      remove: () => { D.draft.splice(i, 1); D.editing = null; repoRows(); $('#isadd').focus(); }};
+    $$('[data-b]', el).forEach(b => b.onclick = () => b.dataset.b === 'host' ? (r.provider = b.dataset.v, r.said = null, again(`[data-v=${b.dataset.v}]`)) : on[b.dataset.b]());
+    $$('[data-f]', el).forEach(x => { const f = x.dataset.f;
+      if (f === 'enabled') x.onchange = () => { r.enabled = x.checked; };
+      else x.oninput = () => { r[f] = x.value; $('.isline b', el).textContent = repoName(r); clearTimeout(IS.testT);
+        /* A wrong token is what this form is for catching, so it is tried once the typing stops. */
+        if (f === 'token' && x.value) IS.testT = setTimeout(() => testRepo(r, el), 900); }; }); });
+}
+const repoBody = r => ({provider: r.provider || 'github', base_url: (r.base_url || '').trim(), owner: (r.owner || '').trim(), repo: (r.repo || '').trim(), label: (r.label || '').trim(), enabled: r.enabled !== false, token: r.token ?? null});   // null keeps the stored token; '' clears it
+async function testRepo(r, el) {
+  const say = () => { if (!el.isConnected) return repoRows(); $('.issaid', el).innerHTML = saidHTML(r); const m = $('.ismsg', el); if (m) m.textContent = r.said.ok || r.said.busy ? '' : r.said.message; };
+  if (!r.owner || !r.repo) { r.said = {ok: false, message: 'The owner and the repository are needed first.'}; return say(); }
+  const mine = r.said = {busy: true}; say(); let got;
+  try { got = await api('/api/issues/test', {method: 'POST', body: repoBody(r)}); } catch (e) { got = {ok: false, message: e.message}; }
+  if (r.said === mine && $('#isrows')) { r.said = got; say(); }
+}
+async function saveRepos() {
+  const b = $('#issave'); b.disabled = true; clearTimeout(IS.testT);
+  try { const c = await api('/api/issues/repos', {method: 'PUT', body: {repos: $('.isset').draft.map(repoBody)}}); IS.repos = c.repos || []; close(); toast('Repositories saved.');
+    IS.fold.read = false; S.issuesAt = 0; render(); if (st.view === 'issues') readIssues('page'); }
+  catch (e) { const m = $('#iserr'); if (m) m.textContent = e.message; b.disabled = false; }
+}
+async function repoLog() {
+  let rows = null; try { rows = (await api('/api/issues/changes')).changes || []; } catch (e) {}
+  const el = $('#islog'); if (!el) return;
+  el.innerHTML = !rows ? '<p class="empty1">Could not read the log.</p>' : rows.map(c => `<div class="islg"><span class="muted">${esc((c.at || '').slice(0, 16).replace('T', ' '))}</span><span><b>${esc(c.repo_ref)}</b> ${esc(c.field)}: ${c.old_value ? esc(c.old_value) + ' → ' : ''}${esc(c.new_value || '–')}</span></div>`).join('') || '<p class="empty1">Nothing has changed here yet.</p>';
+}
+Object.assign(ACT, {
+  isstate: b => { if (IS.state === b.dataset.s) return; IS.state = b.dataset.s; IS.page.rows = []; readIssues('page'); },
+  isread: b => readIssues(b.dataset.is), isrepos: b => repoSheet((b.dataset.k || '').startsWith('is-first')),
+  ischip: b => { const v = IS[b.dataset.is], ref = b.dataset.ref; v.off.has(ref) ? v.off.delete(ref) : v.off.add(ref); v.page = 0; drawIssues(b.dataset.is); },
+  isclear: b => { const v = IS[b.dataset.is]; v.q = ''; v.off.clear(); const i = $(`[data-isq=${b.dataset.is}]`); if (i) { i.value = ''; i.focus(); } drawIssues(b.dataset.is); },
+  ispage: b => { IS[b.dataset.is].page += +b.dataset.n; drawIssues(b.dataset.is); const el = $(`#is-${b.dataset.is}`); if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({block: 'start'}); },
+  issize: b => pick(b, {opts: [10, 25, 50, 100].map(n => ({v: n, label: `${n} per page`})), cur: IS.page.size, onPick: n => { IS.page.size = n; IS.page.page = 0; drawIssues('page'); }}),
+  islimit: b => pick(b, {opts: [25, 50, 100].map(n => ({v: n, label: `${n} per repository`})), cur: IS.limit, onPick: n => { IS.limit = n; readIssues('page'); }}),
+  isfold: () => { IS.foldOpen = !IS.foldOpen; render(true); }
+});
+document.addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.isq; if (!k) return; IS[k].q = e.target.value; IS[k].page = 0; drawIssues(k); });
+/* Each visit asks the hosts again; a colleague's edit to the plan does not. */
+window.addEventListener('hashchange', () => { if (st.view === 'issues') IS.page.read = false; if (st.view === 'sprint') IS.fold.read = false; });
+
 /* ---------- routing ---------- */
-const VIEWS = {home, plan, project: projectView, sprint: sprintView, feedback: feedbackView};
+const VIEWS = {home, plan, project: projectView, sprint: sprintView, feedback: feedbackView, issues: issuesPage};
 const after = {
+  issues: () => { if (issuesOn() && !IS.page.read) readIssues('page'); },
   plan: () => { if (st.pmode !== 'map') return; drawMap(); if (!mapObs && window.ResizeObserver) { mapObs = new ResizeObserver(() => drawMap()); } const m = $('#map'); if (m && mapObs) { mapObs.disconnect(); mapObs.observe(m); } },
   project: () => { const ph = new URLSearchParams(location.hash.split('?')[1] || '').get('phase'); if (ph && !st._phaseShown) { st._phaseShown = ph; st.open.add(+ph); setTimeout(() => { const r = $(`[data-row="phase:${ph}"]`); r && r.scrollIntoView({block: 'center'}); }, 0); } }
 };
 async function route() {
   const h = location.hash || '#/home', [path, qs] = h.slice(1).split('?'), parts = path.split('/').filter(Boolean);
   const was = st.view + ':' + st.pid + ':' + st.spn;
-  st.view = ['home', 'plan', 'project', 'sprint', 'feedback'].includes(parts[0]) ? parts[0] : 'home';
+  st.view = Object.hasOwn(VIEWS, parts[0]) ? parts[0] : 'home';
   if (st.view === 'sprint') { const n = +parts[1] || 0; if (n !== st.spn) st.spn = n; const m = new URLSearchParams(qs || '').get('mode'); st.smode = m === 'planning' || m === 'during' ? m : ''; }
   if (st.view === 'project') { const id = +parts[1] || 0; if (id !== st.pid) { st.pid = id; st.open = new Set(); st.msOpen = new Set(); st.adding = 0; st.shot = false; st._phaseShown = null; S.plan = S.plan && S.plan.project.id === id ? S.plan : undefined; } if (!id) { location.replace(projectHref()); return; } }
   if (st.view === 'plan') fload(qs);
