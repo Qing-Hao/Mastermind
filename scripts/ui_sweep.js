@@ -891,6 +891,45 @@ c('HEALTH', 'every page in light and dark: no error, no failed request', async (
   }
 });
 
+/* Each page, and what is on it once it is drawn from what was read. */
+const PAGES = () => ({home: ['#/home', '#attn'], time: ['#/plan', '.rm-lane'], board: ['#/plan?view=board', '.board'], map: ['#/plan?view=map', '#map .node'], project: [`#/project/${P().search}`, '.plan'],
+  sprint: ['#/sprint', '.spt'], wins: ['#/wins', '.wn:not(.eg)'], issues: ['#/issues', '#view >> text=not switched on'], review: [`#/review/team/${TODAY.getFullYear()}`, '.rvgrid']});
+const oneWin = () => api('POST', '/api/wins', {summary: 'Ten seconds, not a day.', said_by: 'Mei'});
+/* A page opened by its address, with nothing read before it. */
+const openAt = async (page, [hash, sel]) => { await page.goto('about:blank'); await page.goto(`${BASE}/static/calm/index.html${hash}`); await page.waitForSelector(sel); };
+/* Another page, and what is drawn the moment it is asked for. */
+const turnTo = (page, hash) => page.evaluate(h => new Promise(done => { addEventListener('hashchange', () => done(document.querySelector('#view').textContent.trim()), {once: true}); location.hash = h; }), hash);
+c('NEXT', 'from any page opened by its address to any other: never an error, nor an empty answer to what is still being read', async (page, extra) => {
+  await oneWin(); const all = PAGES(), names = Object.keys(all);
+  const pairs = names.flatMap(a => names.filter(b => b !== a).map(b => [a, b])), walk = async (p, mine) => {
+    for (const [a, b] of mine) {
+      const at = `${a} to ${b}`; await openAt(p, all[a]); const first = await turnTo(p, all[b][0]);
+      ok(!/No sprint yet|No wins|Could not/.test(first), `${at}: at first it says "${first.slice(0, 60)}"`);
+      await p.waitForSelector(all[b][1], {timeout: 8000}).catch(() => { throw new Fail(`${at}: never drawn, says "${p.problems[0] || ''}"`); }); ok(!p.problems.length, `${at}: ${p.problems[0]}`);
+    }
+  };
+  const three = [page, await extra(), await extra()]; await Promise.all(three.map((p, i) => walk(p, pairs.filter((_, k) => k % 3 === i))));
+  /* Known already, so drawn at once: no Loading between Home and the timeline, nor back to anything read before. */
+  await openAt(page, all.home); ok(!/^Loading/.test(await turnTo(page, '#/plan')), 'Loading, though Home had read what the timeline needs'); await page.waitForSelector('.rm-lane');
+  await turnTo(page, '#/sprint'); await page.waitForSelector('.spt'); await turnTo(page, '#/wins'); await page.waitForSelector('.wn');
+  for (const [k, seen] of [['#/home', /^(?!Loading)/], ['#/sprint', /^Sprint/], ['#/wins', /Ten seconds/], ['#/plan', /^Plan/]]) { const t = await turnTo(page, k); ok(seen.test(t), `${k} was read before and says "${t.slice(0, 40)}"`); }
+});
+c('NEXTBAD', 'the next page cannot be read: it says so, a live change reads it again, and the page after is not told the same', async page => {
+  const all = PAGES(), fell = r => r.fulfill({status: 500, json: {detail: 'The disk is full.'}}), said = () => textOf(page, '#view');
+  for (const [name, path] of [['time', 'portfolio'], ['board', 'graph'], ['map', 'graph'], ['home', 'portfolio'], ['wins', 'wins']]) {
+    if (name === 'wins') await oneWin();
+    await openAt(page, all.sprint); await page.route(`**/api/${path}`, fell); await turnTo(page, all[name][0]);
+    await until(async () => /Could not load: The disk is full/.test(await said()), `${name} does not say it could not be read: "${(await said()).slice(0, 60)}"`);
+    ok(/^Loading/.test(await turnTo(page, name === 'home' ? '#/plan' : '#/home')), `the page after ${name} starts with its error`); await turnTo(page, all[name][0]);
+    await until(async () => /Could not load/.test(await said()), `${name}, asked again`);
+    await page.unrouteAll({behavior: 'ignoreErrors'}); await api('PUT', `/api/projects/${P().search}`, {notes: 'Changed while it could not: ' + name}); await page.waitForSelector(all[name][1]);
+  }
+  /* A change landing while the page is still being read: Loading stays Loading, and the page comes once. */
+  await openAt(page, all.sprint); let go; const held = new Promise(r => { go = r; }); await page.route('**/api/graph', async r => { await held; await r.continue(); });
+  ok(/^Loading/.test(await turnTo(page, all.map[0])), 'not said to be loading'); await api('PUT', `/api/projects/${P().search}`, {notes: 'Changed meanwhile.'}); await page.waitForTimeout(700);
+  ok(/^Loading/.test(await said()), 'drawn before it was read'); go(); await page.waitForSelector(all.map[1]);
+}, {allow: [/500/]});
+
 /* ----- Sprint (amendment 19) -----
  * Sprint files are not put back by /api/import, so every case that writes one
  * puts its text back itself, and the one that creates a file runs last. */

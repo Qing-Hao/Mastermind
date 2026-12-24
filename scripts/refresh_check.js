@@ -25,6 +25,11 @@
 // reproduced in Chromium, and is the reason a write into the focused box is the
 // finding here.
 
+// It asks one thing of the new view (`calm.js`) too: going from a page opened by
+// its address to another draws nothing before that one has been read. The Plan
+// was drawn from a portfolio nobody had asked for yet, threw, and left the
+// person on the page they came from.
+
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -358,17 +363,87 @@ async function run() {
     box["project-notes"].value);
 }
 
+// --- the new view: the next page waits for its own reads ------------------------
+
+// Boots the real `calm.js` on one page of an empty team, then goes to another
+// whose reads are never answered. Returns what `#view` says, or the throw.
+async function calmTurn(first, next) {
+  const node = stubNode();
+  // The shell's own elements, each keeping what is drawn into it. Anything inside
+  // them is not there to be found: an endless stub in its place would be read for
+  // ever by the code that draws names in a box.
+  const shell = {};
+  const part = (id) => shell[id] = shell[id] || new Proxy({ innerHTML: "" }, {
+    get: (target, key) => (key in target ? target[key] : node[key]),
+  });
+  const view = part("#view");
+  const portfolio = { projects: [], phases: [], milestones: [] };
+  const empty = {
+    "/auth/status": {}, "/api/projects": [], "/api/late": { groups: [], ready: [] },
+    "/api/portfolio": portfolio, "/api/milestones": [], "/api/sprints": [], "/api/wins": [],
+    "/api/graph": { ...portfolio, quarter_goals: {}, dependencies: [] },
+  };
+  const turned = [];
+  let answering = true;
+  const context = {
+    document: {
+      createElement: () => node, addEventListener: () => {}, body: node, documentElement: node,
+      activeElement: null, visibilityState: "visible",
+      querySelector: (query) => (/^#[\w-]+$/.test(query) ? part(query) : null), querySelectorAll: () => [],
+    },
+    location: { hash: first, host: "check", protocol: "http:", pathname: "/calm", href: "" },
+    history: { replaceState: () => {} }, console, setTimeout: () => 0, clearTimeout: () => {},
+    setInterval: () => 0, clearInterval: () => {},
+    fetch: (url) => (answering
+      ? Promise.resolve({ ok: true, status: 200, json: async () => empty[String(url).split("?")[0]] ?? {} })
+      : new Promise(() => {})),
+    matchMedia: () => node, scrollTo: () => {}, URLSearchParams,
+    CSS: { escape: (value) => value },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    WebSocket: class { constructor() { this.readyState = 3; } },
+    addEventListener: (type, handler) => { if (type === "hashchange") turned.push(handler); },
+  };
+  context.window = context;
+  vm.createContext(context);
+  vm.runInContext(read("calm/calm.js"), context, { filename: "calm.js" });
+  await settle();
+  const opened = view.innerHTML;
+  answering = false;
+  context.location.hash = next;
+  let threw = "";
+  // `route` is async, so a throw while drawing is its promise's, not ours.
+  for (const handler of turned) Promise.resolve(handler()).catch((error) => { threw = error.message; });
+  await settle();
+  return { opened, says: threw ? `threw: ${threw}` : view.innerHTML };
+}
+
+async function calmPages() {
+  const plain = (html) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 70);
+  const pages = ["#/home", "#/plan", "#/plan?view=board", "#/plan?view=map", "#/sprint", "#/wins"];
+  for (const first of ["#/sprint", "#/wins"]) {
+    for (const next of pages.filter((one) => one !== first)) {
+      const { opened, says } = await calmTurn(first, next);
+      check(`${first} is drawn once read`, !!opened && !opened.includes("Loading"), plain(opened));
+      check(`${first} to ${next} says Loading until it is read`, says.includes("Loading"), plain(says));
+    }
+  }
+  const known = await calmTurn("#/home", "#/plan");
+  check("the Plan's timeline is drawn at once after Home", !known.says.includes("Loading")
+    && known.says.includes("rm-head"), plain(known.says));
+}
+
 // A read the check never answers would wait forever, so nothing here may.
 setTimeout(() => {
   console.error("refresh_check: still waiting after 10s -- a read was never answered");
   process.exit(1);
 }, 10000).unref();
 
-run().then(() => {
+run().then(calmPages).then(() => {
   if (failures === 0) {
     console.log("refresh clean: a live refresh never writes into the box being typed "
       + "in, a save's redraw included, keeps the plan it drew until it can draw "
-      + "again, and still draws once the caret leaves");
+      + "again, and still draws once the caret leaves; the new view draws no page "
+      + "before it is read");
     process.exit(0);
   }
   console.log("");
