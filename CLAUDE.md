@@ -7,7 +7,7 @@ deliverables. All data in one SQLite file.
 small team plans out of one instance, served from a container; two people editing
 one thing is a 409 naming the field, never a silent overwrite, and who is in
 which cell is drawn as a badge. Sign-in is Keycloak's over OIDC — **a gate, not
-an account model**: nothing about a person is stored. See non-negotiable 7.
+an account model**: it keeps who can be named, and nothing else about them.
 
 **This file is routing, not a record.** It says where things live, how to run
 them, and how to work here. It deliberately does not describe what is already
@@ -177,7 +177,9 @@ Two placement rules that are easy to get wrong:
 ## Non-negotiables
 
 Short list, because no commit records a decision *not* to build something. Detail
-and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
+and argument are in `PROMPT.md`, `feature_request.md` and `git log`. **A feature
+that breaks none of these needs no exception written here**: its lines go in its
+amendment and one row of the table below.
 
 1. **The timeline never auto-reschedules.** Dates belong to the user. Every rule
    reports; nothing repairs. A plan may sit in a warning state forever. Layout and
@@ -216,257 +218,67 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    work, never a person: `feature` means asked for from outside, and recording
    *who* asked makes it a row keyed by a person. PROMPT.md amendment 5 carries
    the argument.
-6. **Rule numbering is never reused** (V5 is deleted, not dormant; FR numbers gap
-   where things shipped). A gap means "look in `git log`".
-7. **Never build:** ticket tracking, comments, activity feeds, notifications,
-   accounts/roles/permissions, external integrations, BI dashboards, mobile
-   layouts. The one LLM script is a knowing exception, not a precedent.
+6. *Moved to "How a change lands" (amendment 23). The number is not reused.*
+7. **No scoring people, no notifications, no writing outside.** *(Rewritten
+   2026-12-24, PROMPT.md amendment 23. It was a list of kinds of feature never to
+   build; these three lines are what that list was for.)*
+   - **No scoring or ranking people outside the year review.** Showing what
+     somebody has open now is a readout; adding up what they have done, to
+     compare them, is a score. A name on a thing says who to ask.
+   - **No notifications.** A readout is fine: worked out when the page is read,
+     and the same for everyone. It is a notification once it remembers who
+     looked (dismiss, snooze, unread, "new since") or reaches out (push, email).
+     **The test: does this need to remember who is looking?**
+   - **Never write to an outside system.** Reading one is fine. What the app calls
+     today: Keycloak to sign in, the issue hosts to read, and the review's AI box,
+     which sends that page's figures.
 
-   **Narrowed 2026-08-21, not dropped.** Keycloak over OIDC is now built, and it
-   is *a gate, not an account model*: the app asks the realm "is this you" and
-   stores nothing about the answer. Presence shows a name it was handed; it does
-   not record one.
+   Anything else the old list named (comments, roles, an activity feed,
+   dashboards, a mobile layout) is **not refused and not approved**: it is asked
+   for like any other feature, and has to earn its place.
+8. **Nothing is planned from a sum of points.** A total inside one sprint file is
+   for looking at, and nothing reads it. Only the year review adds up across
+   sprints, and only looking back. Not built without asking: a forecast, a
+   velocity warning, fitting work into a sprint by its points, generating
+   sprints from a project's dates, and a `sprint_goal` column.
 
-   **Narrowed again 2026-09-08 — the gate now keeps a directory.** `person`
-   (`sub`, `handle`, `display_name`) is one row per person, upserted at sign-in
-   and seeded from `sso_allowlist`. It answers *who can be named* and nothing
-   else, so that `@handle` in a sprint file's PIC column can be picked rather than
-   spelled from memory. PROMPT.md amendment 6 carries the argument.
+### What each built feature keeps to
 
-   Still never built, and each is the line where the gate would become the tracker
-   the brief forbids — **roles, permissions, per-user views**, an **assignee
-   column**, per-user preferences, and any *further* row keyed by a person.
-   *(`created_by` and "an audit log" stood on this list until 2026-09-17 — see the
-   fourth narrowing below. A row recording **who last changed a field** is now
-   built; a row recording **who owns a thing** is still refused, and the two are
-   not the same. The one exception is `project.owner` — see the sixth narrowing
-   below — which is a string on the project, not a row keyed by a person.)*
-   Four specific traps, because the directory makes each of them one column
-   away:
+Design, not non-negotiables: each line is argued in its amendment, and a new
+amendment can change it. Read the amendment before touching the feature.
 
-   - **`person` gains no timestamp.** No `last_seen`, no `first_seen`. The app
-     does not record when it saw you.
-   - **Assignment is markdown, never a column.** A PIC cell is text in a file;
-     `deliverable` gains no `assignee`. Non-negotiable 4 is unchanged.
-   - **`/api/mine` and the who-has-what dashboard derive on read**, from the
-     sprint files and the handle asked about — the `/api/late` genus. No
-     dismissal, no snooze, no "new since you last looked", no per-person mute.
-   - **The dashboard is ungated and there is no root user.** Everyone opens the
-     same page and sees the same thing. A viewer seeing more than another viewer
-     is a permission.
+| Feature | Amendment | Easy to break |
+|---|---|---|
+| The directory (`person`) | 6 | Who can be named, nothing more: no timestamp, no preference. Who does a task is text in a sprint file, never a column. |
+| Roles | 4, 6 | There are none: everyone sees and can do the same. |
+| Issues | 7 | Read through, never stored; no issue linked to a deliverable; nothing derived from one. `issues_audit` logs connection settings only, with no person and no token value. |
+| Who changed what (`item_version`) | 8, 15, 17 | No rule, stage or date reads it. `author` is a copy of the name. Out of the export, cleared by an import. A failed log never fails a write. |
+| Sprint file history | 9 | Snapshots are files in `sprints/.history/`, never rows. No blame per block: a block's index moves. |
+| Owner, challenge | 10 | Text only, and nothing derives from either. No owner on a phase, no challenge on a deliverable. |
+| Totals in a sprint file | 11, 19, 21 | One file only, never per person, and no reader. |
+| Moved dates: reason, cause, baseline | 15, 17 | A baseline changes only by a reasoned reset. Causes are never counted per person. |
+| Year review | 16, 17, 18 | Hidden, nothing stored, and nothing outside the page reads its figures. |
+| Finishing, the person filter | 18 | Finishing reads no deliverable tick. The person is in the link only. |
+| Sprint page | 19, 20, 21 | A heading is never read for meaning. The ended sprint is never written to. |
+| Good feedback | 22 | About the work, never a teammate. No reply, rating or status. |
 
-   `person` is excluded from `/api/export` for the reason the `sso_` columns are —
-   see `db.export_all`.
+### Secrets
 
-   **Narrowed a third time 2026-09-09 — the app reads somebody else's issue
-   tracker.** An Issues page and a Sprint-tab count panel list open issues from
-   configured repositories and **link out to the host** for every one of them.
-   Read through, store nothing: no issue table, no cached state, no sync — the
-   `/api/late` genus, reaching one hop further. Off unless
-   `MASTERMIND_ISSUES` is on; environment-only and **not a column**, because the
-   settings row travels in `/api/export` and a column would carry the feature into
-   a deployment never meant to reach the internet. Repositories and their
-   per-repo tokens are `issues_` columns, stripped from the export exactly as
-   `sso_` is. PROMPT.md amendment 7 carries the argument.
-
-   Still refused, and each is where the reader becomes the tracker: **no
-   `deliverable.issue_id`** or external key of any kind, **no write-back** (no
-   comment, close, label or assignment — the link out is the feature), nothing
-   per-person (no "my issues", dismissal, snooze or unread count), and nothing
-   derived from an issue by any rule, stage or date.
-
-   **`issues_audit` is a real exception, bounded on purpose.** It logs changes to
-   the Issues configuration — `at`, repository, field, old, new. It is allowed for
-   external connection settings *only*, never for planning data; it **records no
-   person**, because nothing it answers needs one; it **never records a token
-   value**, only that one changed; and it is out of `/api/export`. Do not
-   generalise it to anything else — `item_version` below is a separate argument,
-   not this table widened.
-
-   **Narrowed a fourth time 2026-09-17 — a roadmap row records who last changed
-   each field.** `item_version` (`entity`, `entity_id`, `field`, `old_value`,
-   `new_value`, `author`, `at`) is append-only, one row per field changed, and the
-   hover tip on a field reads the newest row naming it. This is the audit log the
-   list above refused and the `created_by` it named, **built deliberately**:
-   "who moved this date" is a question the person *is* the answer to, where
-   `issues_audit`'s question was settled by a timestamp alone. PROMPT.md
-   amendment 8 carries the argument and is the thing to read before touching it.
-
-   The bounds, and each is where it would become the tracker:
-
-   - **Nothing derives from a version row.** No rule, stage, date, warning or
-     chart reads one. Non-negotiable 1 is untouched.
-   - **Planning rows only** — project, phase, deliverable, milestone, quarter
-     goal. Not sprint files: the markdown *is* the record there, and `Ctrl+Z`
-     answers "take that back".
-   - **`author` is a string copy of the handle, never a foreign key.** `person`
-     gains no column, no row and no timestamp.
-   - **No second person-keyed row rides in on it.** No per-person filter, no
-     "changes since you last looked", no notification, no digest.
-   - **Out of `/api/export`, cleared by `/api/import`** — an export names people,
-     and import preserves ids, so a carried-over log would attach real names to
-     rows that now mean something else.
-   - **A failed log never fails a write.** Gate off means an empty author.
-
-   Retention is `MASTERMIND_VERSION_KEEP_DAYS`, default 1825 (about five years),
-   `0` to switch it off; the newest row per field is never pruned. Environment-only
-   and not a column, for `MASTERMIND_ISSUES`'s reason. **At that default the prune
-   does not fire for years** — it is a mechanism that exists, not a bound that
-   currently bites.
-
-   **Narrowed a fifth time 2026-09-17 — a sprint file keeps its older selves.**
-   `write_sprint_file` copies the current text into `sprints/.history/` before it
-   overwrites, and `sprint_edit` records who saved, when, and what the save
-   replaced. PROMPT.md amendment 9 carries the argument; it widens amendment 8,
-   which had excluded sprint files.
-
-   **Snapshots are files, never rows** — no sprint content enters the database,
-   which is the whole of the sprint design. `sprint_files()` scans for `*.md` and
-   never descends, so `.history/` is invisible to the app that made it.
-
-   **There is no per-block blame, and that is a limit rather than a gap.** A block
-   is addressed by its index and the index shifts when anyone inserts above it, so
-   blame against one would be confidently wrong a week later. Per-block identity
-   means changing the markdown format, which is a fresh decision.
-
-   Also: `templates/sprint.md` is not snapshotted (git is its history); a restore
-   is a write and logs itself; nothing is ever listed across files, because that
-   is the activity feed still refused. Capped by `MASTERMIND_SPRINT_KEEP` per file
-   (default 50, `0` unlimited), coalesced to one snapshot per file per ten minutes,
-   whoever is saving *(per author until 2026-12-11, when two people in one file
-   filled the cap within a minute; PROMPT.md amendment 9)*.
-
-   **Narrowed a sixth time 2026-10-27 — a project names who answers for it, and
-   a phase can raise a challenge.** `project.owner` is free text for management
-   to call — a string copy, never a foreign key; `phase.challenge` is a note that
-   needs discussion, never a status. PROMPT.md amendment 10 carries the argument,
-   and FR-7 keeps the phase half refused. The lines: **nothing derives from
-   either**; **no owner on a phase, no challenge on a deliverable**; **nothing per
-   owner** (no filter, grouping, total or "my projects"); **no severity or
-   resolved tick**; and **no chart reads who raised a challenge** — amendment 8's
-   "no chart reads a version row" holds. Both travel in `/api/export`.
-
-   **Widened 2026-12-08 — a date change carries why.** `item_version.reason`
-   is required for a committed date (amendment 15); `phase` and `milestone` gain
-   a **baseline** that is never overwritten except by an explicit, reasoned
-   reset, and an **actual** date set by the tick. Nothing derives from any of
-   it, and there is **no role** — anybody can do each thing with a reason.
-
-   **Narrowed again 2026-12-08 — a year in review, per team and per person.**
-   One hidden page (`#/review/<team|handle>/<year>`, in no menu, no key) counts
-   what each person owned and did and what the team delivered, derived on read
-   from the plan, the sprint files and the reasons in `item_version`. PROMPT.md
-   amendment 16 carries the rules and the argument. The lines: **nothing is
-   stored**, **nothing outside the page reads a review figure**, **nothing
-   remembers who looks**, and a PIC share is **text in the cell**, never a
-   column. Its AI box is the one outbound call the app makes besides Issues —
-   off unless `OPENAI_API_KEY` is set, and it sends the page's figures.
-
-   **Widened 2026-12-16 — a moved deadline names its cause.** Amendment 15's
-   reason gains a `cause` picked from a short, team-extendable list
-   (`item_version.cause`), which overturns 15's "no category". Read off it, on
-   read: a project's slip history, a highlight on a project that keeps slipping
-   for the same cause, a "dates moved since last sprint" checklist written into
-   a new sprint file, and planning accuracy per quarter on the review page.
-   PROMPT.md amendment 17. The lines: **causes are never counted per person** —
-   who moved a date stays on each line, the sum by person is refused;
-   **nothing derives from a cause, a highlight or a tick**; a highlight is not a
-   rule or a stage and cannot be dismissed.
-
-   **Changed 2026-12-20 — a project is finished by a person, and the Plan reads
-   for one person.**
-   - Every checkpoint reached now reads **`ready`** ("Ready to finish"), no
-     longer `done`.
-   - Only **Mark finished** (a required summary of what was delivered, at most
-     200 characters) or **Close without finishing** (amendment 17's cause plus
-     a sentence, at most 200 characters) stores `done`. How it ended is in
-     `project.end_*`, which travels in the export.
-   - A one-time migration keeps every project that read `done` before reading
-     `done`, as plain "Done" with no words.
-   - The year review's Delivered counts finished projects only.
-   - The Plan's **person filter** shows what one person owns and what they
-     have open sprint rows on, marked apart. This overturns amendment 10's "no
-     filter by owner".
-
-   PROMPT.md amendment 18. The lines:
-   - **The button reads no deliverable tick** (non-negotiable 4).
-   - **Nothing else derives from `end_*`**, beyond the project list moving
-     a project ended over two weeks ago (`end_on`) into Archive.
-   - **No per-person total and no saved person**: the person is in the link
-     only.
-   - **"Works on" is read from the sprint files each time**, and never
-     stored.
-
-   **Added 2026-12-24 — good feedback has a place.** What a user or stakeholder
-   said about the work, who said it (free text, never a foreign key), the day,
-   and evidence: a link and up to three images, kept in the database and carried
-   by `/api/export`. PROMPT.md amendment 22. The lines: **an entry names no
-   teammate** and is never counted or grouped by speaker or owner; **nothing
-   derives from it**, the year review and its AI box included; and **no reply,
-   rating, status or "new"**, which is where it becomes comments or an inbox.
-
-   **A readout is not a notification, and the difference is memory.** The overdue
-   bell (`GET /api/late`) counts what is past its date, derived on read from the
-   rows and today. Everyone sees the same list and nothing about it is stored, so
-   it is the same genus as the offline badge beside it. It becomes the forbidden
-   thing the moment it remembers: a dismissal, a snooze, a "new since you last
-   looked", a per-person mute — each is a row keyed by a person. Push, email and
-   a history of what was late last week are out for their own reasons (external
-   integration; FR-6 needs a store). **The test before adding to it: does this
-   need to remember who is looking?**
-
-   **The gate is configured on its own page, secrets included** *(changed
-   2026-08-21 — it was environment-only before, and PROMPT.md amendment 4 carries
-   the argument).* Client secret, session key, redirect URI override and the
-   plain-http flag are `sso_` columns in the settings row; the matching
-   environment variables are a fallback, read only where a column is empty.
-   `db.settings_for_export` strips the whole `sso_` prefix from `/api/export`,
-   which is the one line keeping a secret out of the JSON — **a sign-in column
-   added without that prefix walks straight into the file.**
-
-   **`data/roadmap.db` is therefore a secret-bearing file**, along with every copy
-   in `data/backups/` and any `.bak`. Clear the secret on the page before handing
-   one to anybody.
-
-   **Two are not columns and must not become columns.** `MASTERMIND_SSO=off` is
-   the recovery hatch, unreachable from inside a gate that is broken;
-   `MASTERMIND_PUBLIC` decides whether the Sign-in page is itself gated, and as a
-   column it could lock away the page that edits it. The AI provider key stays
-   environment-only too — `OPENAI_API_KEY`, read by the CLI script and by the
-   review page's AI box, never a column.
-8. **Still not to be built without asking** (PROMPT.md Phase 2): sprint generation
-   from a project's date range, `sprint_goal` as a column, allocating deliverables
-   into sprints against velocity, the delivery forecast. And **nothing sums points
-   across a window** — that is a points-per-day constant in disguise, which the
-   capacity design forbids outright.
-
-   **A sprint table's Total row is not that sum** *(added 2026-10-27, PROMPT.md
-   amendment 11)*. It adds whichever columns of one table the file marks, and
-   knows nothing about points. The lines: **nothing reads a Total cell** (no rule,
-   warning, chart or readout; a velocity warning is not built and needs its own
-   decision), and **no total crosses files**.
-
-   **The year review is the one exception to both** *(2026-12-08, PROMPT.md
-   amendment 16)*: it sums done sprint rows across a calendar year, per person.
-   A look back that nothing plans from — no capacity, forecast or velocity
-   warning may read it, and that is the line to hold.
-
-   **The Sprint page's linked-versus-extra bar is the Total row split in two**
-   *(2026-12-20, PROMPT.md amendment 19)*: the SP of rows with a `D-` reference
-   against the rest, inside one sprint file. Nothing plans from it, it never
-   crosses files and never splits by person. Its "Due soon" panel and "at
-   risk" mark are readouts that write nothing, and "New sprint" copies the
-   unfinished rows someone ticks without writing to the ended sprint.
-
-   **The Sprint page is drawn in the file's own sections** *(2026-12-22,
-   PROMPT.md amendment 20)*: each task table under its own heading, projects as
-   parents inside it, subtasks as further lines of the task cell. A heading is
-   never read for meaning, and a subtask is counted nowhere.
-
-   **A sprint row is written first and linked after** *(2026-12-24, PROMPT.md
-   amendment 21)*: Add row asks nothing, and the link is picked on the row's own
-   tag, by project. It replaces amendment 19's "a row links first". A table's
-   marked Total row is drawn on the page.
+- **`data/roadmap.db` holds secrets**, and so does every copy in `data/backups/`
+  and any `.bak`: the sign-in secret, the session key and the issue tokens. Clear
+  them on their pages before handing a copy to anybody.
+- **A sign-in column is named `sso_`, an issues column `issues_`.**
+  `db.settings_for_export` strips both prefixes, and that is all that keeps a
+  secret out of `/api/export`. A column without its prefix walks straight into
+  the file.
+- **Names and logs stay out of the export too**: `person`, `item_version`, `sprint_edit`
+  and `issues_audit` are left out by `db.export_all` not listing them.
+- **Environment only, never a column**, each for its own reason:
+  `MASTERMIND_SSO=off` (the way back in when the gate is broken),
+  `MASTERMIND_PUBLIC` (it decides whether the Sign-in page is gated),
+  `MASTERMIND_ISSUES`, `MASTERMIND_VERSION_KEEP_DAYS` and
+  `MASTERMIND_SPRINT_KEEP` (a column would travel in the export), and
+  `OPENAI_API_KEY`.
 
 ## How a change lands
 
@@ -489,6 +301,8 @@ requester comes back to each with its context forgotten. Claude does the review.
   Each PR lists what it claims (the template asks). Just before merging, re-read
   `main`, and the PR merging second renumbers. CI catches a repeated amendment,
   but not a repeated export version.
+- **A number is never reused**: a rule's, an FR's or a non-negotiable's. V5 is
+  deleted, not dormant, and a gap means "look in `git log`".
 - **A fix lands with the test that failed without it**: pytest for the API and
   rules, a `*_check.js` for the frontend. A regression caught once by hand is
   caught by CI after that.
