@@ -27,7 +27,7 @@ button{cursor:pointer;background:none;border:0;padding:0}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
 h1,h2,h3,p{margin:0}
 .scroll{overflow-x:auto}
-.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100%}
+.app{position:relative;display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100%}
 
 /* sidebar */
 .side{background:var(--side);padding:14px 10px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh;overflow:auto}
@@ -973,24 +973,23 @@ html[data-mode=dark]{--lvw:38%}
 .held:is(input,textarea){caret-color:transparent}
 #view .page.shot .held{box-shadow:none}#view .page.shot .lvp{display:none}
 .lvp{position:absolute;z-index:3;display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px 0 2px;border-radius:999px;background:var(--lv);color:#fff;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;text-decoration:none;letter-spacing:0;cursor:default}
-.lvp i,.lvu i{font-style:normal;font-weight:700;font-size:10px;display:grid;place-items:center;min-width:16px;height:16px}
+.lvp i{font-style:normal;font-weight:700;font-size:10px;display:grid;place-items:center;min-width:16px;height:16px}
 .cw>.lvp,.cw>.lvp *{text-indent:0}   /* the task's first line is indented past its tag; the badge is not */
 .lvp.tight b{display:none}.lvp.tight{padding:0 2px}
 .lvp.free{padding-right:3px}.lvp.tight.free i{display:none}
 .lvtake{height:16px;padding:0 7px;border-radius:999px;background:#fff;color:var(--lv);font-size:11px;font-weight:700}
 .lvtake:hover{filter:brightness(.93)}.lvtake:focus-visible{outline-color:#fff;outline-offset:-3px}
-/* At the foot of the sidebar, and in view however long the project list is. */
-.lvstrip{margin-top:auto;position:sticky;bottom:-14px;z-index:1;background:var(--side);padding:10px 4px 6px;display:flex;flex-wrap:wrap;gap:4px 6px}
-.lvstrip.few{display:grid;gap:1px}
+/* Out of the page's flow, so nothing moves when somebody comes or goes. */
+.online{position:absolute;top:16px;right:22px;z-index:4;display:flex}.online[hidden]{display:none}
+.lvu{display:grid;place-items:center;width:28px;height:28px;margin-left:3px;border-radius:50%;background:var(--lv);color:#fff;font-size:11px;font-weight:700;letter-spacing:.01em;box-shadow:0 0 0 2px var(--bg)}
+.lvu:is(:hover,:focus-visible){z-index:1;transform:translateY(-1px)}
+.lvu.away{background:color-mix(in srgb,var(--lv) 16%,var(--bg));color:color-mix(in srgb,var(--lv),#fff var(--lvw))}
+body:has(.page.shot) .online{display:none}
+@media print{.online{display:none}}
+/* The lost connection is said at the foot of the sidebar, in view however long the project list is. */
+.lvstrip{margin-top:auto;position:sticky;bottom:-14px;z-index:1;background:var(--side);padding:10px 4px 6px;display:grid}.lvstrip[hidden]{display:none}
 .lvstrip:not([hidden])+.bottom{margin-top:0;padding-top:4px}
-.lvu{display:flex;align-items:center;gap:9px;padding:4px 6px;border-radius:var(--rs);min-width:0}
-.lvstrip:not(.few) .lvu{padding:2px}
-.lvu:hover{background:var(--hover)}
-.lvu i{flex:none;width:22px;height:22px;border-radius:50%;background:var(--lv);color:#fff}
-.lvu span{min-width:0;display:grid;line-height:1.25}
-.lvu b{font-size:13px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.lvu small{font-size:12px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lvdown{display:flex;gap:9px;padding:4px 6px;font-size:12.5px;line-height:1.35;color:var(--muted)}
 .lvdown b{display:block;color:var(--warn);font-weight:600}
 .lvdown i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--warn);margin-top:5px}
-@media (max-width:860px){.lvstrip{margin:0;position:static;padding:0}.lvstrip.few{display:flex}}
+@media (max-width:860px){.lvstrip{margin:0;position:static;padding:0}.online{position:static;justify-content:flex-end;padding:10px 18px 0}}

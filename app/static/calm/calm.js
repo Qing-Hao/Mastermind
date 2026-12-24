@@ -440,10 +440,20 @@ function badge(el, name, u) {
   p.querySelector('button').onclick = e => { e.preventDefault(); e.stopPropagation(); live.want = {hold: u.holding, name, k: el.dataset.k, until: Date.now() + 3000}; sendLive({type: 'take', field: u.holding}); };
   el.after(p);
 }
+/* Where the last line of a sprint cell's words ends, read off the copy behind the box. */
+function wordsEnd(el) {
+  const m = el.closest('.cw')?.querySelector('.nmirror'); if (!m) return -Infinity;
+  const r = document.createRange(); r.selectNodeContents(m); const all = [...r.getClientRects()].filter(x => x.width), low = Math.max(...all.map(x => x.bottom));
+  return Math.max(...all.filter(x => x.bottom > low - 4).map(x => x.right));
+}
 function placeBadges() {
   $$('.lvp').forEach(p => {
     const el = p.lvEl, r = el.getBoundingClientRect(), btn = el.matches('button'), room = (el.closest('td, dd') || el.parentElement).getBoundingClientRect().right;
-    p.classList.toggle('tight', !btn && r.width < 240); p.style.left = p.style.top = '0px';
+    const end = wordsEnd(el), covers = () => r.right - p.getBoundingClientRect().width - 8 < end;
+    p.style.left = p.style.top = '0px'; p.classList.toggle('tight', !btn && r.width < 240);
+    if (covers()) p.classList.add('tight');
+    /* Words that run to the very edge: on the corner, where only the edge is. */
+    if (covers()) { const c = p.getBoundingClientRect(); p.style.left = r.right - c.width / 2 - c.left + 'px'; p.style.top = r.top - c.height / 2 - c.top + 'px'; return; }
     const q = p.getBoundingClientRect(), x = btn && r.right + 4 + q.width <= room ? r.right + 4 : r.right - q.width - 4, 
       /* In a line of a table, on that line, or under a long text's last words; anywhere else, on the top edge, clear of the text. */
       y = !el.closest('td, dd, .dlrow') ? r.top - q.height / 2 : r.height > 44 ? r.bottom - q.height - 4 : r.top + (r.height - q.height) / 2;
@@ -501,13 +511,13 @@ function hrefOf(u) {
   return VIEWS[u.view] ? `#/${u.view}` : u.view ? `/#/${u.view}` : '#/home';   // a page only classic has yet
 }
 function drawStrip(all) {
-  const el = $('#lvstrip'); if (!el) return;
-  const at = JSON.parse(live.said || '{}'), few = all.length < 4;
-  const html = live.down ? '<p class="lvdown" role="status"><i></i><span><b>Reconnecting…</b> Other people’s changes are not showing.</span></p>'
-    : all.map(u => { const here = u.view === at.view && String(u.key) === String(at.key), where = here ? 'on this page' : placeOf(u), row = `${whoIs(u)}, ${here ? where : `on ${where}`}`;
-      return `<a class="lvu lvh${liveHue(u.name)}" href="${esc(hrefOf(u))}" data-lvgo="${u.id}" data-k="lv-${u.id}" aria-label="${esc(row)}" data-tip="${esc(row)}. Press to go there"><i>${esc(initials(u.name))}</i>${few ? `<span><b>${esc(whoIs(u))}</b><small>${esc(where)}</small></span>` : ''}</a>`; }).join('');
-  if (el.lvHtml !== html) { el.innerHTML = html; el.lvHtml = html; }
-  el.classList.toggle('few', few || live.down); el.hidden = !html;
+  const put = (el, html) => { if (!el) return; if (el.lvHtml !== html) { el.innerHTML = html; el.lvHtml = html; } el.hidden = !html; };
+  put($('#lvstrip'), live.down ? '<p class="lvdown" role="status"><i></i><span><b>Reconnecting…</b> Other people’s changes are not showing.</span></p>' : '');
+  /* At the top right of every page, where the classic page has them: whoever is on
+     this page first and in full colour, anybody elsewhere after them and pale. */
+  const at = JSON.parse(live.said || '{}'), here = u => u.view === at.view && String(u.key) === String(at.key);
+  put($('#online'), [...all.filter(here), ...all.filter(u => !here(u))].map(u => { const row = `${whoIs(u)}, ${here(u) ? 'on this page' : u.view ? `on ${placeOf(u)}` : placeOf(u)}`;
+    return `<a class="lvu lvh${liveHue(u.name)} ${here(u) ? '' : 'away'}" href="${esc(hrefOf(u))}" data-lvgo="${u.id}" data-k="lv-${u.id}" aria-label="${esc(row)}" data-tip="${esc(row)}. Press to go there">${esc(initials(u.name))}</a>`; }).join(''));
 }
 document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('[data-lvgo]'), u = a && live.users.find(x => x.id === +a.dataset.lvgo); if (u && u.field) goTo(u, Date.now() + 4000); });
 /* The field itself, once its page has loaded and what folds round it is open. A miss just stops at the page. */
@@ -978,7 +988,7 @@ function side() {
     ${issuesOn() ? `<a class="item" href="#/issues" data-k="nav-issues" ${st.view === 'issues' ? 'aria-current="page"' : ''}>${ic('issue')}Issues</a>` : ''}
     ${''/* Year in review is hidden on purpose (amendment 16). To list it, one more line like these: href="#/review". */}
     ${S.loaded ? plist() : ''}
-    <div class="lvstrip" id="lvstrip" role="group" aria-label="Also here" hidden></div>
+    <div class="lvstrip" id="lvstrip" hidden></div>
     <div class="bottom">
       <button type="button" class="item" data-act="mode" data-k="side-mode">${ic(st.mode === 'dark' ? 'sun' : 'moon', 16)}${st.mode === 'dark' ? 'Light' : 'Dark'}</button>
       <button type="button" class="item" data-act="settings" data-k="side-settings">${ic('gear', 16)}Settings</button>
