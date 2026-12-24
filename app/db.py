@@ -1269,6 +1269,23 @@ def versions_in_year(year, fields):
     return rows_to_dicts(rows)
 
 
+def versions_of_fields(fields):
+    """Every logged change to `fields`, in any year, oldest first.
+
+    For planning accuracy (PROMPT.md amendment 17): a date due in January may
+    have been moved the year before, so the calendar year is the wrong cut.
+    """
+    fields = list(fields)
+    if not fields:
+        return []
+    holes = ",".join("?" for _ in fields)
+    with connect() as connection:
+        rows = connection.execute(
+            f"SELECT * FROM item_version WHERE field IN ({holes}) ORDER BY at, id",
+            fields).fetchall()
+    return rows_to_dicts(rows)
+
+
 def blame(entity, entity_ids):
     """Who last touched each field of these rows: {entity_id: {field: row}}.
 

@@ -7858,6 +7858,26 @@ def test_the_review_never_counts_a_closed_project_as_delivered(client, sprints):
     assert [one["id"] for one in mine["closed"]] == [project["id"]]
 
 
+def test_the_team_review_says_how_the_plan_held_and_a_person_s_does_not(client, sprints):
+    project, phase = review_plan(client, sprints)
+    client.put(f"/api/phases/{phase['id']}", json={
+        "duration_weeks": 5, "reason": "More screens than thought", "cause": "Scope grew"})
+    client.put(f"/api/phases/{phase['id']}", json={
+        "status": "done", "delivered_on": "2026-04-06", "reason": "Finished on the 6th",
+        "cause": "Other"})
+
+    accuracy = client.get("/api/review?year=2026").json()["accuracy"]
+    first = accuracy["quarters"][0]
+    # Promised Friday 27 March: late by ten days, in the quarter it was due.
+    assert (first["due"], first["kept"], first["late"], first["median_late_days"]) == (1, 0, 1, 10)
+    assert first["causes"] == [{"cause": "Scope grew", "count": 1}]
+    assert "accuracy" not in client.get("/api/review?year=2026&subject=QingHao").json()
+
+    # A project closed without finishing never counts (amendment 18).
+    client.put(f"/api/projects/{project['id']}", json=CLOSE_WITHOUT_FINISHING)
+    assert client.get("/api/review?year=2026").json()["accuracy"]["due"] == 0
+
+
 def test_the_calm_front_end_is_gated_like_the_shell(client, realm):
     sign_in(client, realm, arm=True)
     client.cookies.clear()
