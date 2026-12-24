@@ -6643,6 +6643,40 @@ def test_a_connection_test_uses_the_stored_token_when_the_page_sends_none(client
     assert answer.json()["ok"] is True
 
 
+@pytest.mark.parametrize("address", [
+    "https://evil.example.com", "http://api.github.com", "https://api.github.com:8443",
+    "https://api.github.com@evil.example.com"])
+def test_a_stored_token_never_follows_a_changed_address(client, issues_on, monkeypatch, address):
+    """Changing only the address and pressing Test would hand the token to that server."""
+    configure_repos(client, [GITHUB_REPO])
+    sent = []
+    monkeypatch.setattr(issues, "http_client", lambda timeout=None: httpx.Client(
+        transport=httpx.MockTransport(lambda request: sent.append(request) or httpx.Response(200, json=[]))))
+    moved = {**GITHUB_REPO, "base_url": address, "token": None}
+    answer = client.post("/api/issues/test", json=moved)
+    assert answer.status_code == 200 and answer.json()["ok"] is False
+    assert "Type the token again" in answer.json()["message"]
+    saved = client.put("/api/issues/repos", json={"repos": [moved]})
+    assert saved.status_code == 400 and "Type the token again" in saved.json()["detail"]
+    assert sent == [] and "t0ken" not in answer.text + saved.text
+    # Refused whole: the repository still points where it did, token and all.
+    [held] = issues.repos_from_json(db.get_settings()["issues_repos"])
+    assert (held["base_url"], held["token"]) == ("", "t0ken")
+    # Typing it again, or going without one, is how the address does change.
+    for token in ("retyped", ""):
+        assert client.post("/api/issues/test", json={**moved, "token": token}).json()["ok"] is True
+        assert "t0ken" not in str(sent[-1].headers)
+    configure_repos(client, [{**moved, "token": ""}])
+    assert issues.repos_from_json(db.get_settings()["issues_repos"])[0]["base_url"] == address
+
+
+@pytest.mark.parametrize("address", ["https://api.github.com", "https://API.github.com:443/"])
+def test_a_stored_token_is_kept_when_the_same_host_is_spelled_out(client, issues_on, address):
+    configure_repos(client, [GITHUB_REPO])
+    configure_repos(client, [{**GITHUB_REPO, "base_url": address, "token": None}])
+    assert issues.repos_from_json(db.get_settings()["issues_repos"])[0]["token"] == "t0ken"
+
+
 def test_a_failed_connection_test_is_an_answer_not_an_error(client, issues_on, monkeypatch):
     monkeypatch.setattr(
         issues, "http_client",

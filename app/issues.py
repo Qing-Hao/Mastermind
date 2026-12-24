@@ -258,6 +258,41 @@ def repo_ref(repo):
     return f"{(repo.get('provider') or '').lower()}:{project_path(repo)}"
 
 
+def host_of(repo):
+    """The server a repository's token is sent to: scheme, host and port.
+
+    Read off the address that is actually requested, by the library that requests
+    it, so a spelling the two would disagree on cannot pass for the same host.
+    """
+    url = httpx.URL(issues_url(repo))
+    return (url.scheme, url.host, url.port)
+
+
+def carry_token(repo, stored):
+    """`repo` with its token settled, `stored` being the repositories as saved.
+
+    A token of None is the page saying "the one you have": it shows a mask and
+    never the secret. **That holds only while the token would go to the server it
+    was given for.** Otherwise anybody who can open this page could change the
+    address, press Test, and read somebody else's token off their own server. A
+    repository whose owner or name changed has no stored token, as before.
+    """
+    if repo.get("token") is not None:
+        return clean_repo(repo)
+    repo = clean_repo(repo)
+    held = next((one for one in stored if repo_ref(one) == repo_ref(repo)), None)
+    if not held or not held["token"]:
+        return repo
+    try:
+        same = host_of(held) == host_of(repo)
+    except httpx.InvalidURL:
+        same = False
+    if not same:
+        raise IssuesError(f"{repo_label(repo)} has a new address, so its stored token was not "
+                          "used. Type the token again, or press Forget token to go without one.")
+    return {**repo, "token": held["token"]}
+
+
 def repo_label(repo):
     """What to call it on screen: whatever was typed, else `owner/name`."""
     return (repo.get("label") or "").strip() or project_path(repo)

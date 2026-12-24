@@ -5333,16 +5333,14 @@ def test_issue_repo(body: IssueRepoIn):
 
     The token in the body is the one just typed on the page; an absent one falls
     back to what is already stored for that repository, which is what makes the
-    button work without retyping a secret. Neither is written anywhere -- not to
-    the settings row, and not to the change log.
+    button work without retyping a secret -- on the host it was stored for and no
+    other (`issues.carry_token`). Neither is written anywhere -- not to the
+    settings row, and not to the change log.
     """
     issues_on_or_404()
     repo = body.model_dump()
-    if repo.get("token") is None:
-        stored = {issues.repo_ref(row): row.get("token", "") for row in stored_repos()}
-        repo["token"] = stored.get(issues.repo_ref(repo), "")
     try:
-        return issues.test_repo(issues.clean_repo(repo))
+        return issues.test_repo(issues.carry_token(repo, stored_repos()))
     except issues.IssuesError as error:
         # 200 with `ok: false`, not a 4xx: the request was fine and the answer is
         # what the page is asking for. A failed test is a result, not an error.
@@ -5354,18 +5352,13 @@ def write_issue_repos(body: IssueReposIn):
     """Replace the configured repositories, and log what moved. The only write here."""
     issues_on_or_404()
     before = stored_repos()
-    token_of = {issues.repo_ref(repo): repo.get("token", "") for repo in before}
     incoming = []
     for entry in body.repos:
-        repo = entry.model_dump()
         # An absent token means the page sent the mask back rather than a new
-        # secret. Carry the stored one forward, keyed by the repository it
-        # belongs to -- a repository that was renamed has no stored token to
-        # carry, which is correct: to the host it is a different repository.
-        if repo.get("token") is None:
-            repo["token"] = token_of.get(issues.repo_ref(repo), "")
+        # secret, and the stored one is carried forward -- unless the address
+        # changed, which refuses the save rather than quietly dropping the token.
         try:
-            incoming.append(issues.clean_repo(repo))
+            incoming.append(issues.carry_token(entry.model_dump(), before))
         except issues.IssuesError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 
