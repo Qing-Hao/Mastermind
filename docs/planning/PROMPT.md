@@ -1215,46 +1215,58 @@ the text above, **the amendment wins** — the code follows the amendments.
     unchanged, and "Due soon" still adds a linked row, because there the
     deliverable is what was pressed.
 
-22. **Good feedback has a place: what was said, who said it, and the
-    evidence.** *(Added 2026-12-24. A new kind of record. Non-negotiable 7's
+22. **Wins: what the team achieved, and what others said about it.** *(Added
+    2026-12-24 as "good feedback"; renamed and widened the same day, before any
+    of it was built into `main`. A new kind of record. Non-negotiable 7's
     "comments" and "activity feeds" stay refused, and the lines below are where
     this would become either.)*
 
     The requester: *"no place to collect good feedback (summary, evidence
-    screenshot or other, who are saying this)"*.
+    screenshot or other, who are saying this)"*; then, on what would make people
+    use it: *"call it Wins, team can add their own, the wins can be a milestone
+    the team achieved, or something we get recognised by the others, it must
+    give some examples for the people so they start sharing it"*.
 
-    **It is what users and stakeholders say about the work**, kept so it is
-    still there when somebody asks what a project achieved. An entry has:
+    **A win is one of two things**: something the team achieved, or recognition
+    from somebody else. It has:
 
     - a **summary**, required, at most 500 characters;
-    - **who said it**, required, free text: a name, a team, a customer. Usually
-      somebody outside the directory, so a string and never a foreign key, as
-      `project.owner` is (amendment 10);
-    - the **day** it was said, today unless changed;
-    - **evidence**, optional: one link, and up to three images (PNG, JPEG, GIF
-      or WebP, 2 MB each);
-    - the **project** it is about, or none, for the product as a whole.
+    - **who said it**, free text: a name, a team, a customer. Filled in for
+      recognition and empty for the team's own. Usually somebody outside the
+      directory, so a string and never a foreign key, as `project.owner` is
+      (amendment 10). **There is no stored "kind"**: whether somebody is named is
+      what tells the two apart, so the two cannot disagree;
+    - the **day**, today unless changed;
+    - **something to show for it**, optional: one link, and up to three images
+      (PNG, JPEG, GIF or WebP, 2 MB each);
+    - the **project** it is about, or none, for the team as a whole.
 
-    **Where.** One Feedback page listing every entry, newest first, filtered by
+    **Examples are part of the feature, not decoration.** An empty page shows
+    what a win looks like, of both sorts, small ones included; the form offers
+    ways to begin a sentence. An example is always marked as one, is never
+    stored, and never counts as an entry.
+
+    **Where.** One Wins page listing every entry, newest first, filtered by
     project; and the same entries on the project they are about, where one is
     added with the project already filled in. A project that is deleted leaves
-    its feedback behind, about no project.
+    its wins behind, about no project.
 
     **Images live in the database**, so one file is still the whole dataset
     (Data model). They travel in `/api/export` with the rest, because an export
-    that dropped the evidence would not restore what was wiped. A large picture
-    is made smaller in the browser before it is sent.
+    that dropped them would not restore what was wiped. A large picture is made
+    smaller in the browser before it is sent.
 
     **The lines:**
 
     - **It is about the work, not a teammate.** There is no "who is this praise
       for" field, and nothing is counted, grouped or ranked by speaker or by
       owner. Whoever writes the entry may put a teammate's name, or "the team",
-      in the summary: that is text, and nothing reads it. *(Asked on 2026-12-24
-      whether an entry should credit a teammate, the requester chose this:
-      "keep feedback about the work only, as i can add in the alias".)*
+      in the summary: that is text, and nothing reads it. *(Asked whether an
+      entry should credit a teammate, the requester chose this: "keep feedback
+      about the work only, as i can add in the alias".)*
     - **Nothing derives from it.** No rule, stage, date, warning, chart or
-      review figure reads an entry, and the AI box is not sent one.
+      review figure reads an entry, and the AI box is not sent one. A reached
+      checkpoint does not become a win by itself: somebody shares it.
     - **Not a conversation.** No reply, reaction, rating, status or
       notification; no "new since you last looked".
     - **Not an inbox for requests.** A complaint or a feature request belongs
@@ -1273,7 +1285,7 @@ the text above, **the amendment wins** — the code follows the amendments.
     machine, and 7 carried its list of things never to build: tickets, comments,
     activity feeds, notifications, accounts, integrations, dashboards, mobile.
     Sign-in, the directory, Issues, the change log, sprint history, owners, the
-    year review, the person filter and good feedback each had to be written as an
+    year review, the person filter and Wins each had to be written as an
     exception to it. A rule with that many exceptions was no longer deciding
     anything; it made every feature argue the same case again, and the few lines
     that did matter were hard to find among them.
@@ -1302,7 +1314,7 @@ the text above, **the amendment wins** — the code follows the amendments.
 
     - **Every earlier amendment stands**, with the lines it drew for its own
       feature. The directory still has no timestamp, an issue is still not linked
-      to a deliverable, and feedback still has no field for a teammate. Those are
+      to a deliverable, and a win still has no field for a teammate. Those are
       now that feature's design, changed by a new amendment, and no longer an
       exception to a rule.
     - **A deliverable is still not a task** (non-negotiable 4): no assignee, no
