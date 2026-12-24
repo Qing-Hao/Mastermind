@@ -400,8 +400,9 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    **Added 2026-12-24 — good feedback has a place.** What a user or stakeholder
    said about the work, who said it (free text, never a foreign key), the day,
    and evidence: a link and up to three images, kept in the database and carried
-   by `/api/export`. PROMPT.md amendment 22. The lines: **an entry names no
-   teammate** and is never counted or grouped by speaker or owner; **nothing
+   by `/api/export`. PROMPT.md amendment 22. The lines: **no field for a
+   teammate** (a name typed in the summary is only text), and never counted or
+   grouped by speaker or owner; **nothing
    derives from it**, the year review and its AI box included; and **no reply,
    rating, status or "new"**, which is where it becomes comments or an inbox.
 

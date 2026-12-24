@@ -1244,10 +1244,12 @@ the text above, **the amendment wins** — the code follows the amendments.
 
     **The lines:**
 
-    - **It names nobody on the team.** An entry is about work, not about a
-      teammate: no "who is this praise for", and nothing counted, grouped or
-      ranked by speaker or by owner. Whether praise for a person belongs in the
-      year review is a separate decision and is not taken here.
+    - **It is about the work, not a teammate.** There is no "who is this praise
+      for" field, and nothing is counted, grouped or ranked by speaker or by
+      owner. Whoever writes the entry may put a teammate's name, or "the team",
+      in the summary: that is text, and nothing reads it. *(Asked on 2026-12-24
+      whether an entry should credit a teammate, the requester chose this:
+      "keep feedback about the work only, as i can add in the alias".)*
     - **Nothing derives from it.** No rule, stage, date, warning, chart or
       review figure reads an entry, and the AI box is not sent one.
     - **Not a conversation.** No reply, reaction, rating, status or
