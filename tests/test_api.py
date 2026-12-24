@@ -1430,7 +1430,7 @@ def test_kind_survives_a_round_trip(client):
     })
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 16
+    assert exported["version"] == 17
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
     assert client.post("/api/import", json=exported).status_code == 200
@@ -1533,7 +1533,7 @@ def test_owner_and_challenge_survive_a_round_trip(client):
     client.put(f"/api/phases/{phase['id']}", json={"challenge": "Keys late"})
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 16
+    assert exported["version"] == 17
     assert exported["projects"][0]["owner"] == "Aisha Rahman"
     assert exported["phases"][0]["challenge"] == "Keys late"
 
@@ -2120,7 +2120,7 @@ def test_quarter_goals_survive_the_export_round_trip(client):
         "goal": "One platform.", "target": "Released.", "achieved": True,
     })
     export = client.get("/api/export").json()
-    assert export["version"] == 16
+    assert export["version"] == 17
     assert export["quarter_goals"][0]["period"] == "2026-Q3"
 
     assert client.post("/api/import", json=export).status_code == 200
@@ -2190,7 +2190,7 @@ def test_stage_track_and_department_survive_a_round_trip(client):
     make_direction(client, "Build caching", track="Developer experience")
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 16
+    assert exported["version"] == 17
 
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
@@ -2240,7 +2240,7 @@ def test_a_version_9_export_imports_and_drops_its_drafting_flag(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 16
+    assert exported["version"] == 17
     assert "draft_complete" not in exported["projects"][0]
     assert exported["milestones"] == []
     # A plan that was flagged drafted arrives with nothing to aim at, so the
@@ -2323,7 +2323,7 @@ def test_a_version_4_export_imports_with_every_deliverable_ongoing(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 16
+    assert exported["version"] == 17
     # Even under a phase marked done -- the tick is the user's to set, and a
     # phase status is not evidence about any particular deliverable.
     assert exported["deliverables"][0]["done"] == 0
@@ -7337,7 +7337,7 @@ def test_promises_and_deliveries_survive_a_round_trip(client):
     client.put(f"/api/phases/{phase['id']}", json={
         "status": "done", "delivered_on": "2026-01-15", "reason": "Finished on the 15th"})
     exported = client.get("/api/export").json()
-    assert exported["version"] == 16
+    assert exported["version"] == 17
     assert client.post("/api/import", json=exported).status_code == 200
     back = plan_of(client, project["id"])["phases"][0]
     assert (back["baseline_end"], back["delivered_on"]) == ("2026-01-16", "2026-01-15")
@@ -7738,7 +7738,7 @@ def test_how_a_project_ended_travels_in_the_export(client):
     project = make_project(client)
     client.put(f"/api/projects/{project['id']}", json=CLOSE_WITHOUT_FINISHING)
     exported = client.get("/api/export").json()
-    assert exported["version"] == 16
+    assert exported["version"] == 17
     row = exported["projects"][0]
     assert (row["end_kind"], row["end_cause"]) == ("closed", "Priority changed")
     # The migration marker is this file's history, not the dataset.
@@ -8064,3 +8064,79 @@ def test_a_new_sprint_without_carry_is_the_template_as_before(client, sprints):
     assert created["carried"] == 0
     # Bytes, not read_text: that would turn a CRLF checkout's endings into LF.
     assert (sprints / created["name"]).read_bytes().decode("utf-8").partition("\n")[2] == template_body()
+
+
+# --- good feedback (PROMPT.md amendment 22) ---------------------------------
+
+PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"pixels").decode()
+
+
+def say(client, **fields):
+    response = client.post("/api/feedback", json={
+        "summary": "Finance closes in a day now.", "said_by": "Mei, Finance", **fields})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_feedback_keeps_what_was_said_who_said_it_and_the_evidence(client):
+    project = make_project(client)
+    made = say(client, project_id=project["id"], said_on="2026-12-01",
+               link="https://chat.example.com/1", images=[{"name": "thread.png", "data": PNG}])
+    assert (made["project_name"], made["said_by"]) == ("Payments", "Mei, Finance")
+    image = client.get(f"/api/feedback/images/{made['images'][0]['id']}")
+    assert image.content == base64.b64decode(PNG)
+    assert image.headers["content-type"] == "image/png"
+    assert image.headers["x-content-type-options"] == "nosniff"
+    later = say(client, summary="The product is quicker.", said_on="2026-12-05")
+    assert [one["id"] for one in client.get("/api/feedback").json()] == [later["id"], made["id"]]
+    assert later["project_id"] is None
+
+
+@pytest.mark.parametrize("fields, said", [
+    ({"summary": "  "}, "what was said"), ({"said_by": ""}, "who said it"),
+    ({"summary": "x" * 501}, "500"), ({"said_on": "soon"}, "day"),
+    ({"link": "javascript:alert(1)"}, "http"),
+    ({"images": [{"name": "page.png", "data": base64.b64encode(b"<svg onload=x>").decode()}]}, "page.png is not"),
+    ({"images": [{"name": "a.png", "data": PNG}] * 4}, "3 images"),
+    ({"images": [{"name": "big.png", "data": base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 2 * 1024 * 1024).decode()}]}, "2 MB"),
+])
+def test_feedback_refuses_what_is_missing_or_malformed_and_stores_nothing(client, fields, said):
+    response = client.post("/api/feedback", json={"summary": "Good.", "said_by": "Mei", **fields})
+    assert response.status_code == 422
+    assert said.lower() in response.json()["detail"].lower()
+    assert client.get("/api/feedback").json() == []
+
+
+def test_editing_feedback_swaps_a_picture_and_refuses_a_stale_write(client):
+    made = say(client, images=[{"name": "a.png", "data": PNG}], project_id=make_project(client)["id"])
+    path = f"/api/feedback/{made['id']}"
+    saved = client.put(path, json={"summary": "Two days, not ten.", "project_id": None,
+                                   "images": [{"name": "b.png", "data": PNG}],
+                                   "drop_images": [made["images"][0]["id"]],
+                                   "expect": {"summary": made["summary"]}}).json()
+    assert saved["summary"] == "Two days, not ten." and saved["said_by"] == made["said_by"]
+    assert saved["project_id"] is None and [one["name"] for one in saved["images"]] == ["b.png"]
+    stale = client.put(path, json={"summary": "Mine.", "expect": {"summary": made["summary"]}})
+    assert stale.status_code == 409 and stale.json()["detail"]["fields"] == ["summary"]
+    assert client.delete(path).status_code == 204
+    assert client.get(f"/api/feedback/images/{saved['images'][0]['id']}").status_code == 404
+
+
+def test_feedback_and_its_pictures_survive_the_export_round_trip_and_a_deleted_project(client):
+    project = make_project(client)
+    made = say(client, project_id=project["id"], images=[{"name": "a.png", "data": PNG}])
+    exported = client.get("/api/export").json()
+    client.delete(f"/api/projects/{project['id']}")
+    left = client.get("/api/feedback").json()
+    assert [(one["summary"], one["project_id"]) for one in left] == [(made["summary"], None)]
+    client.post("/api/import", json=exported)
+    assert client.get("/api/feedback").json() == [made]
+    assert client.get(f"/api/feedback/images/{made['images'][0]['id']}").content == base64.b64decode(PNG)
+
+
+def test_an_import_brings_in_no_script_link_and_no_file_that_is_not_a_picture(client):
+    client.post("/api/import", json={"version": 17, "projects": [], "feedback": [
+        {"id": 1, "project_id": None, "summary": "Hi", "said_by": "A", "said_on": "2026-12-01", "link": "javascript:x"}],
+        "feedback_images": [{"id": 1, "feedback_id": 1, "name": "x", "data": base64.b64encode(b"<html>").decode()}]})
+    [entry] = client.get("/api/feedback").json()
+    assert (entry["link"], entry["images"]) == ("", [])

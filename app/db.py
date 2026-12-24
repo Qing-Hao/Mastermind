@@ -5,9 +5,12 @@ copied for backup and opened with any SQLite browser. Rows come back as plain
 dicts, which is exactly what `app.validation` expects.
 """
 
+import base64
 import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
+
+from app.validation import image_type, web_link
 
 DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "roadmap.db")
 
@@ -319,6 +322,33 @@ CREATE TABLE IF NOT EXISTS quarter_goal (
     achieved INTEGER NOT NULL DEFAULT 0 CHECK (achieved IN (0, 1))
 );
 
+-- What users and stakeholders said about the work -- PROMPT.md amendment 22.
+--
+-- `said_by` is a string copy, never a foreign key: the speaker is usually
+-- somebody the directory has never seen. **No column names a teammate**, and
+-- there is no status, rating or reply: nothing derives from a row here.
+-- A deleted project leaves its feedback behind, about no project.
+CREATE TABLE IF NOT EXISTS feedback (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER REFERENCES project(id) ON DELETE SET NULL,
+    summary    TEXT NOT NULL,
+    said_by    TEXT NOT NULL,
+    said_on    TEXT NOT NULL,
+    link       TEXT NOT NULL DEFAULT ''
+);
+
+-- The evidence. In the file rather than beside it, so one file is still the
+-- whole dataset: a backup or an export that left the pictures behind would not
+-- restore what was lost. `type` is read from the bytes by
+-- `validation.image_type`, never taken from the upload.
+CREATE TABLE IF NOT EXISTS feedback_image (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    feedback_id INTEGER NOT NULL REFERENCES feedback(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL DEFAULT '',
+    type        TEXT NOT NULL,
+    data        BLOB NOT NULL
+);
+
 -- Who can be named, and nothing else. **The only row in this file keyed to a
 -- person**, and the whole of what non-negotiable 7 was narrowed to permit --
 -- PROMPT.md amendment 6 carries the argument. It exists so `@handle` in a sprint
@@ -485,6 +515,7 @@ CREATE TABLE IF NOT EXISTS sprint_edit (
 CREATE INDEX IF NOT EXISTS idx_phase_project ON phase(project_id);
 CREATE INDEX IF NOT EXISTS idx_deliverable_phase ON deliverable(phase_id);
 CREATE INDEX IF NOT EXISTS idx_milestone_project ON milestone(project_id);
+CREATE INDEX IF NOT EXISTS idx_feedback_image ON feedback_image(feedback_id);
 -- The blame read, and the order matters: the tip asks for one field of one row
 -- and wants the newest, so the index ends on `id` and the lookup is a seek to the
 -- end of a range rather than a scan and a sort.
@@ -1994,6 +2025,73 @@ def delete_quarter_goal(period):
         connection.execute("DELETE FROM quarter_goal WHERE period = ?", (period,))
 
 
+# --- good feedback ----------------------------------------------------------
+
+FEEDBACK_COLUMNS = ("project_id", "summary", "said_by", "said_on", "link")
+
+
+def list_feedback(feedback_id=None):
+    """Every entry, newest first, each with its images named but not loaded."""
+    where, args = ("WHERE f.id = ?", (feedback_id,)) if feedback_id is not None else ("", ())
+    with connect() as connection:
+        entries = rows_to_dicts(connection.execute(
+            f"""SELECT f.*, COALESCE(p.name, '') AS project_name
+                FROM feedback f LEFT JOIN project p ON p.id = f.project_id
+                {where} ORDER BY f.said_on DESC, f.id DESC""", args).fetchall())
+        images = rows_to_dicts(connection.execute(
+            "SELECT id, feedback_id, name FROM feedback_image ORDER BY id").fetchall())
+    held = {}
+    for image in images:
+        held.setdefault(image.pop("feedback_id"), []).append(image)
+    return [{**entry, "images": held.get(entry["id"], [])} for entry in entries]
+
+
+def get_feedback(feedback_id):
+    found = list_feedback(feedback_id)
+    return found[0] if found else None
+
+
+def create_feedback(fields, images=()):
+    """Write one entry with its images, `(name, type, bytes)` each, or nothing."""
+    with connect() as connection:
+        cursor = connection.execute(
+            f"INSERT INTO feedback ({', '.join(FEEDBACK_COLUMNS)}) VALUES (?, ?, ?, ?, ?)",
+            [fields[column] for column in FEEDBACK_COLUMNS])
+        connection.executemany(
+            "INSERT INTO feedback_image (feedback_id, name, type, data) VALUES (?, ?, ?, ?)",
+            [(cursor.lastrowid, *image) for image in images])
+    return get_feedback(cursor.lastrowid)
+
+
+def update_feedback(feedback_id, fields, add=(), drop=()):
+    """Change an entry's fields, and add or drop images, in one write."""
+    updates = {key: value for key, value in fields.items() if key in FEEDBACK_COLUMNS}
+    with connect() as connection:
+        if updates:
+            connection.execute(
+                f"UPDATE feedback SET {', '.join(f'{key} = ?' for key in updates)} WHERE id = ?",
+                [*updates.values(), feedback_id])
+        connection.executemany(
+            "DELETE FROM feedback_image WHERE id = ? AND feedback_id = ?",
+            [(image_id, feedback_id) for image_id in drop])
+        connection.executemany(
+            "INSERT INTO feedback_image (feedback_id, name, type, data) VALUES (?, ?, ?, ?)",
+            [(feedback_id, *image) for image in add])
+    return get_feedback(feedback_id)
+
+
+def delete_feedback(feedback_id):
+    with connect() as connection:
+        connection.execute("DELETE FROM feedback WHERE id = ?", (feedback_id,))
+
+
+def get_feedback_image(image_id):
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT name, type, data FROM feedback_image WHERE id = ?", (image_id,)).fetchone()
+    return dict(row) if row else None
+
+
 # --- dependencies -----------------------------------------------------------
 
 
@@ -2070,6 +2168,11 @@ def export_all():
         quarter_goals = rows_to_dicts(
             connection.execute("SELECT * FROM quarter_goal").fetchall()
         )
+        feedback = rows_to_dicts(connection.execute("SELECT * FROM feedback").fetchall())
+        feedback_images = [
+            {**dict(row), "data": base64.b64encode(row["data"]).decode("ascii")}
+            for row in connection.execute("SELECT * FROM feedback_image").fetchall()
+        ]
     return {
         # 3 added project.stage/track and settings.department_name; 4 dropped
         # the deliverable estimate and the V5 tolerance; 5 added deliverable.done;
@@ -2107,7 +2210,9 @@ def export_all():
         # reads `ready` now. A pre-16 file is converted on the way in by
         # `import_all` -- the same one-time step `migrate_ready_stage` runs on a
         # live file -- so an old backup restores as it was shown when made.
-        "version": 16,
+        # 17 added feedback and feedback_images, the pictures as base64
+        # (amendment 22). A pre-17 file has none.
+        "version": 17,
         "exported_at": now_iso(),
         # Sign-in configuration is stripped rather than exported. It describes
         # this deployment's gate, not the dataset -- an issuer and an allowlist
@@ -2139,6 +2244,8 @@ def export_all():
         "dependencies": dependencies,
         "milestones": milestones,
         "quarter_goals": quarter_goals,
+        "feedback": feedback,
+        "feedback_images": feedback_images,
     }
 
 
@@ -2214,6 +2321,8 @@ def import_all(payload):
         connection.execute("DELETE FROM item_version")
         connection.execute("DELETE FROM project_dependency")
         connection.execute("DELETE FROM quarter_goal")
+        connection.execute("DELETE FROM feedback_image")
+        connection.execute("DELETE FROM feedback")
         connection.execute("DELETE FROM milestone")
         connection.execute("DELETE FROM deliverable")
         connection.execute("DELETE FROM phase")
@@ -2357,6 +2466,28 @@ def import_all(payload):
                     as_flag(quarter_goal.get("achieved", 0)),
                 ),
             )
+
+        # Absent before version 17. A link or a picture is served to a browser, so
+        # each is checked here as it is on the way in through the page.
+        for entry in payload.get("feedback", []):
+            link = entry.get("link") or ""
+            connection.execute(
+                """INSERT INTO feedback (id, project_id, summary, said_by, said_on, link)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    entry["id"], entry.get("project_id"), entry.get("summary", ""),
+                    entry.get("said_by", ""), entry.get("said_on", ""),
+                    link if web_link(link) else "",
+                ),
+            )
+        for image in payload.get("feedback_images", []):
+            data = base64.b64decode(image.get("data") or "")
+            kind = image_type(data)
+            if kind:
+                connection.execute(
+                    """INSERT INTO feedback_image (id, feedback_id, name, type, data)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (image["id"], image["feedback_id"], image.get("name", ""), kind, data))
 
         for dependency in project_dependencies_from(payload):
             connection.execute(

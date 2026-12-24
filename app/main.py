@@ -6,6 +6,8 @@ The only rule enforced at write time is V3 (dependency cycles), which returns
 """
 
 import asyncio
+import base64
+import binascii
 import json
 import os
 import re
@@ -19,7 +21,7 @@ from typing import Literal
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
@@ -37,6 +39,8 @@ from app.markdown import (
     write_cells,
 )
 from app.validation import (
+    FEEDBACK_IMAGE_BYTES,
+    FEEDBACK_IMAGES_MAX,
     FORTNIGHT_DAYS,
     RULE_SUMMARY,
     STAGE_DONE,
@@ -48,9 +52,11 @@ from app.validation import (
     completion_fraction,
     deliverable_progress,
     find_dependency_cycle,
+    feedback_problem,
     fortnight_milestones,
     fortnight_slice,
     fortnight_window,
+    image_type,
     is_quarter_period,
     is_scheduled,
     is_track_segment,
@@ -1141,6 +1147,33 @@ class QuarterGoalPatch(BaseModel):
     expect: Expectation = None
 
 
+class FeedbackImageIn(BaseModel):
+    name: str = ""
+    data: str   # base64; what it is gets read from the bytes
+
+
+class FeedbackIn(BaseModel):
+    # What somebody said about the work -- PROMPT.md amendment 22. `said_by` is
+    # free text and never a teammate credited; None is no project in particular.
+    project_id: int | None = None
+    summary: str
+    said_by: str
+    said_on: str = ""
+    link: str = ""
+    images: list[FeedbackImageIn] = []
+
+
+class FeedbackPatch(BaseModel):
+    project_id: int | None = None
+    summary: str | None = None
+    said_by: str | None = None
+    said_on: str | None = None
+    link: str | None = None
+    images: list[FeedbackImageIn] = []
+    drop_images: list[int] = []
+    expect: Expectation = None
+
+
 class DependencyIn(BaseModel):
     # Project to project: which piece of work has to land before another starts.
     predecessor_project_id: int
@@ -1529,7 +1562,12 @@ FIELD_LABELS = {
     "goal": "Goal",
     "name": "Name",
     "notes": "Notes",
+    "project_id": "Project",
     "project_template": "Project template",
+    "said_by": "Who said it",
+    "said_on": "Day",
+    "summary": "Summary",
+    "link": "Link",
     "sort_order": "Order",
     "stage": "Stage",
     "start_date": "Start date",
@@ -5049,6 +5087,105 @@ def remove_quarter_goal(period: str):
     require_period(period)
     db.delete_quarter_goal(period)
     announce_roadmap()
+
+
+# --- good feedback ----------------------------------------------------------
+#
+# PROMPT.md amendment 22. Kept, listed and read by nothing else: no rule, chart
+# or review figure asks for an entry.
+
+
+def require_feedback(feedback_id):
+    entry = db.get_feedback(feedback_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Feedback not found")
+    return entry
+
+
+def feedback_images_from(images, held=0):
+    """The uploads as `(name, type, bytes)`, or a 422 saying which one is not."""
+    if held + len(images) > FEEDBACK_IMAGES_MAX:
+        raise HTTPException(status_code=422, detail=f"An entry holds {FEEDBACK_IMAGES_MAX} "
+                            "images at most. Nothing was saved.")
+    ready = []
+    for image in images:
+        name = image.name.strip()[:120] or "image"
+        try:
+            data = base64.b64decode(image.data, validate=True)
+        except (binascii.Error, ValueError):
+            data = b""
+        kind = image_type(data)
+        if kind is None:
+            raise HTTPException(status_code=422, detail=f"{name} is not a PNG, JPEG, GIF or "
+                                "WebP image. Nothing was saved.")
+        if len(data) > FEEDBACK_IMAGE_BYTES:
+            raise HTTPException(status_code=422, detail=f"{name} is over "
+                                f"{FEEDBACK_IMAGE_BYTES // (1024 * 1024)} MB. Nothing was saved.")
+        ready.append((name, kind, data))
+    return ready
+
+
+def checked_feedback(entry):
+    """The entry's own fields, trimmed, or a 422."""
+    fields = {key: value.strip() if isinstance(value, str) else value
+              for key, value in entry.items() if key in db.FEEDBACK_COLUMNS}
+    problem = feedback_problem(fields)
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
+    if fields["project_id"] is not None:
+        require_project(fields["project_id"])
+    return fields
+
+
+@app.get("/api/feedback")
+def read_feedback():
+    return db.list_feedback()
+
+
+@app.post("/api/feedback", status_code=201)
+def add_feedback(body: FeedbackIn):
+    entry = body.model_dump()
+    entry["said_on"] = entry["said_on"] or date.today().isoformat()
+    made = db.create_feedback(checked_feedback(entry), feedback_images_from(body.images))
+    announce_roadmap()
+    return made
+
+
+@app.put("/api/feedback/{feedback_id}")
+def edit_feedback(feedback_id: int, body: FeedbackPatch):
+    existing = require_feedback(feedback_id)
+    require_unchanged(existing, body.expect, "feedback")
+    fields = body.model_dump(exclude_unset=True)
+    # A field sent as null is not a change; for the project it is the answer
+    # "about no project in particular".
+    fields = {key: value for key, value in fields.items()
+              if value is not None or key == "project_id"}
+    dropped = [image for image in existing["images"] if image["id"] in body.drop_images]
+    images = feedback_images_from(body.images, len(existing["images"]) - len(dropped))
+    saved = db.update_feedback(feedback_id, checked_feedback({**existing, **fields}),
+                               images, [image["id"] for image in dropped])
+    announce_roadmap()
+    return saved
+
+
+@app.delete("/api/feedback/{feedback_id}", status_code=204)
+def remove_feedback(feedback_id: int):
+    require_feedback(feedback_id)
+    db.delete_feedback(feedback_id)
+    announce_roadmap()
+
+
+@app.get("/api/feedback/images/{image_id}")
+def read_feedback_image(image_id: int):
+    """One picture, as the type its bytes say it is and nothing a browser may guess."""
+    image = db.get_feedback_image(image_id)
+    if image is None:
+        raise HTTPException(status_code=404, detail="Image not found")
+    return Response(image["data"], media_type=image["type"], headers={
+        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'",
+        # An id is never reused (AUTOINCREMENT) and a picture is never edited --
+        # except by an import, which a day's cache outlives at worst.
+        "Cache-Control": "private, max-age=86400"})
 
 
 # --- a sprint file's older selves --------------------------------------------
