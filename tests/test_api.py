@@ -8037,6 +8037,12 @@ def test_the_sprint_page_reads_the_total_row_the_file_marks_and_never_as_a_task(
     assert not table()["total"]["on"] and marked(table()["total"]) == {}
     page = client.get(f"{url}/page").json()
     assert len(page["rows"]) == 3 and page["split"]["sp"] == 8.5
+    # With a PIC it is a task somebody named "Total": drawn, and its points counted.
+    pic = table()["positions"]["pic"]
+    client.patch(f"{url}/cells", json={"at": block, "head": table()["head"],
+                                       "cells": [{"r": 3, "c": pic, "expect": "", "text": "@sam"}]})
+    page = client.get(f"{url}/page").json()
+    assert [row["task"] for row in page["rows"]][-1] == "Total" and table()["total"] is None
     # A table with no such row has none.
     assert page["tables"][-1]["total"] is None
 

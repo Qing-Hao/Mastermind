@@ -2572,6 +2572,10 @@ def test_a_new_row_goes_after_the_last_filled_one_and_never_below_the_total():
     assert next_row([filled, blank, blank, ["**Total**", "", "0", ""]], at) == {"row": 1, "blank": True}
     assert next_row([blank, filled, ["**Total**", "", "0", ""]], at) == {"row": 2, "blank": False}
     assert next_row([filled, ["Total", "", "3", ""]], at) == {"row": 1, "blank": False}
+    # A task somebody named "Total" is work: it has a PIC or a status, and a sum has neither.
+    assert next_row([filled, ["Total", "@sam", "7", ""]], at) == {"row": 2, "blank": False}
+    assert next_row([filled, ["Total", "", "", "Not Started"]], at) == {"row": 2, "blank": False}
+    assert next_row([filled, ["**Total**", "@sam", "0", ""]], at) == {"row": 1, "blank": False}
     # A status somebody moved on makes the row theirs, not a blank to write over.
     assert next_row([["", "", "", "Blocked"]], at) == {"row": 1, "blank": False}
     assert next_row([], at) == {"row": 0, "blank": False}

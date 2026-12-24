@@ -2943,16 +2943,23 @@ def subtasks(cell):
     return found
 
 
-def total_label_row(rows):
+def total_label_row(rows, positions):
     """Index of a last row whose first cell says Total, bold or not, or None.
 
     Bold is a sum (`markdown.total_row`); plain is what the editor's "Remove
     Total format" leaves behind. Neither is work, so neither is read as a task,
-    and a new row lands above both.
+    and a new row lands above both. **A plain one with a PIC or a status is
+    work**: somebody named a task "Total", and a sum has neither.
     """
-    if rows and rows[-1] and str(rows[-1][0] or "").strip().strip("*").strip().lower() == "total":
-        return len(rows) - 1
-    return None
+    if not rows or not rows[-1]:
+        return None
+    label = str(rows[-1][0] or "").strip()
+    if label.strip("*").strip().lower() != "total":
+        return None
+    if not label.startswith("**") and any(
+            _cell(rows[-1], positions.get(key, -1)) for key in ("pic", "status")):
+        return None
+    return len(rows) - 1
 
 
 def blank_row(row, positions):
@@ -2972,7 +2979,7 @@ def next_row(rows, positions):
     The first blank row after the last filled one, so rows read in the order they
     were added; failing that a row inserted at the end, above the Total.
     """
-    total = total_label_row(rows)
+    total = total_label_row(rows, positions)
     end = len(rows) if total is None else total
     after = max((at for at in range(end) if not blank_row(rows[at], positions)), default=-1) + 1
     return {"row": after, "blank": after < end}
@@ -3352,7 +3359,7 @@ def rows_into_table(table, positions, new_rows):
     head = list(table.get("head", []))
     rows = [list(row) for row in table.get("rows", [])]
     width = max([len(head)] + [len(row) for row in rows])
-    total = total_label_row(rows)
+    total = total_label_row(rows, positions)
     free = [at for at, row in enumerate(rows) if at != total and blank_row(row, positions)]
     for one in new_rows:
         if free:

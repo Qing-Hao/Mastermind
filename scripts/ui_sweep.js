@@ -923,6 +923,28 @@ c('SPR16', 'two people add a row at the same moment: both rows are there, and a 
     await page.unrouteAll({behavior: 'ignoreErrors'});
   });
 }, {allow: [/status of 409/, /^409 /]});
+c('SPR20', 'a row whose save fails while the next one is open is still there to try again', async page => {
+  const n = IDS.next_sprint, names = async () => (await spPage(n)).rows.map(r => r.task);
+  await keepFile(n, async () => {
+    await page.go(`#/sprint/${n}`, '.spt'); let k = 0; await page.route('**/api/sprints/*/{cells,blocks}', r => k++ ? r.continue() : r.fulfill({status: 500, json: {detail: 'Disk is full.'}}));
+    await page.click('[data-act="sradd"]'); await page.keyboard.type('First task'); await page.click('[data-act="sradd"]'); await page.keyboard.type('Second task'); await page.waitForTimeout(500); await page.click('.dates');
+    await until(async () => (await names()).includes('Second task'), 'the second was not saved'); ok(!(await names()).includes('First task'), 'the first save did not fail');
+    ok(/Not saved: .First task/.test(await textOf(page, '.sptab .gnote')), 'the first is nowhere'); await page.click('[data-act="srretry"]');
+    await until(async () => (await names()).includes('First task'), 'Try again did nothing'); await until(async () => !(await page.$('.sptab .gnote')), 'still said to be unsaved');
+    await page.unrouteAll({behavior: 'ignoreErrors'});
+  });
+}, {allow: [/500/]});
+c('SPR21', 'a name typed into one of several unnamed rows goes to that row, though one above it went', async page => {
+  const n = IDS.next_sprint;
+  await keepFile(n, async () => {
+    const f = await GET(`/api/sprints/${n}`), row = (pic, sp) => `|  | ${pic} |  | ${sp} |  | Not Started |  |  |\n`;
+    await api('PUT', `/api/sprints/${n}`, {text: f.text.replace('| **Total** |', `${row('@sam', 3)}${row('@riley', 5)}| **Total** |`), mtime: f.mtime});
+    await page.go(`#/sprint/${n}`, '.spt'); const mine = 'tr:has([data-sc$=":pic"][data-was="@sam"]) [data-sc$=":task"][data-was=""]'; await page.click(mine); await page.keyboard.type('Named by sam');
+    const g = await GET(`/api/sprints/${n}`); await api('PUT', `/api/sprints/${n}`, {text: g.text.split('\n').filter(l => !l.startsWith('| Upgrade CI runners')).join('\n'), mtime: g.mtime});
+    await page.waitForTimeout(600); await page.click('.dates');
+    const found = await until(async () => (await spPage(n)).rows.find(r => r.task === 'Named by sam'), 'the name was not written'); eq([found.pic, found.sp_raw], ['@sam', '3'], 'the name went to another row');
+  });
+});
 c('SPR2', 'due soon while planning: the unplanned deliverable, and + Add row writes a linked row', async page => {
   await keepFile(IDS.next_sprint, async () => {
     await page.go(`#/sprint/${IDS.next_sprint}`, '#duesoon');

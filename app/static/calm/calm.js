@@ -75,7 +75,7 @@ const st = {
   f: {track: new Set(), status: new Set(['dated', 'active', 'overdue', 'ready']), tier: new Set(), kind: new Set(), person: ''},
   as: '',                  // Home's "show for @handle", from the link only, never stored
   wnp: 0,                  // Wins: which project, from the link only
-  open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, draft: null, newrow: null, fopen: false, shot: false, arch: false, showIdeas: true, showDone: false,
+  open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, draft: null, newrow: null, unsaved: [], fopen: false, shot: false, arch: false, showIdeas: true, showDone: false,
   spn: 0, smode: '',       // Sprint: which file, and a mode picked by hand (else today against its dates)
   mode: 'light'
 };
@@ -1768,6 +1768,10 @@ function spRow(P, r, i) {
 const newRowIn = block => st.newrow && st.newrow.n === S.spage.number && st.newrow.block === block ? st.newrow : null;
 const newRowTr = (g, at) => { const later = (kind, name) => `<td><button type="button" class="later" tabindex="-1" data-act="srnewto" data-to="${kind}" aria-label="${name} of the new task">–</button></td>`;
   return `<tr class="xrow newrow"><td><div class="tc"><span class="xtag">extra</span>${wordBox('data-newrow data-k="newrow" placeholder="What is the task?" aria-label="New task"', g.text, 'st')}</div></td>${later('pic', 'PIC')}${at.sp >= 0 ? later('sp', 'SP') : ''}${at.status >= 0 ? later('status', 'Status') : ''}<td class="rxc"></td></tr>`; };
+/* Rows whose save failed while the next one was already open. One whose table
+   has gone is shown under the first, so it is never out of sight. */
+const unsavedRows = (P, s) => st.unsaved.map((g, i) => g.n === P.number && (g.block === s.block || (s === P.sections[0] && !P.sections.some(x => x.block === g.block)))
+  ? `<div class="gnote" role="alert" data-k="unsaved-${i}"><span>Not saved: “${esc(g.text)}”.</span><button type="button" class="linkb" data-act="srretry" data-i="${i}" data-block="${s.block}">Try again</button><button type="button" class="linkb" data-act="srforget" data-i="${i}">Drop it</button></div>` : '').join('');
 /* The table's own Total row (amendment 11): the file says which columns, and the
    sum is of this one table. It is no task, and nothing reads it. */
 const sumText = c => `<span data-sum="${c.c}">Σ ${esc(c.sum)}</span>${`<small class="skipped" data-skip="${c.c}" ${c.skipped ? '' : 'hidden'} data-tip="Not plain numbers, so left out of the sum">${c.skipped} skipped</small>`}`;
@@ -1793,7 +1797,7 @@ function spSections(P) {
     const parents = s.projects.map(g => `<tr class="grp" data-k="grp-${s.block}-${g.id ?? 'gone'}"><td colspan="${cols}">${g.missing ? '<b>Not in the plan any more</b>' : `<a href="#/project/${g.id}"><b>${esc(g.name)}</b></a>`} <span class="muted">· ${plural(g.rows.length, 'task')}</span>${g.at_risk ? ` · <span class="late">${g.at_risk} at risk</span>` : ''}</td></tr>${draw(g.rows)}`).join('');
     const extra = s.extra.length || g ? (s.projects.length ? `<tr class="grp x" data-k="grp-${s.block}-extra"><td colspan="${cols}">Not linked to a project</td></tr>` : '') + draw(s.extra) + (g ? newRowTr(g, at) : '') : '';
     return `<section class="sptab" data-sec="${s.block}"><h2>${esc(sectionName(s.heading) || 'Tasks')}<span class="cnt">${n}</span></h2>
-      ${n || g ? `<table class="spt rows"><thead><tr><th>Task</th><th class="p">PIC</th>${at.sp >= 0 ? '<th class="n">SP</th>' : ''}${at.status >= 0 ? '<th class="s">Status</th>' : ''}<th class="x"></th></tr></thead><tbody>${parents}${extra}</tbody>${total ? `<tfoot>${totalTr(t)}</tfoot>` : ''}</table>` : '<p class="empty1">Nothing here yet.</p>'}
+      ${n || g ? `<table class="spt rows"><thead><tr><th>Task</th><th class="p">PIC</th>${at.sp >= 0 ? '<th class="n">SP</th>' : ''}${at.status >= 0 ? '<th class="s">Status</th>' : ''}<th class="x"></th></tr></thead><tbody>${parents}${extra}</tbody>${total ? `<tfoot>${totalTr(t)}</tfoot>` : ''}</table>` : '<p class="empty1">Nothing here yet.</p>'}${unsavedRows(P, s)}
       <button type="button" class="linkb addrow" data-act="sradd" data-block="${s.block}" data-k="sradd-${s.block}">${ic('plus', 14, 2)}Add row</button>${n && !total && at.sp >= 0 ? `<button type="button" class="linkb addrow quiet" data-act="srtotadd" data-block="${s.block}" data-k="srtotadd-${s.block}">Σ Add total</button>` : ''}</section>`; }).join('');
 }
 function spBar(P) {
@@ -1917,7 +1921,7 @@ function putRow(block, text) {
   saving.add(one); one.add(P);
   taskQueue = taskQueue.then(async () => { const row = await placeRow(n, t, text), g = st.draft;
     if (g && g.n === n && g.block === block && g.row === r.row) g.row = row; r.row = row; })
-    .catch(e => { r.row = -1; fail(e); if (!st.newrow && S.spage && S.spage.number === n) st.newrow = {n, block, text}; })   // still there to try again
+    .catch(e => { r.row = -1; fail(e); if (!st.newrow && S.spage && S.spage.number === n) st.newrow = {n, block, text}; else st.unsaved.push({n, block, text}); })   // still there to try again, the next row being open or not
     .then(() => { saving.delete(one); return refresh(); });
   return r;
 }
@@ -1963,12 +1967,14 @@ function totalMenu(btn) {
   menu(btn, [...t.total.columns.filter(c => c.sum !== null || c.numbers || c.c === t.positions.sp).map(c => [`${c.sum !== null ? 'Stop summing' : 'Sum'} ${c.name}`, 'srsum', at(c.c)]), '-', ['Remove the total', 'srtotrm', at(0)]]);
 }
 /* The row an element was drawn for. Rows are addressed by position, and removing
-   one moves the rest, so the task it was drawn with has the last word. */
+   one moves the rest, so the task it was drawn with has the last word. Rows with
+   no name yet all share one, so those are told apart by their PIC and SP. */
 function rowOf(el) {
   const tr = el.closest('[data-srow]'), box = tr && tr.querySelector('[data-sc$=":task"]'); if (!box) return null;
   const [block, row] = box.dataset.sc.split(':').map(Number), rows = S.spage.rows.filter(x => x.block === block), name = box.dataset.was;
-  const here = rows.find(x => x.row === row); if (here && here.task === name) return here;
-  const same = rows.filter(x => x.task === name); return same.length === 1 ? same[0] : null;
+  const drawn = kind => tr.querySelector(`[data-sc$=":${kind}"]`)?.dataset.was, like = x => x.task === name && (!!name || ((drawn('pic') ?? x.pic) === x.pic && (drawn('sp') ?? x.sp_raw) === x.sp_raw));
+  const here = rows.find(x => x.row === row); if (here && like(here)) return here;
+  const same = rows.filter(like); return same.length === 1 ? same[0] : null;
 }
 function rowGone() { toast('That row was moved or removed since this was drawn. Try again.', null, 'bad'); refresh(); }
 /* Every write to a row waits its turn: two lines of one cell are one guarded
@@ -2154,7 +2160,8 @@ async function newSprint() {
 const ACT = {
   search, mode: () => { st.mode = st.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mm-calm-mode', st.mode); } catch (e) {} render(true); },
   settings: () => settingsSheet(), newproj: () => newProject(), pickme: b => pickMe(b),
-  sradd: b => openNewRow(+b.dataset.block), srnewto: b => newRowTo(b.dataset.to), srtotadd: b => addTotal(+b.dataset.block), srtotrm: b => dropTotal(+b.dataset.block), srtotal: b => totalMenu(b), srsum: b => sumColumn(+b.dataset.block, +b.dataset.c), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srlink: b => linkRow(b), srstatus: b => statusPick(b),
+  sradd: b => openNewRow(+b.dataset.block), srforget: b => { st.unsaved.splice(+b.dataset.i, 1); render(true); },
+  srretry: b => { const [g] = st.unsaved.splice(+b.dataset.i, 1); if (g) { putRow(+b.dataset.block, g.text); render(true); } }, srnewto: b => newRowTo(b.dataset.to), srtotadd: b => addTotal(+b.dataset.block), srtotrm: b => dropTotal(+b.dataset.block), srtotal: b => totalMenu(b), srsum: b => sumColumn(+b.dataset.block, +b.dataset.c), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srlink: b => linkRow(b), srstatus: b => statusPick(b),
   sraddref: b => { const P = S.spage, c = P.choices.find(x => x.id === +b.dataset.d); if (P.task_table == null) { toast('This file has no task table to add to. Open it in the editor.', null, 'bad'); return; } addLinked(P.task_table, +b.dataset.d, c ? c.name : 'D-' + b.dataset.d); },
   jumpattn: (b, e) => { e.preventDefault(); $('#attn')?.scrollIntoView({behavior: 'smooth'}); $('#attn a')?.focus({preventScroll: true}); },
   arch: () => { st.arch = !st.arch; render(); },
