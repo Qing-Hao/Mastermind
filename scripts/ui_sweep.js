@@ -1163,6 +1163,91 @@ c('IS6', 'sprint: open issues fold, on its own search, and hosts are not re-aske
   await page.click('[data-k="is-all"]'); await page.waitForSelector('#is-page .isr'); eq(await page.inputValue('[data-isq="page"]'), '', 'the fold\'s search moved the page\'s');
 }, onIssues);
 
+/* ----- Year in review (amendments 16-18): every figure against /api/review ----- */
+const YEAR = TODAY.getFullYear();
+/* The half of the year away from today, so no file overlaps the seed's current and next sprint. */
+const HALF = TODAY.getMonth() < 5 ? 6 : 0;
+let yearFiles = false;
+async function seedYear() {
+  await api('PUT', `/api/phases/${Q().index}`, {duration_weeks: 6, reason: 'Vendor API came late', cause: 'Waiting on another team'});
+  await api('PUT', `/api/projects/${P().usage}`, {stage: 'done', end_kind: 'finished', end_note: 'Nightly export.'});
+  if (yearFiles) return; yearFiles = true;
+  const table = (head, rows) => `| ${head.join(' | ')} |\n|${head.map(() => ' --- |').join('')}\n${rows.map(r => `| ${r.join(' | ')} |`).join('\n')}\n`;
+  const work = ['Task', 'PIC', 'Reviewer', 'SP', 'Priority', 'Status'];
+  for (let i = 0; i < 10; i++) {
+    const made = await api('POST', '/api/sprints', {start: iso(new Date(YEAR, HALF, 5 + i * 14))}), now = await GET(`/api/sprints/${made.number}`);
+    const text = `${now.text.split('\n')[0]}\n\n## 3. Product Work\n\n${table(work, [[`Token refresh ${i} D-${D().backfill}`, '@avery 60% @jordan 40%', '@sam', 3 + i % 5, 'HIGH', 'Done'], ['Not yet', '@avery', '', 8, 'HIGH', 'Development'], ...(i === 3 ? [['Rotate <b>keys</b>', '@avery 70% @jordan 70%', '', 3, 'HIGH', 'Done']] : [])])}\n## 4. Enablement / Platform Work\n\n${table(work, [[`CI cache ${i}`, '@riley', '@avery', 1 + i % 4, '', 'Done']])}\n## 5. Unplanned / Interrupt Work\n\n${table(['Date', 'Work', 'Purpose', 'PIC', 'Actual Time', 'Impact / Remarks'], [['03-04', `Webhook incident ${i}`, 'prod', '@sam', i ? '1h 30m' : '1 day', '']])}`;
+    await api('PUT', `/api/sprints/${made.number}`, {text, mtime: now.mtime});
+  }
+}
+const n1 = v => String(Math.round(v * 10) / 10);
+const tiles = page => page.$$eval('.rvpage .sig .big', b => b.map(x => x.textContent.replace(/ h$|\/\d+$/, '')));
+c('RV1', 'review, team: every figure is the server\'s, and it is in no menu', async page => {
+  await seedYear(); await page.go(`#/review/team/${YEAR}`, '.rvgrid'); const R = await GET(`/api/review?year=${YEAR}`), t = await textOf(page, '#view');
+  eq(await tiles(page), [R.delivered.count, R.phases.count, R.checkpoints.count, R.quarter_goals.achieved, n1(R.work.product.sp), n1(R.work.platform.sp)].map(String), 'tiles');
+  eq(await page.$$eval('.rvpeople tbody tr', rs => rs.map(r => [...r.cells].slice(1, 6).map(x => x.textContent))), R.glance.map(g => [g.owned, `${g.big} / ${g.small}`, g.delivered, n1(g.product_sp), n1(g.platform_sp)].map(String)), 'people');
+  eq((await page.$$eval('.rvrow .t > b', b => b.map(x => x.textContent))).sort(), R.projects.filter(p => !p.closed).map(p => p.name).sort(), 'projects');
+  for (const p of R.closed) ok((await page.$$eval('.rvclosed', x => x.map(y => y.textContent))).some(x => x.includes(p.name) && x.includes(p.end_cause) && x.includes(p.end_note)), `closed: ${p.name}`);
+  eq(await page.$$eval('.rvco', x => x.map(y => y.getAttribute('aria-label'))), R.sprints.numbers.map(n => { const s = R.work.per_sprint.find(x => x.number === n) || {product: 0, platform: 0}; return `Sprint ${n}: ${n1(s.product)} product, ${n1(s.platform)} platform`; }), 'bars');
+  R.accuracy.quarters.forEach(q => q.due && ok(t.includes(`${q.kept} of ${q.due} on time`), `accuracy ${q.quarter}`));
+  /* What was due last month may be last year's, in January. */
+  R.accuracy.quarters.flatMap(q => q.causes).forEach(x => ok(t.includes(`${x.cause} ×${x.count}`), 'cause of a late quarter'));
+  ok(t.includes('Vendor API came late') && t.includes('Waiting on another team'), 'the slip with its cause');
+  ok(t.includes('1 done row counts for nobody yet') && t.includes('Rotate <b>keys</b>') && t.includes('140%'), 'the row to fix');
+  await page.click('[data-m="interrupts"]'); eq(await page.$$eval('.rvli', x => x.filter(y => /Webhook/.test(y.textContent)).length), R.work.interrupts.list.length, 'show all');
+  await page.click('[data-act="rvtable"]'); eq(await page.$$eval('.rvt:not(.rvpeople) tbody tr', x => x.length), R.sprints.numbers.length, 'as a table');
+  ok(!(await page.$('#side a[href*="review"]')), 'it is in the sidebar');
+}, {late: true});
+c('RV2', 'review, one person: the picker, the years, and no count of causes', async page => {
+  await seedYear(); await page.go(`#/review/team/${YEAR}`, '.rvgrid'); await page.click('[data-act="rvwho"]'); await page.click('#pk .ddl button:has-text("avery")');
+  await page.waitForFunction(y => location.hash === `#/review/avery/${y}` && document.querySelector('.rvpage .title').textContent.includes('avery') && document.querySelector('.rvgrid'), YEAR);
+  const R = await GET(`/api/review?year=${YEAR}&subject=avery`), W = R.work, t = await textOf(page, '#view');
+  eq(await tiles(page), [R.owned.count, n1(W.product.sp), R.phases.count, W.reviews.count, n1(W.platform.sp), n1(W.interrupts.hours)].map(String), 'tiles');
+  ok(W.projects.every(p => t.includes(`${n1(p.sp)} SP`)), 'worked on'); ok(t.includes('Vendor API came late') && t.includes('Waiting on another team'), 'the slip with its cause');
+  ok(!t.includes('×') && !t.includes('How the plan held'), 'causes counted on a person\'s page');
+  await page.click('[data-k="rvprev"]'); await page.waitForSelector(`.rvyear b:text-is("${YEAR - 1}")`); await page.waitForSelector('.rvgrid'); eq(new URL(page.url()).hash, `#/review/avery/${YEAR - 1}`, 'the year before');
+  await page.go('#/review/avery/2020', '.rvgrid'); ok(/Owns no project in 2020/.test(await textOf(page, '#view')) && /No sprint file ends in 2020/.test(await textOf(page, '#view')), 'an empty year');
+}, {late: true});
+c('RV3', 'review: an unknown handle, an empty year and a broken address all read plainly', async page => {
+  await page.go('#/review/no%2Fbody%3Cimg%3E/2020'); await page.waitForSelector('h1:has-text("Nobody called @no/body<img>")'); await page.click('.rvback a'); await page.waitForSelector('.rvgrid');
+  eq(new URL(page.url()).hash, '#/review/team/2020', 'keeps the year'); ok(/No sprint file ends in 2020/.test(await textOf(page, '#view')), 'empty chart');
+  await page.go('#/review/%E0%A4%A/20x6', '.rvgrid'); eq(new URL(page.url()).hash, `#/review/team/${YEAR}`, 'a broken address reads as this year\'s team');
+  await page.go('#/review/@AVERY', '.rvgrid'); eq(new URL(page.url()).hash, `#/review/avery/${YEAR}`, 'a handle as the directory writes it');
+  await page.route('**/api/review?*', r => r.fulfill({status: 500, json: {detail: 'Bad sprint file.'}})); await page.click('[data-k="rvprev"]'); await page.waitForSelector('text=Could not work it out'); await page.unroute('**/api/review?*'); await page.click('[data-act="rvretry"]'); await page.waitForSelector('.rvgrid');
+}, {late: true, allow: [/404/, /500/]});
+c('RV4', 'review: the big-project line and the review credit are saved for everyone, with Undo', async page => {
+  const set = async () => (await GET('/api/review')).settings, was = await set();
+  await page.go('#/review', '.rvgrid'); await page.fill('[data-rvset="big_points"]', '5'); await page.keyboard.press('Enter');
+  await until(async () => (await set()).big_points === 5, 'not saved'); const big = (await GET('/api/review')).delivered; await until(async () => (await textOf(page, '.rvpage .sig')).includes(`${big.big} big`), 'not redrawn');
+  await undo(page); await until(async () => (await set()).big_points === was.big_points, 'undo');
+  await page.fill('[data-rvset="big_points"]', '0'); await page.keyboard.press('Enter'); await page.waitForTimeout(200); eq([await page.inputValue('[data-rvset="big_points"]'), (await set()).big_points], [String(was.big_points), was.big_points], 'a nonsense line');
+  await page.fill('[data-rvset="review_credit"]', '0.5'); await page.keyboard.press('Enter'); await until(async () => (await set()).review_credit === 0.5, 'credit not saved');
+}, {late: true});
+c('RV5', 'review: the AI box only when it is on, asked once a visit, its words as text', async page => {
+  await page.go('#/review', '.rvgrid'); await page.waitForTimeout(900); eq(await page.innerHTML('#rv-ai'), '', 'a box with no key');
+  const asked = []; await page.route('**/api/review/ai?*', r => { asked.push(r.request().url()); r.fulfill({json: {status: 'ok', model: 'm-1', patterns: ['<img src=x onerror="window.pwned=1"> late in Q4'], questions: ['What would help?'], cached: false}}); });
+  await page.go('#/home', '#attn'); await page.go('#/review', '.rvai'); const t = await textOf(page, '.rvai'); ok(t.includes('<img src=x') && t.includes('What would help?') && t.includes('not a judgement') && !(await page.evaluate(() => window.pwned)), 'suggestions: ' + t);
+  eq(asked.length, 1, 'asked'); await api('PUT', `/api/projects/${P().search}`, {notes: 'Edited elsewhere.'}); await page.waitForTimeout(700); eq(asked.length, 1, 'a plan edit asked the AI again');
+  await page.click('[data-act="rvagain"]'); await until(() => asked.length === 2 && asked[1].includes('refresh=true'), 'ask again');
+}, {late: true});
+c('RV6', 'review on paper: light, no shell, every list open, nothing cut off', async (page, extra) => {
+  await seedYear();
+  for (const who of ['team', 'avery']) {
+    const p = await extra({dark: true, width: 720}); await p.go(`#/review/${who}/${YEAR}`, '.rvgrid');
+    await p.emulateMedia({media: 'print'}); await p.evaluate(() => window.dispatchEvent(new Event('beforeprint'))); await p.waitForTimeout(200);
+    ok(!(await p.isVisible('#side')) && !(await p.isVisible('.sptools')) && !(await p.isVisible('.qbtn')), 'the shell is on the page');
+    eq(await p.evaluate(() => [document.documentElement.dataset.mode, getComputedStyle(document.body).backgroundColor]), ['light', 'rgb(255, 255, 255)'], 'colours');
+    ok(!(await p.$('.rvmore')) && await p.$eval('.rvfix', x => x.open), 'something is folded'); eq(await clipped(p), [], 'cut-off text');
+    await p.evaluate(() => window.dispatchEvent(new Event('afterprint'))); eq(await p.evaluate(() => document.documentElement.dataset.mode), 'dark', 'the screen did not come back');
+  }
+}, {late: true});
+c('RV7', 'review and issues at 1000 and 1360: nothing is cut off', async (page, extra) => {
+  await seedYear(); await setRepos();
+  await api('PUT', `/api/projects/${P().search}`, {name: 'Search revamp with a name nobody thought to keep short, across every connector', owner: 'The platform group and the people on call'});
+  for (const width of [1000, 1360]) { const p = await extra({width, issues: true});
+    for (const [h, sel] of [[`#/review/team/${YEAR}`, '.rvgrid'], [`#/review/avery/${YEAR}`, '.rvgrid'], ['#/issues', '#is-page .isr']]) { await p.go(h, sel); eq(await clipped(p), [], `${h} at ${width}`); } }
+}, {late: true});
+
 /* ---------- evidence screenshots ---------- */
 async function shots(dir) {
   fs.mkdirSync(dir, {recursive: true});
@@ -1206,7 +1291,8 @@ async function shots(dir) {
     await startServer();
     SNAPSHOT = await GET('/api/export');
     browser = await chromium.launch();
-    const run = cases.filter(k => !ONLY.length || ONLY.includes(k.id));
+    /* `late` cases leave sprint files behind, which no other case expects to find. */
+    const run = cases.filter(k => !ONLY.length || ONLY.includes(k.id)).sort((a, b) => !!a.late - !!b.late);
     const results = [];
     for (const k of run) {
       await reset();

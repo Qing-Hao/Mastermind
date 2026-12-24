@@ -11,8 +11,10 @@
  *
  * Rules held here (CLAUDE.md):
  * - nothing reschedules by itself: a move lists every date it would write;
- * - no count per person anywhere, and the person filter saves nothing;
- * - nothing sums points across sprint files: Home reads the current file only;
+ * - no count per person outside the year review (amendment 16), and the person
+ *   filter saves nothing;
+ * - nothing outside that page sums points across sprint files: Home reads the
+ *   current file only;
  * - nothing derives from a deliverable tick except drawing it;
  * - a live refresh never writes into the field that has focus (see `render`).
  */
@@ -167,6 +169,7 @@ async function load() {
   if (v === 'project' && st.pid) want.push(api('/api/portfolio'), loadProject(st.pid), loadFeedback());
   if (v === 'feedback') want.push(loadFeedback());
   if (v === 'sprint') want.push(loadSprintPage());
+  if (v === 'review') want.push(loadReview());
   try {
     const [projects, late, portfolio, graph] = await Promise.all(want);
     if (seq !== loadSeq) return false;
@@ -589,6 +592,7 @@ function side() {
     <a class="item" href="#/sprint" data-k="nav-sprint" ${st.view === 'sprint' ? 'aria-current="page"' : ''}>${ic('sprint')}Sprint</a>
     <a class="item" href="#/feedback" data-k="nav-feedback" ${st.view === 'feedback' ? 'aria-current="page"' : ''}>${ic('said')}Feedback</a>
     ${issuesOn() ? `<a class="item" href="#/issues" data-k="nav-issues" ${st.view === 'issues' ? 'aria-current="page"' : ''}>${ic('issue')}Issues</a>` : ''}
+    ${''/* Year in review is hidden on purpose (amendment 16). To list it, one more line like these: href="#/review". */}
     ${S.loaded ? plist() : ''}
     <div class="bottom">
       <button type="button" class="item" data-act="mode" data-k="side-mode">${ic(st.mode === 'dark' ? 'sun' : 'moon', 16)}${st.mode === 'dark' ? 'Light' : 'Dark'}</button>
@@ -2407,8 +2411,167 @@ document.addEventListener('input', e => { const k = e.target.dataset && e.target
 /* Each visit asks the hosts again; a colleague's edit to the plan does not. */
 window.addEventListener('hashchange', () => { if (st.view === 'issues') IS.page.read = false; if (st.view === 'sprint') IS.fold.read = false; });
 
+/* ---------- Year in review (amendment 16) ----------
+ * `#/review/<team or handle>/<year>`: hidden, in no menu, and the same for
+ * whoever opens it. Every figure is `/api/review`'s, worked out from the plan
+ * and the sprint files on each visit and stored nowhere; nothing outside this
+ * page reads one. Causes are drawn per quarter for the team and never counted
+ * for a person (amendment 17). To put it in the sidebar, see `side()`. */
+const RV = {who: 'team', year: 0, data: null, error: '', ai: null, seq: 0, aiFor: '', more: new Set(), table: false, printing: false};
+const rvHref = (who, year) => `#/review/${encodeURIComponent(who)}/${year}`;
+const rvKey = () => RV.who.toLowerCase() + '/' + RV.year;
+function rvRoute(parts) {
+  let who = 'team'; try { who = decodeURIComponent(parts[1] || '').trim().replace(/^@/, '') || 'team'; } catch (e) {}
+  const year = /^\d{4}$/.test(parts[2] || '') && +parts[2] ? +parts[2] : TODAY.getFullYear();
+  if (who !== RV.who || year !== RV.year) { RV.who = who; RV.year = year; RV.data = null; RV.error = ''; RV.more.clear(); }
+}
+async function loadReview() {
+  const seq = ++RV.seq, key = rvKey(), q = `year=${RV.year}&subject=${encodeURIComponent(RV.who)}`;
+  try {
+    const got = await api('/api/review?' + q); if (seq !== RV.seq) return;
+    RV.data = got; RV.error = ''; if (!S.people.length) S.people = got.people || [];
+    RV.who = got.subject; const h = rvHref(RV.who, RV.year); if (st.view === 'review' && location.hash !== h) history.replaceState(null, '', h);
+  } catch (e) { if (seq === RV.seq) { RV.data = null; RV.error = e.status === 404 ? 'who' : e.message || 'Something went wrong.'; } return; }
+  /* Asked once a visit, not on every edit a colleague makes: the call costs money. */
+  if (RV.aiFor !== key) askReviewAi(false);
+}
+async function askReviewAi(refresh) {
+  const key = RV.aiFor = rvKey(); RV.ai = null; const mine = RV.aiSeq = (RV.aiSeq || 0) + 1;
+  /* A server with no key answers at once, and then there is no box at all. */
+  const slow = setTimeout(() => { if (mine === RV.aiSeq) { RV.ai = {status: 'asking'}; swap($('#rv-ai'), rvAi()); } }, refresh ? 0 : 700);
+  let got; try { got = await api(`/api/review/ai?year=${RV.year}&subject=${encodeURIComponent(RV.who)}${refresh ? '&refresh=true' : ''}`); } catch (e) { got = {status: 'error', detail: e.message}; }
+  clearTimeout(slow); if (mine !== RV.aiSeq || key !== rvKey()) return;
+  RV.ai = got; swap($('#rv-ai'), rvAi());
+}
+const n1 = v => String(Math.round(Number(v || 0) * 10) / 10);
+const rvOk = t => `<span class="okk">${t}</span>`, rvLate = t => `<span class="late">${t}</span>`;
+const rvTally = t => [t.on_time ? rvOk(`${t.on_time} on time`) : '', t.late ? rvLate(`${t.late} late${t.avg_late_days ? `, ${t.avg_late_days} d on average` : ''}`) : '', t.unknown ? `${t.unknown} with no date to compare` : ''].filter(Boolean).join(' · ');
+const rvTile = (big, unit, name, sub, tip = '', cls = '') => `<div class="sig ${cls}" ${tip ? `data-tip="${esc(tip)}" tabindex="0"` : ''}><span class="big">${big}${unit ? `<small>${unit}</small>` : ''}</span><span><b>${name}</b><small>${sub}</small></span></div>`;
+const rvCard = (title, body, {tip = '', n = '', cls = '', tools = ''} = {}) => `<section class="col3 rvcard ${cls}"><div class="sec-h"><h2>${title}</h2>${tip ? `<button type="button" class="qbtn" aria-label="About ${esc(title)}" data-tip="${esc(tip)}">?</button>` : ''}${tools}${n !== '' ? `<span class="n">${n}</span>` : ''}</div>${body}</section>`;
+const rvNone = t => `<p class="empty1">${t}</p>`;
+/* A long list opens in place, and whole on paper: nothing is cut off for good. */
+function rvList(key, rows, limit, none, wrap = x => x) {
+  if (!rows.length) return rvNone(none);
+  const all = RV.printing || RV.more.has(key) || rows.length <= limit + 1;
+  return wrap(rows.slice(0, all ? rows.length : limit).join('')) + (rows.length > limit + 1 && !RV.printing ? `<button type="button" class="ghost rvmore" data-act="rvmore" data-m="${key}" data-k="rvm-${key}">${all ? 'Show fewer' : `Show all ${rows.length}`}</button>` : '');
+}
+function rvPromise(p) {
+  if (!p.delivered) return '';
+  if (p.delivered_late == null) return '<span class="px plain">no date to compare</span>';
+  const n = p.delivered_late, plan = p.delivered_against === 'plan';
+  return `<span class="px ${n > 0 ? 'late' : 'ok'}" ${plan ? 'data-tip="No promise was recorded, so this is against the plan, which may itself have moved"' : ''}>${n > 0 ? `${n} d late` : n < 0 ? `${-n} d early` : 'on the day'}${plan ? ' vs plan' : ''}</span>`;
+}
+function rvProject(p, team) {
+  const stands = p.delivered ? (p.delivered_on ? `delivered ${fmt(d(p.delivered_on))}` : 'delivered, day not recorded') : LABEL[p.stage] || p.stage;
+  const k = p.delivered ? (p.delivered_late > 0 ? 'late' : 'ok') : p.stage === 'overdue' ? 'late' : p.stage === 'active' ? 'blue' : '';
+  return `<a class="r1 rvrow ${k}" href="#/project/${p.id}" data-k="rvp-${p.id}"><span class="k"></span><span class="t"><b>${esc(p.name || 'No name')}</b><small>${esc(stands)} · ${p.big ? '<b>big</b>' : 'small'}, ${n1(p.planned_sp)} SP planned · ${esc(p.kind || 'unclassified')}</small></span>${team ? ownerChip(p) : '<span></span>'}${rvPromise(p) || '<span></span>'}</a>`;
+}
+function rvSlip(x) {
+  const by = f => x.fields.includes(f), day = by('delivered_on') || by('achieved_on');
+  const what = by('baseline') ? 'first promise reset' : by('stage') ? 'taken back to an idea' : day ? 'delivery day set by hand' : '';
+  /* A delivery day put right is a correction, not a slip, so it has no colour. */
+  const n = x.days ? `<span class="px ${day ? 'plain' : x.days > 0 ? 'late' : 'ok'}">${sign(x.days)} d</span>` : '';
+  return `<div class="rvslip"><span class="when">${fmt(d(x.at))}</span><span class="t"><a href="#/project/${+x.project_id}"><b>${esc(x.item || x.project || 'No name')}</b>${x.item ? ` <span class="muted">${esc(x.project)}</span>` : ''}</a><span class="why">${esc(x.reason)}</span><small>${[x.cause && esc(x.cause), what, x.author && '@' + esc(x.author)].filter(Boolean).join(' · ')}</small></span>${n}</div>`;
+}
+/* SP done, one column a sprint: product on the baseline, platform above it. */
+function rvChart(D) {
+  const by = new Map(D.work.per_sprint.map(x => [x.number, x])), cols = D.sprints.numbers.map(n => by.get(n) || {number: n, product: 0, platform: 0});
+  if (!cols.length) return rvNone(`No sprint file ends in ${D.year}.`);
+  const sum = c => c.product + c.platform, top = Math.max(...cols.map(sum), 1), raw = top / 3, mag = 10 ** Math.floor(Math.log10(raw)), step = Math.max(1, [1, 2, 5, 10].find(m => m * mag >= raw) * mag), max = Math.ceil(top / step) * step;
+  const ticks = []; for (let t = 0; t <= max + step / 9; t += step) ticks.push(t);
+  const best = cols.reduce((a, c) => sum(c) > sum(a) ? c : a), every = cols.length > 16 ? 2 : 1;
+  const legend = '<div class="rvleg"><span><i class="pr"></i>Product</span><span><i class="pl"></i>Platform</span></div>';
+  if (RV.table) return `${legend}<table class="spt rvt"><thead><tr><th>Sprint</th><th class="n">Product SP</th><th class="n">Platform SP</th></tr></thead><tbody>${cols.map(c => `<tr><td><a href="#/sprint/${c.number}">Sprint ${c.number}</a></td><td class="n">${n1(c.product)}</td><td class="n">${n1(c.platform)}</td></tr>`).join('')}</tbody></table>`;
+  return `${legend}<div class="rvch" role="group" aria-label="SP done in each sprint"><div class="rvax" aria-hidden="true">${ticks.map(t => `<span style="bottom:${t / max * 100}%">${n1(t)}</span>`).join('')}</div>
+    <div class="rvpl"><div class="rvgl" aria-hidden="true">${ticks.map(t => `<i style="bottom:${t / max * 100}%"></i>`).join('')}</div>${cols.map((c, i) => `<div class="rvco" tabindex="0" role="img" aria-label="Sprint ${c.number}: ${n1(c.product)} product, ${n1(c.platform)} platform" data-tip="${n1(c.product)} product · ${n1(c.platform)} platform" data-tip-body="Sprint ${c.number}">
+      <span class="st">${c === best && sum(c) ? `<em>${n1(sum(c))}</em>` : ''}${c.platform > 0 ? `<b class="pl" style="height:${c.platform / max * 100}%"></b>` : ''}${c.product > 0 ? `<b class="pr" style="height:${c.product / max * 100}%"></b>` : ''}</span><small>${i % every ? '' : c.number}</small></div>`).join('')}</div></div>`;
+}
+/* How the plan held, by the quarter a date was due in (amendment 17). The team's only. */
+function rvAccuracy(D) {
+  const A = D.accuracy; if (!A) return '';
+  const rows = A.quarters.map(q => { const why = [...q.causes.map(c => `${esc(c.cause)} ×${c.count}`), q.no_cause ? `no cause recorded ×${q.no_cause}` : ''].filter(Boolean).join(' · ');
+    return `<div class="rvq"><b>${esc(q.quarter.slice(5))}</b><div>${q.due ? `<span class="mtr" role="img" aria-label="${q.kept} of ${q.due}"><i style="width:${q.kept / q.due * 100}%"></i></span><p>${q.kept} of ${q.due} on time${q.late ? ` · ${rvLate(`${q.late} late, median ${n1(q.median_late_days)} d`)}${q.open ? `, ${q.open} still open` : ''}` : ''}</p>${why ? `<p class="muted small2">${why}</p>` : ''}` : '<p class="muted">Nothing due</p>'}</div></div>`; }).join('');
+  return rvCard('How the plan held', rows, {tip: 'Phase ends and checkpoints, in the quarter they were first promised for: how many landed on or before that day, and what was behind the rest. One still open past its day counts as late.', n: A.due ? `${A.kept}/${A.due}` : ''});
+}
+function rvPeople(D) {
+  const cols = ['Owned', 'Big / small', 'Delivered', 'Product SP', 'Platform SP', 'Reviews', 'Interrupts'];
+  const rows = D.glance.map(g => `<tr><td>${g.in_directory ? `<a href="${esc(rvHref(g.handle, D.year))}" class="who">${avatar(g.handle)}<span>${esc(g.display_name || '@' + g.handle)}</span></a>` : `<span class="who" data-tip="Named as an owner, not in the directory">${avatar(g.display_name || '?')}<span>${esc(g.display_name)}</span></span>`}</td>${[g.owned, `${g.big} / ${g.small}`, g.delivered, n1(g.product_sp), n1(g.platform_sp), g.reviews, g.interrupts ? `${n1(g.interrupt_hours)} h · ${g.interrupts}` : 0].map((v, i) => `<td class="n" data-l="${cols[i]}">${v}</td>`).join('')}</tr>`);
+  return rvCard('People', rvList('people', rows, 40, 'Nobody in the directory yet.', x => `<table class="spt rvt rvpeople"><thead><tr><th>Person</th>${cols.map(c => `<th class="n">${c}</th>`).join('')}</tr></thead><tbody>${x}</tbody></table>`), {tip: 'Owned is the project\'s Owner field. SP is sprint rows marked done, as PIC, at their share. In the directory\'s order: this is not a ranking.'});
+}
+function rvOps(W) {
+  const li = (t, sprint, v) => `<div class="rvli"><span class="t">${esc(t || 'No name')} <a class="muted" href="#/sprint/${sprint}">Sprint ${sprint}</a></span><span class="v">${v}</span></div>`;
+  const pl = W.platform.list.slice().sort((a, b) => b.sp - a.sp).map(x => li(x.task, x.sprint, `${n1(x.sp)} SP`));
+  const it = W.interrupts.list.slice().sort((a, b) => (b.hours ?? -1) - (a.hours ?? -1)).map(x => li(x.task, x.sprint, x.hours == null ? esc(x.time || '–') : `${n1(x.hours)} h`));
+  return rvCard('Ops', `<h3 class="rvh">Platform work</h3>${rvList('platform', pl, 6, 'None marked done.')}<h3 class="rvh">Interrupts</h3>${rvList('interrupts', it, 6, 'None written down.')}${W.interrupts.no_time ? `<p class="muted small2">${plural(W.interrupts.no_time, 'interrupt')} with no hours or minutes: listed, not in the total.</p>` : ''}`, {tip: 'Platform rows marked done, and unplanned work as it was written down. Kept apart from product SP.'});
+}
+function rvAi() {
+  const A = RV.ai; if (!A || A.status === 'off') return '';
+  const list = (t, items) => `<h3 class="rvh">${t}</h3>${(items || []).length ? `<ul>${items.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : rvNone('Nothing to add.')}`;
+  const again = A.status === 'asking' ? '' : '<button type="button" class="ghost rvagain" data-act="rvagain" data-k="rvagain">Ask again</button>';
+  return rvCard('Worth talking about', A.status === 'asking' ? rvNone('Asking…') : A.status === 'error' ? `<p class="late">${esc(A.detail || 'No answer.')}</p>`
+    : `<div class="rvaig"><div>${list('Patterns', A.patterns)}</div><div>${list(RV.who === 'team' ? 'Questions worth discussing' : 'Questions for the 1:1', A.questions)}</div></div><p class="muted small2">Suggestions, not a judgement${A.model ? `. Written by ${esc(A.model)} from the figures on this page` : ''}.</p>`,
+    {cls: 'rvai', tools: again, tip: 'It reads the figures on this page and nothing else, describes patterns and suggests questions. It is told not to rate anyone.'});
+}
+function reviewPage() {
+  const D = RV.data, year = RV.year, nav = `<div class="rvyear" role="group" aria-label="Year"><a class="ghost" href="${esc(rvHref(RV.who, Math.max(1, year - 1)))}" data-k="rvprev" aria-label="The year before">‹</a><b>${year}</b><a class="ghost" href="${esc(rvHref(RV.who, Math.min(9999, year + 1)))}" data-k="rvnext" aria-label="The year after">›</a></div>`;
+  const about = '<button type="button" class="qbtn" aria-label="About this page" data-tip="In no menu: it opens by its address, and shows everyone the same. Worked out from the plan and the sprint files each time, and stored nowhere.">?</button>';
+  if (RV.error) return `<div class="page wide rvpage"><div class="crumb">Year in review</div><h1 class="title">${RV.error === 'who' ? `Nobody called @${esc(RV.who)}` : 'Could not work it out'}</h1><p class="lede">${RV.error === 'who' ? 'The directory has no such handle.' : esc(RV.error)}</p><p class="rvback"><a class="btn" href="${esc(rvHref('team', year))}">The whole team</a>${RV.error === 'who' ? '' : '<button type="button" class="ghost" data-act="rvretry">Try again</button>'}</p></div>`;
+  if (!D) return `<div class="page wide rvpage"><div class="crumb">Year in review</div><h1 class="title">${RV.who === 'team' ? 'The whole team' : '@' + esc(RV.who)}</h1>${nav}<p class="lede">Working it out…</p></div>`;
+  const team = D.subject === 'team', W = D.work, name = team ? 'The whole team' : D.person.display_name || '@' + D.person.handle, set = D.settings;
+  const box = (k, label, after, v, step, min, tip) => `<label data-tip="${esc(tip)}"><b>${label}</b><input type="number" data-rvset="${k}" data-k="rvset-${k}" min="${min}" step="${step}" value="${esc(v)}">${after}</label>`;
+  const interrupts = `${n1(W.interrupts.hours)} h of interrupts, ${plural(W.interrupts.items, 'item')}`;
+  const tiles = team ? `<div class="sigband">${rvTile(D.delivered.count, '', D.delivered.count === 1 ? 'project delivered' : 'projects delivered', `${D.delivered.big} big · ${D.delivered.small} small${D.delivered.no_day ? ` · ${D.delivered.no_day} with no day recorded` : ''}`, 'Marked finished, this year. One closed without finishing never counts', D.delivered.count ? 'calm' : '')}
+        ${rvTile(D.phases.count, '', 'phases delivered', rvTally(D.phases) || 'None yet')}${rvTile(D.checkpoints.count, '', 'checkpoints reached', rvTally(D.checkpoints) || 'None yet')}</div>
+      <div class="sigband rv2">${rvTile(D.quarter_goals.achieved, D.quarter_goals.set ? '/' + D.quarter_goals.set : '', 'quarter goals', !D.quarter_goals.set ? 'None set' : D.quarter_goals.missed.length ? `Not yet: ${D.quarter_goals.missed.map(x => esc(x.slice(5))).join(', ')}` : 'All achieved')}
+        ${rvTile(n1(W.product.sp), '', 'product SP done', plural(W.product.items, 'row') + ' marked done')}${rvTile(n1(W.platform.sp), '', 'platform SP done', interrupts)}</div>`
+    : `<div class="sigband">${rvTile(D.owned.count, '', D.owned.count === 1 ? 'project owned' : 'projects owned', `${D.owned.big} big · ${D.owned.small} small · ${D.owned.delivered} delivered`)}
+        ${rvTile(n1(W.product.sp), '', 'product SP done', `${plural(W.product.items, 'row')} as PIC`, 'Rows marked done. A shared row counts at this person\'s share')}${rvTile(D.phases.count, '', 'owned phases delivered', rvTally(D.phases) || 'None yet')}</div>
+      <div class="sigband rv2">${rvTile(W.reviews.count, '', W.reviews.count === 1 ? 'review' : 'reviews', `${n1(W.reviews.credit)} review credit`, 'Review effort, shown on its own. It is never added to SP')}
+        ${rvTile(n1(W.platform.sp), '', 'platform SP done', plural(W.platform.items, 'item'))}${rvTile(n1(W.interrupts.hours), ' h', 'of interrupts', plural(W.interrupts.items, 'item'))}</div>`;
+  const fix = !D.problems.length ? '' : `<details class="attn rvfix" ${RV.printing || RV.more.has('fix') ? 'open' : ''}><summary data-k="rvfix">${ic('warn', 17)}${D.problems.length === 1 ? '1 done row counts' : `${D.problems.length} done rows count`} for nobody yet<span class="chev">${ic('chev', 16, 2)}</span></summary>
+      <div class="rvfixl">${D.problems.map(x => `<div><a href="#/sprint/${+x.sprint}"><b>${esc(x.task || 'No name')}</b> <span class="muted">Sprint ${esc(x.sprint)}</span></a><p>${esc(x.problem)}</p><code>${esc(x.cell || '(empty)')}</code></div>`).join('')}</div></details>`;
+  const order = D.projects.filter(p => !p.closed).sort((a, b) => b.delivered - a.delivered || (a.delivered_on || '9').localeCompare(b.delivered_on || '9') || a.name.localeCompare(b.name));
+  const closed = (D.closed || []).map(p => `<div class="rvslip rvclosed"><span class="t"><a href="#/project/${+p.id}"><b>${esc(p.name || 'No name')}</b></a><span class="why">${esc(p.end_note)}</span><small>${[p.end_cause && esc(p.end_cause), team && p.owner && esc(ownerTxt(p))].filter(Boolean).join(' · ')}</small></span></div>`);
+  const projects = rvCard(team ? 'Projects' : 'Projects owned', rvList('projects', order.map(p => rvProject(p, team)), 8, team ? `No project on the calendar in ${D.year}.` : `Owns no project in ${D.year}.`) + (closed.length ? `<h3 class="rvh">Closed without finishing</h3>${closed.join('')}` : ''),
+    {tip: 'On the calendar this year, or delivered in it. Late and early are against the promise made when it was committed.', n: order.length || ''});
+  const slips = rvCard(team ? 'Dates moved, and why' : 'Dates moved on owned projects', rvList('slips', D.slips.slice().reverse().map(rvSlip), 6, `No committed date moved in ${D.year}.`),
+    {tip: 'Each move with the reason given at the time. Dates that only followed another, and moves taken back, are left out.', n: D.slips.length || ''});
+  const bar = (label, v, max, right) => `<div class="rvbar"><span class="t">${label}</span><span class="tr">${max ? `<i style="width:${v / max * 100}%"></i>` : ''}</span><span class="v">${right}</span></div>`;
+  const worked = () => { const list = [...W.projects.map(x => ({l: `<a href="#/project/${+x.project_id}">${esc(x.name || 'No name')}</a>`, ...x})), ...(W.unlinked.items ? [{l: '<span class="muted">No project named</span>', ...W.unlinked}] : [])], top = list.length > 1 ? Math.max(0, ...list.map(x => x.sp)) : 0;   // one bar compares with nothing
+    return rvCard('Worked on', rvList('worked', list.map(x => bar(x.l, x.sp, top, `${n1(x.sp)} SP <small>${plural(x.items, 'row')}</small>`)), 8, `No sprint row marked done in ${D.year}.`), {tip: 'Sprint rows marked done as PIC, by the project their D- or M- reference belongs to.'}); };
+  const kinds = () => rvCard('What was delivered', D.kinds.length ? `<div class="rvmix">${D.kinds.map(x => `<span><b>${x.count}</b> ${esc(x.kind || 'unclassified')}</span>`).join('')}</div>` : rvNone(`Nothing delivered in ${D.year}.`), {tip: 'Finished projects, by their Kind.'});
+  const chart = rvCard('SP done, sprint by sprint', rvChart(D), {tools: D.sprints.numbers.length ? `<button type="button" class="ghost sm rvtab" data-act="rvtable" data-k="rvtable" aria-pressed="${RV.table}">${RV.table ? 'As a chart' : 'As a table'}</button>` : ''});
+  return `<div class="page wide rvpage">
+    <div class="crumb">Year in review ${about}</div>
+    <div class="sphead"><div><h1 class="title"><button type="button" class="sppick" data-act="rvwho" data-k="rvwho" aria-haspopup="listbox" aria-label="${esc(name)}, choose the team or a person">${esc(name)}${ic('chev', 24, 2.2)}</button></h1>${nav}</div>
+      <div class="sptools"><button type="button" class="btn soft" data-act="rvpdf" data-k="rvpdf">Save as PDF</button></div></div>
+    <p class="rvset"><span>${plural(D.sprints.counted, 'sprint file')}${D.sprints.undated.length ? `, ${D.sprints.undated.length} with no dates left out` : ''}</span>${box('big_points', 'Big from', 'SP', set.big_points, 1, 1, 'A project is big when its planned SP is at least this. Shared by everyone')}${box('review_credit', 'Review credit', 'a row', set.review_credit, 0.5, 0, 'What each reviewer is credited for a done row. Never added to SP. Shared by everyone')}</p>
+    ${tiles}${fix}
+    <div class="rvgrid">${team ? rvPeople(D) : ''}<div>${projects}${slips}${team ? kinds() : ''}</div><div>${team ? rvAccuracy(D) : worked()}${chart}${rvOps(W)}</div></div>
+    <div id="rv-ai">${rvAi()}</div>
+  </div>`;
+}
+Object.assign(ACT, {
+  rvwho: b => pick(b, {cur: RV.data ? RV.data.subject : RV.who, ph: 'Whose year?', onPick: v => { location.hash = rvHref(v, RV.year); },
+    opts: [{v: 'team', label: 'The whole team'}, ...RV.data.people.map(p => ({v: p.handle, label: `${p.handle} ${p.display_name || ''}`, html: `<span class="who">${avatar(p.handle)}<span>${esc(p.display_name || '@' + p.handle)}</span></span>`, sub: p.display_name ? '@' + p.handle : ''}))]}),
+  rvmore: b => { const m = b.dataset.m; RV.more.has(m) ? RV.more.delete(m) : RV.more.add(m); render(); },
+  rvtable: () => { RV.table = !RV.table; render(); }, rvagain: () => askReviewAi(true), rvretry: () => refresh(), rvpdf: () => window.print()
+});
+document.addEventListener('toggle', e => { if (e.target.matches && e.target.matches('.rvfix') && !RV.printing) e.target.open ? RV.more.add('fix') : RV.more.delete('fix'); }, true);
+document.addEventListener('change', async e => {
+  const k = e.target.dataset && e.target.dataset.rvset; if (!k || !RV.data) return;
+  const el = e.target, old = RV.data.settings[k], v = k === 'big_points' ? Math.round(+el.value) : +el.value, field = k === 'big_points' ? 'review_big_points' : k;
+  if (el.value.trim() === '' || !(k === 'big_points' ? v >= 1 : v >= 0) || v === old) { el.value = old; return; }
+  try { await api('/api/settings', {method: 'PUT', body: {[field]: v}}); toast(k === 'big_points' ? `Big from ${v} SP, for everyone.` : `Review credit is ${v}, for everyone.`, () => api('/api/settings', {method: 'PUT', body: {[field]: old}})); refresh(); }
+  catch (x) { el.value = old; toast(typeof x.detail === 'string' ? x.detail : 'That value is out of range.', null, 'bad'); }
+});
+/* On paper: light, and every list open. The stylesheet hides the shell. */
+window.addEventListener('beforeprint', () => { if (st.view !== 'review') return; RV.printing = true; render(true); document.documentElement.dataset.mode = 'light'; });
+window.addEventListener('afterprint', () => { if (!RV.printing) return; RV.printing = false; render(true); });
+window.addEventListener('hashchange', () => { if (st.view === 'review') RV.aiFor = ''; });
+
 /* ---------- routing ---------- */
-const VIEWS = {home, plan, project: projectView, sprint: sprintView, feedback: feedbackView, issues: issuesPage};
+const VIEWS = {home, plan, project: projectView, sprint: sprintView, feedback: feedbackView, issues: issuesPage, review: reviewPage};
 const after = {
   issues: () => { if (issuesOn() && !IS.page.read) readIssues('page'); },
   plan: () => { if (st.pmode !== 'map') return; drawMap(); if (!mapObs && window.ResizeObserver) { mapObs = new ResizeObserver(() => drawMap()); } const m = $('#map'); if (m && mapObs) { mapObs.disconnect(); mapObs.observe(m); } },
@@ -2423,8 +2586,9 @@ async function route() {
   if (st.view === 'plan') fload(qs);
   if (st.view === 'feedback') st.fbp = +new URLSearchParams(qs || '').get('project') || 0;
   if (st.view === 'home') st.as = (new URLSearchParams(qs || '').get('as') || '').replace(/^@/, '');
+  if (st.view === 'review') rvRoute(parts);
   close(); pkClose();
-  if (was !== st.view + ':' + st.pid + ':' + st.spn) { window.scrollTo(0, 0); render(true); }
+  if (was !== st.view + ':' + st.pid + ':' + st.spn || (st.view === 'review' && !RV.data)) { window.scrollTo(0, 0); render(true); }
   sendHere();
   if (await load()) render(true);
 }
