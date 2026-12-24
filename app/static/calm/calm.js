@@ -608,7 +608,8 @@ function sprintRows() {
 const wd = (a, b) => { let n = 0; for (let t = a; t <= b; t = add(t, 1)) if (t.getDay() % 6) n++; return n; };
 function home() {
   const pf = S.portfolio || {projects: [], milestones: []}, byId = id => projectById(id) || pf.projects.find(p => p.id === id) || {};
-  const row = (cls, href, name, sub, right, tip, k) => `<a class="r1 ${cls}" href="${href}" data-k="${k}" ${tip ? `data-tip="${esc(tip)}"` : ''}><span class="k"></span><span class="t"><b>${esc(name)}</b>${sub ? `<span class="pn">${sub}</span>` : ''}</span>${right}</a>`;
+  /* The name is read whole, on as many lines as it needs; where it belongs and who owns it sit under it. */
+  const row = (cls, href, name, sub, own, mark, tip, k) => `<a class="r1 ${cls}" href="${href}" data-k="${k}" ${tip ? `data-tip="${esc(tip)}"` : ''}><span class="k"></span><span class="t"><b>${esc(name)}</b><span class="under">${sub ? `<span class="pn">${sub}</span>` : ''}${own}</span></span>${mark}</a>`;
   const late = [];
   (S.late.groups || []).forEach(g => g.items.forEach(it => {
     const p = byId(g.project_id), m = /^'(.+?)'/.exec(it.message || ''), nm = m ? m[1] : it.message;
@@ -621,16 +622,16 @@ function home() {
   const fin = S.projects.filter(p => stageOf(p) === 'ready');
   const attn = late.length + rp.length + ch.length + ready.length + fin.length;
   const bits = [[late.length, 'late'], [ch.length, 'challenge'], [rp.length, 'repeating'], [ready.length + fin.length, 'to close']].filter(b => b[0]).map(b => `${b[0]} ${b[1]}`).join(' · ');
-  const attnRows = late.map(x => row('late', `#/project/${x.p.id}`, x.name, esc(x.p.name || ''), ownerChip(x.p) + `<span class="px late">${x.n} d late</span>`, x.why, x.k)).join('')
-    + rp.map(({p, x}) => row('late', `#/project/${p.id}`, p.name, 'keeps slipping', ownerChip(p) + `<span class="px late">same cause ×${x.n}</span>`, `${x.n} moves for “${x.cause}”: solve the cause, not only the date`, `rep-${p.id}`)).join('')
-    + ch.map(({p, c}) => row('warn', `#/project/${p.id}?phase=${c.phase_id}`, c.name, esc(p.name), ownerChip(p) + '<span class="px warn">challenge</span>', c.challenge, `ch-${c.phase_id}`)).join('')
-    + fin.map(p => row('ok', `#/project/${p.id}`, p.name, 'every checkpoint reached', ownerChip(p) + '<span class="px ok">ready to finish</span>', 'Mark it finished on the project, with what was delivered', `fin-${p.id}`)).join('')
-    + ready.map(({p, it}) => row('ok', `#/project/${p.id}?phase=${it.phase_id}`, it.name || it.phase_name || 'Phase', esc(p.name || ''), ownerChip(p) + '<span class="px ok">ready to close</span>', `${p.name}: every deliverable ticked, the phase is not marked done`, `rdy-${it.phase_id}`)).join('');
+  const attnRows = late.map(x => row('late', `#/project/${x.p.id}`, x.name, esc(x.p.name || ''), ownerChip(x.p), `<span class="px late">${x.n} d late</span>`, x.why, x.k)).join('')
+    + rp.map(({p, x}) => row('late', `#/project/${p.id}`, p.name, 'keeps slipping', ownerChip(p), `<span class="px late">same cause ×${x.n}</span>`, `${x.n} moves for “${x.cause}”: solve the cause, not only the date`, `rep-${p.id}`)).join('')
+    + ch.map(({p, c}) => row('warn', `#/project/${p.id}?phase=${c.phase_id}`, c.name, esc(p.name), ownerChip(p), '<span class="px warn">challenge</span>', c.challenge, `ch-${c.phase_id}`)).join('')
+    + fin.map(p => row('ok', `#/project/${p.id}`, p.name, 'every checkpoint reached', ownerChip(p), '<span class="px ok">ready to finish</span>', 'Mark it finished on the project, with what was delivered', `fin-${p.id}`)).join('')
+    + ready.map(({p, it}) => row('ok', `#/project/${p.id}?phase=${it.phase_id}`, it.name || it.phase_name || 'Phase', esc(p.name || ''), ownerChip(p), '<span class="px ok">ready to close</span>', `${p.name}: every deliverable ticked, the phase is not marked done`, `rdy-${it.phase_id}`)).join('');
   const me = st.as || S.me, mine = S.mine && S.mine.known ? S.mine.rows.filter(r => r.state !== 'done') : [];
   const mineSp = mine.reduce((a, r) => a + (parseFloat(r.points) || 0), 0), notStarted = mine.filter(r => /not\s*started|to\s*do/i.test(r.status || '')).length;
-  const plate = mine.map((r, i) => row('blue', '#/sprint/' + r.sprint, r.task.split(CELL_BREAK)[0].replace(/\*\*/g, ''), `${r.role === 'pic' ? 'PIC' : 'Review'}${r.points ? ` · ${esc(r.points)} SP` : ''}`, `<span></span><span class="px ${/block|wait|hold/i.test(r.status) ? 'late' : /progress|review|pr\b|test/i.test(r.status) ? 'date' : 'plain'}">${esc(r.status || 'No status')}</span>`, `${r.role === 'pic' ? 'You are PIC' : 'You review'} · sprint ${r.sprint}`, `mine-${i}`)).join('');
+  const plate = mine.map((r, i) => row('blue', '#/sprint/' + r.sprint, r.task.split(CELL_BREAK)[0].replace(/\*\*/g, ''), `${r.role === 'pic' ? 'PIC' : 'Review'}${r.points ? ` · ${esc(r.points)} SP` : ''}`, '', `<span class="px ${/block|wait|hold/i.test(r.status) ? 'late' : /progress|review|pr\b|test/i.test(r.status) ? 'date' : 'plain'}">${esc(r.status || 'No status')}</span>`, `${r.role === 'pic' ? 'You are PIC' : 'You review'} · sprint ${r.sprint}`, `mine-${i}`)).join('');
   const up = pf.milestones.filter(m => !m.achieved && m.target_date && d(m.target_date) >= TODAY && d(m.target_date) <= add(TODAY, 60)).sort((a, b) => a.target_date < b.target_date ? -1 : 1);
-  const coming = up.map(m => { const p = byId(m.project_id); return row('', `#/project/${p.id}`, m.name, esc(p.name || ''), ownerChip(p) + `<span class="px plain">in ${days(TODAY, d(m.target_date))} d</span>`, `${p.name}: due ${fmtY(d(m.target_date))}`, `up-${m.id}`); }).join('');
+  const coming = up.map(m => { const p = byId(m.project_id); return row('', `#/project/${p.id}`, m.name, esc(p.name || ''), ownerChip(p), `<span class="px plain">in ${days(TODAY, d(m.target_date))} d</span>`, `${p.name}: due ${fmtY(d(m.target_date))}`, `up-${m.id}`); }).join('');
   const SR = sprintRows(), sp = SR.reduce((a, l) => a + l.sp, 0), spDone = SR.filter(l => l.done).reduce((a, l) => a + l.sp, 0);
   const W = S.sprint && S.sprint.window, sprDay = W ? Math.max(0, wd(d(W.start), TODAY)) : 0, sprLen = W ? wd(d(W.start), add(d(W.end), -1)) : 0;
   const col = (id, title, n, body, empty, tools = '') => `<section class="col3" ${id ? `id="${id}"` : ''}><div class="sec-h"><h2>${title}</h2>${tools}<span class="n">${n}</span></div><div class="list">${body || `<p class="empty1">${empty}</p>`}</div></section>`;

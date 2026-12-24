@@ -692,6 +692,23 @@ c('H7', 'coming up', async page => {
   ok(/Tokens in the design kit/.test(await textOf(page, '.cols3b')), 'not coming up');
 });
 
+c('H10', 'long names are read whole on Home, in the sidebar, on the Plan and on the project', async page => {
+  const long = 'Write down why every query is in the golden set with the three pilot teams, so nobody has to reopen it in March';
+  await api('PUT', `/api/projects/${P().tokens}`, {name: long}); await api('PUT', `/api/phases/${Q().audit}`, {name: long});
+  await api('PUT', `/api/milestones/${M().relevance}`, {name: long});
+  await keepFile(IDS.sprint, async () => {
+    const f = await GET(`/api/sprints/${IDS.sprint}`); await api('PUT', `/api/sprints/${IDS.sprint}`, {text: f.text.replace('Backfill job', long), mtime: f.mtime});
+    for (const width of [1000, 1360, 1600]) {
+      await page.setViewportSize({width, height: 900});
+      for (const [hash, sel, least] of [['#/home?as=jordan', '.r1 .t b, .pli > span', 6], ['#/plan', '.rm-name .pnm', 3], [`#/project/${P().tokens}`, '.p-row .nm .ell, .prop dd', 6]]) {
+        await page.go(hash, sel.split(',')[0]);
+        const seen = await page.$$eval(sel, els => els.map(e => { let cut = false; for (let x = e; x && x.id !== 'view' && x.id !== 'side'; x = x.parentElement) cut = cut || (getComputedStyle(x).overflowX !== 'visible' && x.scrollWidth > x.clientWidth + 1 && !x.matches('.scroll')); return {t: e.textContent.trim(), cut}; }));
+        ok(seen.length >= least && (!/home|plan$/.test(hash) || seen.some(x => x.t === long)), `${hash} at ${width}: the long name is not there`);
+        eq(seen.filter(x => x.cut).map(x => x.t.slice(0, 40)), [], `${hash} at ${width}: cut off`);
+      }
+    }
+  });
+});
 c('H8', 'a task on Home, and a sprint found by search, open on this page and not the classic one', async page => {
   await page.go('#/home?as=jordan', '[data-k="mine-0"]');
   for (const k of ['mine-0', 'sig-mine']) ok(/^#\/sprint/.test(await page.getAttribute(`[data-k="${k}"]`, 'href')), k + ' leaves for the classic view');
