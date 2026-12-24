@@ -1270,6 +1270,7 @@ c('RV1', 'review, team: every figure is the server\'s, and it is in no menu', as
   eq(await page.$$eval('.rvco', x => x.map(y => y.getAttribute('aria-label'))), R.sprints.numbers.map(n => { const s = R.work.per_sprint.find(x => x.number === n) || {product: 0, platform: 0}; return `Sprint ${n}: ${n1(s.product)} product, ${n1(s.platform)} platform`; }), 'bars');
   R.accuracy.quarters.forEach(q => q.due && ok(t.includes(`${q.kept} of ${q.due} on time`), `accuracy ${q.quarter}`));
   /* What was due last month may be last year's, in January. */
+  R.accuracy.quarters.forEach(q => q.followed && ok(t.includes(`moved with another item ×${q.followed}`), 'an item that followed another'));
   R.accuracy.quarters.flatMap(q => q.causes).forEach(x => ok(t.includes(`${x.cause} ×${x.count}`), 'cause of a late quarter'));
   ok(t.includes('Vendor API came late') && t.includes('Waiting on another team'), 'the slip with its cause');
   ok(t.includes('1 done row counts for nobody yet') && t.includes('Rotate <b>keys</b>') && t.includes('140%'), 'the row to fix');

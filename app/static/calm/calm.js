@@ -2542,9 +2542,9 @@ function rvChart(D) {
 /* How the plan held, by the quarter a date was due in (amendment 17). The team's only. */
 function rvAccuracy(D) {
   const A = D.accuracy; if (!A) return '';
-  const rows = A.quarters.map(q => { const why = [...q.causes.map(c => `${esc(c.cause)} ×${c.count}`), q.no_cause ? `no cause recorded ×${q.no_cause}` : ''].filter(Boolean).join(' · ');
+  const rows = A.quarters.map(q => { const why = [...q.causes.map(c => `${esc(c.cause)} ×${c.count}`), q.followed ? `moved with another item ×${q.followed}` : '', q.no_cause ? `no cause recorded ×${q.no_cause}` : ''].filter(Boolean).join(' · ');
     return `<div class="rvq"><b>${esc(q.quarter.slice(5))}</b><div>${q.due ? `<span class="mtr" role="img" aria-label="${q.kept} of ${q.due}"><i style="width:${q.kept / q.due * 100}%"></i></span><p>${q.kept} of ${q.due} on time${q.late ? ` · ${rvLate(`${q.late} late, median ${n1(q.median_late_days)} d`)}${q.open ? `, ${q.open} still open` : ''}` : ''}</p>${why ? `<p class="muted small2">${why}</p>` : ''}` : '<p class="muted">Nothing due</p>'}</div></div>`; }).join('');
-  return rvCard('How the plan held', rows, {tip: 'Phase ends and checkpoints, in the quarter they were first promised for: how many landed on or before that day, and what was behind the rest. One still open past its day counts as late.', n: A.due ? `${A.kept}/${A.due}` : ''});
+  return rvCard('How the plan held', rows, {tip: 'Phase ends and checkpoints, in the quarter they were promised for: how many landed on or before that day, and what was behind the rest. One still open past its day counts as late.', n: A.due ? `${A.kept}/${A.due}` : ''});
 }
 function rvPeople(D) {
   const cols = ['Owned', 'Big / small', 'Delivered', 'Product SP', 'Platform SP', 'Reviews', 'Interrupts'];
