@@ -736,6 +736,7 @@ c('H7', 'coming up', async page => {
 });
 
 c('H10', 'long names are read whole on Home, in the sidebar, on the Plan and on the project', async page => {
+  await page.go(`#/project/${P().search}`); eq(await page.$$eval('.ms-act', els => els.filter(e => e.scrollWidth > e.clientWidth).length), 0, 'Reach runs into the cross beside it');
   const long = 'Write down why every query is in the golden set with the three pilot teams, so nobody has to reopen it in March';
   await api('PUT', `/api/projects/${P().tokens}`, {name: long}); await api('PUT', `/api/phases/${Q().audit}`, {name: long});
   await api('PUT', `/api/milestones/${M().relevance}`, {name: long});
