@@ -1266,7 +1266,8 @@ the text above, **the amendment wins** — the code follows the amendments.
       about the work only, as i can add in the alias".)*
     - **Nothing derives from it.** No rule, stage, date, warning, chart or
       review figure reads an entry, and the AI box is not sent one. A reached
-      checkpoint does not become a win by itself: somebody shares it.
+      checkpoint does not become a win by itself: somebody shares it. The message
+      that a checkpoint was reached may offer to, once, with the sentence begun.
     - **Not a conversation.** No reply, reaction, rating, status or
       notification; no "new since you last looked".
     - **Not an inbox for requests.** A complaint or a feature request belongs
