@@ -389,21 +389,28 @@ function askWhy({fields = [], title = 'Why is this changing?', sub = ''} = {}) {
 function pk() { let el = $('#pk'); if (!el) { el = document.createElement('div'); el.id = 'pk'; document.body.appendChild(el); } return el; }
 function pkClose() { const el = $('#pk'); if (el && el.innerHTML) { el.innerHTML = ''; if (renderWanted) setTimeout(() => { if (!editingNow()) render(); }, 0); } }
 function place(btn, el) { const r = btn.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight; let top = r.bottom + 6; if (top + h > innerHeight - 8) top = Math.max(8, r.top - 6 - h); el.style.top = top + 'px'; el.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px'; }
-function pick(btn, {opts, cur, onPick, free = false, ph = 'Type to filter'}) {
-  const box = pk(); let q = '', sel = 0, hits = [];
+/* `all` is what typing searches when it is more than what is listed; `at` is the
+   choice marked first. A choice with `go` answers with another list, drawn in
+   place, and `back` is the way out of that one. `group` heads the first of a run. */
+function pick(btn, {opts, cur, onPick, free = false, ph = 'Type to filter', all = null, at = 0, back = null}) {
+  const box = pk(); let q = '', sel = at, hits = [];
   box.innerHTML = `<div class="pkveil"></div><div class="dd" role="listbox" aria-label="${esc(ph)}"><input class="ddq" placeholder="${esc(ph)}" aria-label="${esc(ph)}"><div class="ddl"></div></div>`;
-  const dd = box.querySelector('.dd'), inp = box.querySelector('.ddq'), list = box.querySelector('.ddl'), typed = free || opts.length > 6;
+  const dd = box.querySelector('.dd'), inp = box.querySelector('.ddq'), list = box.querySelector('.ddl'), typed = free || all || opts.length > 6;
   if (!typed) inp.remove();
-  const choose = o => { box.innerHTML = ''; btn.focus && btn.focus(); onPick(o.v, o); if (renderWanted) setTimeout(() => { if (!editingNow()) render(); }, 0); };
+  const show = level => { ({opts, at = 0, back = null} = level); q = ''; sel = at; if (typed) { inp.value = ''; inp.focus(); } draw(); place(btn, dd); };
+  const choose = o => { if (o.go) return show(o.go()); box.innerHTML = ''; btn.focus && btn.focus(); onPick(o.v, o); if (renderWanted) setTimeout(() => { if (!editingNow()) render(); }, 0); };
   const draw = () => { const ql = q.trim().replace(/^@/, '').toLowerCase();
-    hits = opts.filter(o => !ql || (o.label + ' ' + (o.sub || '')).toLowerCase().includes(ql));
+    hits = (ql && all || opts).filter(o => !ql || (o.label + ' ' + (o.sub || '')).toLowerCase().includes(ql));
     if (free && ql && !opts.some(o => String(o.label).toLowerCase() === ql)) hits.push({v: q.trim().replace(/^@/, ''), label: q.trim().replace(/^@/, ''), isNew: 1});
     sel = Math.min(sel, Math.max(0, hits.length - 1));
-    list.innerHTML = hits.map((o, i) => `<button type="button" role="option" data-i="${i}" aria-selected="${i === sel}" class="${String(o.v) === String(cur) ? 'cur' : ''}">${o.isNew ? `${ic('plus', 14, 2)}Use “${esc(o.label)}”` : (o.html || esc(o.label))}${String(o.v) === String(cur) && !o.isNew ? `<span class="tick">${ic('check', 15, 2.2)}</span>` : ''}${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</button>`).join('') || '<p class="none">Nothing matches</p>';
-    list.querySelectorAll('[data-i]').forEach(b => b.onclick = () => choose(hits[+b.dataset.i])); };
+    list.innerHTML = hits.map((o, i) => `${o.group && o.group !== (hits[i - 1] || {}).group ? `<p class="ddg">${o.group}</p>` : ''}<button type="button" role="option" data-i="${i}" aria-selected="${i === sel}" class="${String(o.v) === String(cur) ? 'cur' : ''}">${o.isNew ? `${ic('plus', 14, 2)}Use “${esc(o.label)}”` : (o.html || esc(o.label))}${String(o.v) === String(cur) && !o.isNew ? `<span class="tick">${ic('check', 15, 2.2)}</span>` : ''}${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</button>`).join('') || '<p class="none">Nothing matches</p>';
+    list.querySelectorAll('[data-i]').forEach(b => b.onclick = () => choose(hits[+b.dataset.i]));
+    const on = list.querySelector('[aria-selected=true]'); if (on) { const a = on.getBoundingClientRect(), z = list.getBoundingClientRect(); list.scrollTop += Math.min(0, a.top - z.top) + Math.max(0, a.bottom - z.bottom); } };
   dd.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, Math.min(hits.length - 1, sel + (e.key === 'ArrowDown' ? 1 : -1))); draw(); if (!typed) list.querySelectorAll('button')[sel]?.focus(); }
     else if (e.key === 'Enter' && typed) { e.preventDefault(); if (hits[sel]) choose(hits[sel]); }
+    else if (e.key === 'ArrowRight' && typed && !q && hits[sel] && hits[sel].go) { e.preventDefault(); choose(hits[sel]); }
+    else if ((e.key === 'ArrowLeft' || e.key === 'Backspace') && typed && !q && back) { e.preventDefault(); show(back()); }
     else if (e.key === 'Escape') { e.stopPropagation(); pkClose(); btn.focus && btn.focus(); }
   });
   box.querySelector('.pkveil').onclick = pkClose;
