@@ -1961,6 +1961,57 @@ def _end_changes(before, patch):
                for field in END_FIELDS if field in patch)
 
 
+# --- wins (PROMPT.md amendment 22) ------------------------------------------
+
+WIN_SUMMARY_MAX = 500
+WIN_SAID_BY_MAX = 120
+WIN_IMAGES_MAX = 3
+WIN_IMAGE_BYTES = 2 * 1024 * 1024
+
+
+def web_link(text):
+    """Whether `text` is an address a page may link to: http or https, no spaces."""
+    return bool(re.fullmatch(r"https?://[^\s<>\"']+", text or "", re.I))
+
+
+def win_problem(entry):
+    """Why this win is refused, or None. Missing or malformed data only.
+
+    Who said it may be empty: that is a win of the team's own.
+    """
+    if not entry["summary"]:
+        return "Write what happened. Nothing was saved."
+    if len(entry["summary"]) > WIN_SUMMARY_MAX:
+        return f"Keep the win to {WIN_SUMMARY_MAX} characters. Nothing was saved."
+    if len(entry["said_by"]) > WIN_SAID_BY_MAX:
+        return f"Keep who said it to {WIN_SAID_BY_MAX} characters. Nothing was saved."
+    try:
+        date.fromisoformat(entry["won_on"])
+    except ValueError:
+        return "Pick the day it happened. Nothing was saved."
+    if entry["link"] and not web_link(entry["link"]):
+        return "The link must start with http:// or https://. Nothing was saved."
+    return None
+
+
+def image_type(data):
+    """The content type of an image by its first bytes, or None.
+
+    Read from the bytes and never from what the upload claims: the file is served
+    back to everybody's browser, and one that is really HTML or SVG would run
+    there as this app.
+    """
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 def end_problem(before, patch):
     """Why this project write is refused as a project ended without its words, or None.
 

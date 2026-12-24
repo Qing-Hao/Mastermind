@@ -6,6 +6,8 @@ The only rule enforced at write time is V3 (dependency cycles), which returns
 """
 
 import asyncio
+import base64
+import binascii
 import json
 import os
 import re
@@ -19,7 +21,7 @@ from typing import Literal
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
@@ -37,6 +39,8 @@ from app.markdown import (
     write_cells,
 )
 from app.validation import (
+    WIN_IMAGE_BYTES,
+    WIN_IMAGES_MAX,
     FORTNIGHT_DAYS,
     RULE_SUMMARY,
     STAGE_DONE,
@@ -48,9 +52,11 @@ from app.validation import (
     completion_fraction,
     deliverable_progress,
     find_dependency_cycle,
+    win_problem,
     fortnight_milestones,
     fortnight_slice,
     fortnight_window,
+    image_type,
     is_quarter_period,
     is_scheduled,
     is_track_segment,
@@ -1141,6 +1147,34 @@ class QuarterGoalPatch(BaseModel):
     expect: Expectation = None
 
 
+class WinImageIn(BaseModel):
+    name: str = ""
+    data: str   # base64; what it is gets read from the bytes
+
+
+class WinIn(BaseModel):
+    # A win -- PROMPT.md amendment 22. `said_by` is who recognised the work, free
+    # text and never a teammate credited; empty is the team's own. No project is
+    # the team as a whole.
+    project_id: int | None = None
+    summary: str
+    said_by: str = ""
+    won_on: str = ""
+    link: str = ""
+    images: list[WinImageIn] = []
+
+
+class WinPatch(BaseModel):
+    project_id: int | None = None
+    summary: str | None = None
+    said_by: str | None = None
+    won_on: str | None = None
+    link: str | None = None
+    images: list[WinImageIn] = []
+    drop_images: list[int] = []
+    expect: Expectation = None
+
+
 class DependencyIn(BaseModel):
     # Project to project: which piece of work has to land before another starts.
     predecessor_project_id: int
@@ -1529,7 +1563,12 @@ FIELD_LABELS = {
     "goal": "Goal",
     "name": "Name",
     "notes": "Notes",
+    "project_id": "Project",
     "project_template": "Project template",
+    "said_by": "Who said it",
+    "won_on": "Day",
+    "summary": "Summary",
+    "link": "Link",
     "sort_order": "Order",
     "stage": "Stage",
     "start_date": "Start date",
@@ -5049,6 +5088,105 @@ def remove_quarter_goal(period: str):
     require_period(period)
     db.delete_quarter_goal(period)
     announce_roadmap()
+
+
+# --- wins --------------------------------------------------------------------
+#
+# PROMPT.md amendment 22. Kept, listed and read by nothing else: no rule, chart
+# or review figure asks for an entry.
+
+
+def require_win(win_id):
+    entry = db.get_win(win_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Win not found")
+    return entry
+
+
+def win_images_from(images, held=0):
+    """The uploads as `(name, type, bytes)`, or a 422 saying which one is not."""
+    if held + len(images) > WIN_IMAGES_MAX:
+        raise HTTPException(status_code=422, detail=f"An entry holds {WIN_IMAGES_MAX} "
+                            "images at most. Nothing was saved.")
+    ready = []
+    for image in images:
+        name = image.name.strip()[:120] or "image"
+        try:
+            data = base64.b64decode(image.data, validate=True)
+        except (binascii.Error, ValueError):
+            data = b""
+        kind = image_type(data)
+        if kind is None:
+            raise HTTPException(status_code=422, detail=f"{name} is not a PNG, JPEG, GIF or "
+                                "WebP image. Nothing was saved.")
+        if len(data) > WIN_IMAGE_BYTES:
+            raise HTTPException(status_code=422, detail=f"{name} is over "
+                                f"{WIN_IMAGE_BYTES // (1024 * 1024)} MB. Nothing was saved.")
+        ready.append((name, kind, data))
+    return ready
+
+
+def checked_win(entry):
+    """The entry's own fields, trimmed, or a 422."""
+    fields = {key: value.strip() if isinstance(value, str) else value
+              for key, value in entry.items() if key in db.WIN_COLUMNS}
+    problem = win_problem(fields)
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
+    if fields["project_id"] is not None:
+        require_project(fields["project_id"])
+    return fields
+
+
+@app.get("/api/wins")
+def read_wins():
+    return db.list_wins()
+
+
+@app.post("/api/wins", status_code=201)
+def add_win(body: WinIn):
+    entry = body.model_dump()
+    entry["won_on"] = entry["won_on"] or date.today().isoformat()
+    made = db.create_win(checked_win(entry), win_images_from(body.images))
+    announce_roadmap()
+    return made
+
+
+@app.put("/api/wins/{win_id}")
+def edit_win(win_id: int, body: WinPatch):
+    existing = require_win(win_id)
+    require_unchanged(existing, body.expect, "win")
+    fields = body.model_dump(exclude_unset=True)
+    # A field sent as null is not a change; for the project it is the answer
+    # "about no project in particular".
+    fields = {key: value for key, value in fields.items()
+              if value is not None or key == "project_id"}
+    dropped = [image for image in existing["images"] if image["id"] in body.drop_images]
+    images = win_images_from(body.images, len(existing["images"]) - len(dropped))
+    saved = db.update_win(win_id, checked_win({**existing, **fields}),
+                               images, [image["id"] for image in dropped])
+    announce_roadmap()
+    return saved
+
+
+@app.delete("/api/wins/{win_id}", status_code=204)
+def remove_win(win_id: int):
+    require_win(win_id)
+    db.delete_win(win_id)
+    announce_roadmap()
+
+
+@app.get("/api/wins/images/{image_id}")
+def read_win_image(image_id: int):
+    """One picture, as the type its bytes say it is and nothing a browser may guess."""
+    image = db.get_win_image(image_id)
+    if image is None:
+        raise HTTPException(status_code=404, detail="Image not found")
+    return Response(image["data"], media_type=image["type"], headers={
+        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'",
+        # An id is never reused (AUTOINCREMENT) and a picture is never edited --
+        # except by an import, which a day's cache outlives at worst.
+        "Cache-Control": "private, max-age=86400"})
 
 
 # --- a sprint file's older selves --------------------------------------------
