@@ -189,6 +189,38 @@ c('G4', 'two people in one goal: a box they did not touch is kept, the same box 
   eq(await page.inputValue(box('goal')), 'Typed over.', 'what was typed'); ok(/Theirs again\./.test(await textOf(page, '.gnote')), 'does not show theirs');
   await page.click('[data-act="goalmine"]'); await until(async () => /^## Goal\nTyped over\./.test(await goalOf(P().search)), 'Save mine did nothing'); await page.waitForSelector('.gnote', {state: 'detached'});
 });
+c('G5', 'refused text stays in its box while other boxes are saved, one per box', async page => {
+  const put = goal => api('PUT', `/api/projects/${P().search}`, {goal});
+  await put('## Goal\nOurs.\n\n## Objective\nFirst.'); await page.go(`#/project/${P().search}`);
+  await page.click(box('goal')); await page.keyboard.press('Control+A'); await page.keyboard.type('My goal.');
+  await put('## Goal\nTheirs.\n\n## Objective\nFirst.'); await page.waitForTimeout(500); await page.click('.crumb');
+  await page.waitForSelector('.gnote'); await page.waitForTimeout(400);
+  await page.click(box('success-criteria')); await page.keyboard.type('Ten seconds.'); await page.click('.crumb');
+  await until(async () => /Ten seconds\./.test(await goalOf(P().search)), 'the other box was not saved'); await page.waitForTimeout(400);
+  eq(await page.inputValue(box('goal')), 'My goal.', 'refused text after another box was saved'); eq(await page.$$eval('.gnote', x => x.length), 1, 'its note');
+  await page.click(box('objective')); await page.keyboard.press('Control+A'); await page.keyboard.type('My objective.');
+  await put('## Goal\nTheirs.\n\n## Objective\nSecond.\n\n## Success criteria\nTen seconds.'); await page.waitForTimeout(500); await page.click('.crumb');
+  await until(async () => (await page.$$('.gnote')).length === 2, 'a second refusal did not get its own note');
+  eq([await page.inputValue(box('goal')), await page.inputValue(box('objective'))], ['My goal.', 'My objective.'], 'both kept');
+  await page.click('[data-act="goaltheirs"][data-key="goal"]'); eq(await page.inputValue(box('goal')), 'Theirs.', 'Keep theirs'); eq(await page.inputValue(box('objective')), 'My objective.', 'Keep theirs dropped the other one');
+  await page.click('[data-act="goalmine"]'); await until(async () => await goalOf(P().search) === '## Goal\nTheirs.\n\n## Objective\nMy objective.\n\n## Success criteria\nTen seconds.', 'Save mine');
+});
+c('G6', 'a box the template loses while somebody types in it keeps what they typed', async page => {
+  const tpl = second => api('PUT', '/api/settings', {project_template: `## Goal\nWhy?\n\n## ${second}\nWhat changes?\n`});
+  await tpl('Objective'); await api('PUT', `/api/projects/${P().search}`, {goal: '## Goal\nOurs.'}); await page.go(`#/project/${P().search}`);
+  await page.click(box('objective')); await page.keyboard.type('Half a sentence.');
+  await tpl('Outcome'); await page.waitForTimeout(600); await page.click('.crumb');
+  await page.waitForSelector('.gnote'); ok(/taken away/.test(await textOf(page, '.gnote')), 'says why');
+  eq(await page.inputValue(box('objective')), 'Half a sentence.', 'what was typed'); eq(await goalOf(P().search), '## Goal\nOurs.', 'saved unasked');
+  await page.click('[data-act="goalmine"]'); await until(async () => await goalOf(P().search) === '## Goal\nOurs.\n\n## Objective\nHalf a sentence.', 'not saved under its heading');
+});
+c('G7', 'headings that repeat each keep their own box', async page => {
+  await api('PUT', `/api/projects/${P().search}`, {goal: '## Goal\na\n\n## Goal\nb\n\n## Goal 2\nc'}); await page.go(`#/project/${P().search}`);
+  const keys = await page.$$eval('.goalbox textarea', els => els.map(e => e.dataset.goalbox)); eq(new Set(keys).size, keys.length, 'two boxes share a key: ' + keys);
+  const last = await page.$$eval('.goalbox textarea', els => els.find(e => e.value === 'c').dataset.goalbox);
+  await page.click(box(last)); await page.keyboard.press('End'); await page.keyboard.type(' more'); await page.click('.crumb');
+  await until(async () => await goalOf(P().search) === '## Goal\na\n\n## Goal\nb\n\n## Goal 2\nc more', 'the wrong box was written');
+});
 c('P7', 'edit notes', async page => {
   await page.go(`#/project/${P().search}`);
   await page.fill('textarea.notes', 'Ask the vendor about January.'); await page.click('.crumb');
@@ -772,6 +804,14 @@ c('WN1', 'a win: recognition added on its project with a pasted screenshot, read
   await page.hover('.wn'); await page.click('[data-act="wnrm"]'); await page.waitForSelector('[data-wn]', {state: 'detached'}); await undo(page); await page.waitForSelector('[data-wn]'); eq((await GET('/api/wins')).length, 1, 'gone after Undo');
   await page.go(`#/wins?project=${P().tokens}`, '.empty1'); eq(await page.$$eval('.wn:not(.eg)', x => x.length), 0, 'the filter shows another project');
 });
+c('WN5', 'wins: pasting words that come with a picture of themselves keeps the words; a copied file is still a picture', async page => {
+  await page.go('#/wins', '.wnegs'); await page.click('[data-act="wnadd"]'); await page.waitForSelector('#fm [name=summary]');
+  const paste = (text, name) => page.evaluate(([b64, text, name]) => { const dt = new DataTransfer(); if (text) dt.setData('text/plain', text);
+    dt.items.add(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], name, {type: 'image/png'}));
+    const e = new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}); document.querySelector('#fm [name=summary]').dispatchEvent(e); return e.defaultPrevented; }, [PNG, text, name]);
+  eq(await paste('It saved us a day.\tMei', 'image.png'), false, 'the words were taken away'); await page.waitForTimeout(300); eq(await page.$$eval('.wnth', x => x.length), 0, 'a picture of the words was attached');
+  eq(await paste('chart.png', 'chart.png'), true, 'a copied file'); await page.waitForSelector('.wnth');
+});
 c('WN2', 'a win changed by two people: the second is told what it reads now and keeps what they typed', async page => {
   const made = await api('POST', '/api/wins', {summary: 'Quick.', said_by: 'Ops'});
   await page.go('#/wins', '.wn'); await page.hover('.wn'); await page.click('[data-act="wnedit"]'); await page.fill('#fm [name=summary]', 'Very quick.');
@@ -1181,6 +1221,25 @@ c('IS6', 'sprint: open issues fold, on its own search, and hosts are not re-aske
   await page.click('.isfb b'); await page.click('.isfb'); const before = asked;
   await api('PUT', `/api/projects/${P().search}`, {notes: 'Edited elsewhere.'}); await page.waitForTimeout(700); eq(asked, before, 'a plan edit re-read the hosts');
   await page.click('[data-k="is-all"]'); await page.waitForSelector('#is-page .isr'); eq(await page.inputValue('[data-isq="page"]'), '', 'the fold\'s search moved the page\'s');
+}, onIssues);
+
+c('IS7', 'repositories: a stored token is lost only by Forget token, and a renamed repository asks for one', async page => {
+  await setRepos(['search-service']); await page.go('#/issues', '#is-page .isr'); const T = '.isset [data-f="token"]', set = async () => (await GET('/api/issues/config')).repos.map(r => [r.repo, r.token_set]);
+  await page.click('[data-k="is-repos"]'); await page.click('.isset [data-b="edit"]');
+  await page.type(T, 'x'); await page.keyboard.press('Backspace'); eq(await page.getAttribute(T, 'placeholder'), 'Stored. Type to replace it', 'hint after emptying');
+  await page.click('#issave'); await page.waitForSelector('.isset', {state: 'detached'}); eq(await set(), [['search-service', true]], 'emptying the box forgot the token');
+  await page.click('[data-k="is-repos"]'); await page.click('.isset [data-b="edit"]'); await page.click('.isset [data-b="test"]'); await page.waitForSelector('.isset .issaid >> text=answers');
+  await page.fill('.isset [data-f="repo"]', 'other'); ok(/Needed again/.test(await page.getAttribute(T, 'placeholder')), 'still says stored'); eq(await textOf(page, '.isset .issaid'), '', 'still says it answers');
+  await page.click('#issave'); ok(/another repository now/.test(await until(() => textOf(page, '#iserr'), 'saved without a word')), 'why'); eq(await set(), [['search-service', true]], 'saved');
+  await page.fill('.isset [data-f="repo"]', 'search-service'); eq(await page.getAttribute(T, 'placeholder'), 'Stored. Type to replace it', 'named back');
+  await page.fill('.isset [data-f="repo"]', 'other'); await page.click('.isset [data-b="forget"]'); await page.click('#issave'); await until(async () => JSON.stringify(await set()) === '[["other",false]]', 'going without one');
+}, {...onIssues, allow: [/40\d/]});
+c('IS8', 'issues: a read of nothing but pull requests is not told as no issues', async page => {
+  await setRepos(['search-service']);
+  await page.route('**/api/issues?*', r => r.fulfill({json: {issues: [], errors: [], counts: [{repo_ref: 'github:acme/search-service', repo_label: 'Search', count: 0}]}}));
+  await page.route('**/api/issues/totals', r => r.fulfill({json: {totals: {open: 300, closed: 0, all: 300}, repos: []}}));
+  await page.go('#/issues', '#is-page .isnone'); await until(async () => /300 open issues are further back/.test(await textOf(page, '#is-page')), 'says none: ' + await textOf(page, '#is-page'));
+  await page.click('#is-page [data-act="islimit"]'); await page.waitForSelector('#pk [role=option], #pk button');
 }, onIssues);
 
 /* ----- Year in review (amendments 16-18): every figure against /api/review ----- */
