@@ -1182,6 +1182,79 @@ the text above, **the amendment wins** — the code follows the amendments.
     is still linked against extra inside one file, nothing sums across files or
     per person, and non-negotiable 4 stands: a deliverable gains nothing.
 
+21. **A sprint row is written first and linked after.** *(Added 2026-12-24.
+    Replaces one paragraph of amendment 19, "A row links first". The rest of 19
+    and all of 20 stand. No non-negotiable is touched.)*
+
+    The requester, after the team tried the page: *"Add row, cannot add extra,
+    only allow deliverables selection. I dont want this"*, and *"Deliverables
+    choosing based on project"*.
+
+    Amendment 19 made **Add row** open a list of every deliverable, with "it's
+    extra work" as the last line of it. On a real plan that line is below the
+    fold, so the page read as refusing extra work.
+
+    **Add row adds an empty row**, in the table it was pressed in, with the
+    caret in Task. It asks nothing. Until it is linked the row is **extra**, as
+    19 defines it: the grey tag says so and is where a deliverable is picked.
+
+    **The picker goes by project.** It lists projects first and then the chosen
+    project's deliverables under their phases, with the due note 19 describes. A
+    row already linked opens on its own project. Typing searches every project.
+
+    **A table's Total row is drawn again** (amendment 11), for a table whose file
+    marks one: *"Total for sprint gone"*. This narrows amendment 20's "no SP per
+    section": the sum of one marked table is shown, and still none per project
+    and none per person. Amendment 11's lines hold: nothing reads a Total, and
+    no total crosses files.
+
+    **What still holds:** linked and extra mean what they meant, the bar is
+    unchanged, and "Due soon" still adds a linked row, because there the
+    deliverable is what was pressed.
+
+22. **Good feedback has a place: what was said, who said it, and the
+    evidence.** *(Added 2026-12-24. A new kind of record. Non-negotiable 7's
+    "comments" and "activity feeds" stay refused, and the lines below are where
+    this would become either.)*
+
+    The requester: *"no place to collect good feedback (summary, evidence
+    screenshot or other, who are saying this)"*.
+
+    **It is what users and stakeholders say about the work**, kept so it is
+    still there when somebody asks what a project achieved. An entry has:
+
+    - a **summary**, required, at most 500 characters;
+    - **who said it**, required, free text: a name, a team, a customer. Usually
+      somebody outside the directory, so a string and never a foreign key, as
+      `project.owner` is (amendment 10);
+    - the **day** it was said, today unless changed;
+    - **evidence**, optional: one link, and up to three images (PNG, JPEG, GIF
+      or WebP, 2 MB each);
+    - the **project** it is about, or none, for the product as a whole.
+
+    **Where.** One Feedback page listing every entry, newest first, filtered by
+    project; and the same entries on the project they are about, where one is
+    added with the project already filled in. A project that is deleted leaves
+    its feedback behind, about no project.
+
+    **Images live in the database**, so one file is still the whole dataset
+    (Data model). They travel in `/api/export` with the rest, because an export
+    that dropped the evidence would not restore what was wiped. A large picture
+    is made smaller in the browser before it is sent.
+
+    **The lines:**
+
+    - **It names nobody on the team.** An entry is about work, not about a
+      teammate: no "who is this praise for", and nothing counted, grouped or
+      ranked by speaker or by owner. Whether praise for a person belongs in the
+      year review is a separate decision and is not taken here.
+    - **Nothing derives from it.** No rule, stage, date, warning, chart or
+      review figure reads an entry, and the AI box is not sent one.
+    - **Not a conversation.** No reply, reaction, rating, status or
+      notification; no "new since you last looked".
+    - **Not an inbox for requests.** A complaint or a feature request belongs
+      in the issue tracker; this has no "open" or "resolved".
+
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
 
