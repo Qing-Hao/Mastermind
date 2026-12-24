@@ -812,9 +812,9 @@ function goalSplit(text) {
   return {top: top.join('\n').trim(), parts: parts.map(x => ({label: x.label, body: x.lines.join('\n').trim()}))};
 }
 function goalBoxes(goal) {
-  const tpl = goalSplit((S.settings || {}).project_template).parts, one = goalSplit(goal), left = one.parts.slice(), low = x => x.trim().toLowerCase(), keys = {}, flat = x => x.replace(/\s+/g, ' ').trim();
+  const tpl = goalSplit((S.settings || {}).project_template).parts, one = goalSplit(goal), left = one.parts.slice(), low = x => x.trim().toLowerCase(), keys = new Set(), flat = x => x.replace(/\s+/g, ' ').trim();
   if (!tpl.length) return [{key: 'text', plain: true, label: '', hint: 'What does done look like?', body: String(goal || '')}];
-  const key = l => { const k = low(l).replace(/[^\p{L}\p{N}]+/gu, '-') || 'part'; keys[k] = (keys[k] || 0) + 1; return keys[k] > 1 ? `${k}-${keys[k]}` : k; };
+  const key = l => { const k = low(l).replace(/[^\p{L}\p{N}]+/gu, '-') || 'part'; let one = k; for (let n = 2; keys.has(one); n++) one = `${k}-${n}`; keys.add(one); return one; };
   return [...(one.top ? [{key: key('earlier'), top: true, extra: true, label: 'Earlier goal', body: one.top}] : []),
     /* A project made in this view before the boxes was stored with the template's own hints as its goal: those are not an answer. */
     ...tpl.map(t => { const at = left.findIndex(x => low(x.label) === low(t.label)), had = at < 0 ? null : left.splice(at, 1)[0], hint = flat(t.body);
@@ -822,40 +822,47 @@ function goalBoxes(goal) {
     ...left.map(x => ({key: key(x.label), label: x.label, head: x.label, extra: true, kept: !x.body, body: x.body}))];
 }
 const goalText = boxes => boxes[0].plain ? boxes[0].body : boxes.map(b => b.kept ? `## ${b.label}` : !b.body.trim() ? '' : b.top ? b.body.trim() : `## ${b.head}\n${b.body.trim()}`).filter(Boolean).join('\n\n');
+/* What a refused save held, one per box: saving another box leaves it alone. */
+const goalHeld = pid => { const all = S.goalHeld = S.goalHeld || {}; return all[pid] = all[pid] || {}; };
 function goalView(p) {
-  const boxes = goalBoxes(p.goal).filter(b => !b.kept), draft = S.goalDraft && S.goalDraft.pid === p.id ? S.goalDraft : null;
-  /* What a refused save held keeps its place, even when the box it was typed in is gone. */
-  if (draft && !boxes.some(b => b.key === draft.key)) boxes.push({key: draft.key, label: draft.label, extra: true, body: ''});
+  const boxes = goalBoxes(p.goal).filter(b => !b.kept), held = goalHeld(p.id);
+  /* It keeps its place even when the box it was typed in is gone. */
+  Object.entries(held).forEach(([key, one]) => { if (!boxes.some(b => b.key === key)) boxes.push({key, label: one.label, extra: true, gone: true, body: ''}); });
   if (st.shot) return `<div class="goalbox" data-pgoal="${p.id}">${boxes.filter(b => b.body).map(b => `<div class="gb">${b.label ? `<span class="gl">${esc(b.label)}</span>` : ''}<div class="gt">${esc(b.body)}</div></div>`).join('')}</div>`;
-  return `<div class="goalbox" role="group" aria-label="Goal" data-pgoal="${p.id}" ${blameAt('project', p.id, 'goal')}>${boxes.map(b => { const mine = draft && draft.key === b.key, k = esc(b.key);
+  return `<div class="goalbox" role="group" aria-label="Goal" data-pgoal="${p.id}" ${blameAt('project', p.id, 'goal')}>${boxes.map(b => { const mine = held[b.key], k = esc(b.key);
     return `<div class="gb ${b.extra ? 'x' : ''}">${b.label ? `<label class="gl" for="gb-${k}">${esc(b.label)}${b.extra ? '<span class="muted" data-tip="The team\'s goal template has no box for this. It stays until someone moves or empties it."> · not in the template</span>' : ''}</label>` : ''}
-      <textarea class="gt grow" id="gb-${k}" rows="1" data-goalbox="${k}" data-k="p-goal-${k}" data-was="${esc(b.body)}" placeholder="${esc(b.hint || '')}" aria-label="${esc(b.label || 'Goal')}">${esc(mine ? draft.value : b.body)}</textarea>
-      ${mine ? `<div class="gnote" role="alert"><span>Not saved: somebody changed the goal first.${b.body ? ` Theirs reads “${esc(b.body)}”.` : ''}</span><button type="button" class="linkb" data-act="goalmine" data-key="${k}">Save mine over it</button><button type="button" class="linkb" data-act="goaltheirs">Keep theirs</button></div>` : ''}
+      <textarea class="gt grow" id="gb-${k}" rows="1" data-goalbox="${k}" data-k="p-goal-${k}" data-was="${esc(b.body)}" placeholder="${esc(b.hint || '')}" aria-label="${esc(b.label || 'Goal')}">${esc(mine ? mine.value : b.body)}</textarea>
+      ${mine ? `<div class="gnote" role="alert"><span>${b.gone ? 'Not saved: this box was taken away while you typed.' : 'Not saved: somebody changed the goal first.'}${b.body ? ` Theirs reads “${esc(b.body)}”.` : ''}</span><button type="button" class="linkb" data-act="goalmine" data-key="${k}">${b.gone ? 'Save it under its old heading' : 'Save mine over it'}</button><button type="button" class="linkb" data-act="goaltheirs" data-key="${k}">${b.gone ? 'Drop it' : 'Keep theirs'}</button></div>` : ''}
       ${b.extra && b.body && !mine ? `<div class="gmove"><span>Move into</span>${boxes.filter(t => !t.extra).map(t => `<button type="button" class="linkb" data-act="goalmove" data-from="${k}" data-to="${esc(t.key)}">${esc(t.label)}</button>`).join('')}</div>` : ''}</div>`; }).join('')}</div>`;
 }
 /* One box changed; the whole goal is written, expecting the goal the page was
    drawn from. Saves take turns, so tabbing through the boxes is several saves
    that each know what the one before it left. */
 let goalQueue = Promise.resolve();
-const saveGoal = (key, value, was) => writeGoal(boxes => { const b = boxes.find(x => x.key === key);
+const saveGoal = (key, value, was, label) => writeGoal(boxes => { const b = boxes.find(x => x.key === key);
   /* The box as this page drew it, not as a refresh held back by the caret has it since: theirs is not written over unseen. */
   if (was !== undefined && (b ? b.body : '').trim() !== was.trim()) throw new ApiError(409, {fields: ['goal']});
-  if (b) b.body = value; else if (S.goalDraft && value.trim()) boxes.push({label: S.goalDraft.label, head: S.goalDraft.label, body: value}); }, {key, value});
+  if (b) { b.body = value; return; }
+  if (!value.trim()) return;
+  /* The template lost this box while it was typed in: said, and kept, never dropped. */
+  if (was !== undefined) throw new ApiError(409, {fields: ['goal']});
+  if (boxes[0].plain) boxes[0].body = [boxes[0].body.trim(), `## ${label}\n${value.trim()}`].filter(Boolean).join('\n\n');
+  else boxes.push({label, head: label, body: value}); }, {key, value, label});
 const moveGoal = (from, to) => writeGoal(boxes => { const a = boxes.find(x => x.key === from), b = boxes.find(x => x.key === to); if (a && b) { b.body = [b.body.trim(), a.body.trim()].filter(Boolean).join('\n\n'); a.body = ''; } });
 function writeGoal(edit, typed) {
-  const p = S.plan.project, was0 = p.goal || '';
+  const p = S.plan.project, was0 = p.goal || '', held = goalHeld(p.id), letGo = () => { if (typed) delete held[typed.key]; };
   return goalQueue = goalQueue.then(async () => {
     const was = p.goalNow ?? was0, boxes = goalBoxes(was), before = goalText(boxes), path = `/api/projects/${p.id}`;
     try {
       edit(boxes); const goal = goalText(boxes);
-      if (goal === before) { S.goalDraft = null; return; }
+      if (goal === before) { if (typed && held[typed.key]) { letGo(); render(); } return; }
       await api(path, {method: 'PUT', body: {goal, expect: {goal: was}}});
-      p.goalNow = goal; S.goalDraft = null;
+      p.goalNow = goal; letGo();
       toast('Goal saved.', () => api(path, {method: 'PUT', body: {goal: was, expect: {goal}}}));
     } catch (e) {
       if (e.status !== 409 || !typed) { fail(e); return; }
-      S.goalDraft = {pid: p.id, label: (boxes.find(b => b.key === typed.key) || {}).label || 'Goal', ...typed};
-      toast('Somebody else changed the goal first. Yours is kept in its box, not saved.', null, 'bad');
+      held[typed.key] = {label: typed.label || 'Goal', value: typed.value};
+      toast(boxes.some(b => b.key === typed.key) ? 'Somebody else changed the goal first. Yours is kept in its box, not saved.' : 'That box was taken away while you typed. What you typed is kept, not saved.', null, 'bad');
     }
     await load(); render();
   });
@@ -2032,7 +2039,7 @@ const ACT = {
     try { const x = await api('/api/dependencies', {method: 'POST', body: {predecessor_project_id: to, successor_project_id: p.id}}); toast(`${p.name} now waits on ${(projectById(to) || {}).name}.`, () => api(`/api/dependencies/${x.id}`, {method: 'DELETE'})); } catch (e) { fail(e); } refresh(); },
   unlink: async b => { const x = (S.plan.dependencies || []).find(z => z.id === +b.dataset.dep); if (!x) return;
     try { await api(`/api/dependencies/${x.id}`, {method: 'DELETE'}); toast(`${x.successor_name} no longer waits on ${x.predecessor_name}.`, () => api('/api/dependencies', {method: 'POST', body: {predecessor_project_id: x.predecessor_project_id, successor_project_id: x.successor_project_id}})); } catch (e) { fail(e); } refresh(); },
-  goalmine: b => saveGoal(b.dataset.key, $(`[data-goalbox="${CSS.escape(b.dataset.key)}"]`).value), goaltheirs: () => { S.goalDraft = null; render(true); }, goalmove: b => moveGoal(b.dataset.from, b.dataset.to),
+  goalmine: b => { const el = $(`[data-goalbox="${CSS.escape(b.dataset.key)}"]`); saveGoal(b.dataset.key, el.value, undefined, el.getAttribute('aria-label')); }, goaltheirs: b => { delete goalHeld(S.plan.project.id)[b.dataset.key]; render(true); }, goalmove: b => moveGoal(b.dataset.from, b.dataset.to),
   finish: () => finishDlg(S.plan.project), slips: () => slipsPop(), rebaseline: () => rebaselineDlg(S.plan.project),
   shot: () => { st.shot = !st.shot; render(true); },
   export: async () => { try { const data = await api('/api/export'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'})); a.download = `roadmap-${iso(TODAY)}.json`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); } catch (e) { fail(e); } },
@@ -2064,7 +2071,7 @@ document.addEventListener('change', async e => {
   if (el.matches('[data-sc]')) return writeSprintCell(el);
   if (el.matches('[data-sub]')) return writeSub(el);
   if (el.matches('[data-subtick]')) return tickSub(el);
-  if (el.matches('[data-goalbox]')) { const was = el.dataset.was; el.dataset.was = el.value; return saveGoal(el.dataset.goalbox, el.value, was); }
+  if (el.matches('[data-goalbox]')) { const was = el.dataset.was; el.dataset.was = el.value; return saveGoal(el.dataset.goalbox, el.value, was, el.getAttribute('aria-label')); }
   if (await saveText(el)) return;
   if (el.matches('[data-pf="duration_weeks"], [data-pf="effort_points"]')) {
     const q = phaseOf(+el.dataset.q), f = el.dataset.pf, v = +el.value;
