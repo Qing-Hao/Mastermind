@@ -392,6 +392,47 @@ def test_a_totals_read_never_raises(monkeypatch):
     assert answer == {"totals": {"open": None}, "partial": True}
 
 
+# --- an address nobody can ask -------------------------------------------------
+
+# Each of these makes httpx, or the look-up under it, raise something that is not
+# an `httpx.HTTPError`, or has no server in it at all.
+BAD_ADDRESSES = [
+    "https://git.example.com:abc", "https://git.example.com:99999", "https://[::1",
+    "https://git..example.com", "https://" + "a" * 70 + ".com", "https://xn--a.com",
+    "https://git example.com", "https://git\nexample.com", "https://", "git.example.com",
+    "git.example.com:8080", "ftp://git.example.com",
+]
+
+
+@pytest.mark.parametrize("address", BAD_ADDRESSES)
+def test_a_bad_address_is_that_repository_s_failure_and_nobody_else_s(monkeypatch, address):
+    stub_host(monkeypatch, lambda request: httpx.Response(200, json=[
+        {"number": 1, "title": "Real", "state": "open"}], headers={"X-Total": "5"}))
+    repos = [{"provider": "forgejo", "owner": "ops", "repo": "runbooks", "base_url": address},
+             {"provider": "gitlab", "owner": "core", "repo": "live"}]
+    read = issues.fetch_all(repos)
+    assert [issue["title"] for issue in read["issues"]] == ["Real"]
+    assert [error["repo_ref"] for error in read["errors"]] == ["forgejo:ops/runbooks"]
+    assert "ops/runbooks" in read["errors"][0]["message"]
+    counted = issues.fetch_totals(repos, states=("open",))
+    assert counted["totals"] == {"open": 5} and counted["partial"] is True
+    assert [error["repo_ref"] for error in counted["errors"]] == ["forgejo:ops/runbooks"]
+
+
+@pytest.mark.parametrize("address", [
+    "", "https://git.example.com", "http://localhost:3000", "https://10.0.0.4:8443/git",
+    "https://[::1]:3000", "https://git_lab.corp/api/v1", "https://git.example.com.",
+    "https://bücher.example"])
+def test_an_address_that_can_be_asked_is_left_alone(address):
+    provider = "forgejo" if address else "github"
+    issues.check_address({"provider": provider, "owner": "o", "repo": "r", "base_url": address})
+
+
+def test_a_name_no_address_can_hold_is_not_blamed_on_the_address():
+    with pytest.raises(issues.IssuesError, match="owner or name"):
+        issues.check_address({"provider": "github", "owner": "co\nre", "repo": "mm"})
+
+
 # --- testing a connection before it is saved ----------------------------------
 
 

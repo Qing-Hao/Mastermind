@@ -21,6 +21,10 @@
           "text": "Every open issue from your repositories, newest first, with search, a chip per repository and a link to each one on its host. Open issues also fold out under a sprint."
         },
         {
+          "title": "One mistyped address no longer breaks the Issues page",
+          "text": "A repository whose address cannot be used is named on the page and the others are still read. A new one is refused when you test or save it, with an example of how to write it."
+        },
+        {
           "title": "The year in review, in the new view",
           "text": "It opens at its usual address. For the team it now also shows how many dates each quarter landed on time, and what was behind the rest."
         },
