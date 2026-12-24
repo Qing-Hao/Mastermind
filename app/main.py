@@ -3944,7 +3944,8 @@ def sprint_page_tables(text):
     tables = []
     for one in review_tables(text):
         table = one["table"]
-        task_at = next((at for at, name in enumerate(one["head"]) if name in SPRINT_TASK_COLUMNS), 0)
+        positions = task_positions(one["head"])
+        task_at = max(0, positions["task"])
         refs, labels, in_task, under = [], [], [], []
         for row in table["rows"]:
             ids = []
@@ -3961,20 +3962,21 @@ def sprint_page_tables(text):
             in_task.append(any(_ref_key(found)[0] == "D" for found in DELIVERABLE_REF.finditer(cell)))
         tables.append({"block": one["block"], "head": one["head"], "head_raw": list(table["head"]),
                        "section": one["section"],
-                       "table_total": table_total(table),
-                       "rows": table["rows"], "total": total_label_row(table["rows"]), "refs": refs,
+                       "table_total": table_total(table, positions),
+                       "rows": table["rows"], "total": total_label_row(table["rows"], positions),
+                       "refs": refs,
                        "labels": labels, "subtasks": under, "ref_in_task": in_task})
     return tables
 
 
-def table_total(table):
+def table_total(table, positions):
     """A table's Total row for the page: each column after the first, or None.
 
     Which columns are summed is the file's say (`markdown.total_row`, PROMPT.md
     amendment 11), and so is the sum. `on` is False for a row left labelled plain
     `Total`, which sums nothing until its label is bold again.
     """
-    at = total_label_row(table["rows"])
+    at = total_label_row(table["rows"], positions)
     if at is None:
         return None
     on, row = total_row(table) is not None, table["rows"][at]

@@ -76,7 +76,7 @@ const st = {
   f: {track: new Set(), status: new Set(['dated', 'active', 'overdue', 'ready']), tier: new Set(), kind: new Set(), person: ''},
   as: '',                  // Home's "show for @handle", from the link only, never stored
   wnp: 0,                  // Wins: which project, from the link only
-  open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, draft: null, newrow: null, fopen: false, shot: false, arch: false, showIdeas: true, showDone: false,
+  open: new Set(), msOpen: new Set(), fold: new Set(), adding: 0, draft: null, newrow: null, unsaved: [], fopen: false, shot: false, arch: false, showIdeas: true, showDone: false,
   spn: 0, smode: '',       // Sprint: which file, and a mode picked by hand (else today against its dates)
   mode: 'light'
 };
@@ -1225,9 +1225,9 @@ function goalSplit(text) {
   return {top: top.join('\n').trim(), parts: parts.map(x => ({label: x.label, body: x.lines.join('\n').trim()}))};
 }
 function goalBoxes(goal) {
-  const tpl = goalSplit((S.settings || {}).project_template).parts, one = goalSplit(goal), left = one.parts.slice(), low = x => x.trim().toLowerCase(), keys = {}, flat = x => x.replace(/\s+/g, ' ').trim();
+  const tpl = goalSplit((S.settings || {}).project_template).parts, one = goalSplit(goal), left = one.parts.slice(), low = x => x.trim().toLowerCase(), keys = new Set(), flat = x => x.replace(/\s+/g, ' ').trim();
   if (!tpl.length) return [{key: 'text', plain: true, label: '', hint: 'What does done look like?', body: String(goal || '')}];
-  const key = l => { const k = low(l).replace(/[^\p{L}\p{N}]+/gu, '-') || 'part'; keys[k] = (keys[k] || 0) + 1; return keys[k] > 1 ? `${k}-${keys[k]}` : k; };
+  const key = l => { const k = low(l).replace(/[^\p{L}\p{N}]+/gu, '-') || 'part'; let one = k; for (let n = 2; keys.has(one); n++) one = `${k}-${n}`; keys.add(one); return one; };
   return [...(one.top ? [{key: key('earlier'), top: true, extra: true, label: 'Earlier goal', body: one.top}] : []),
     /* A project made in this view before the boxes was stored with the template's own hints as its goal: those are not an answer. */
     ...tpl.map(t => { const at = left.findIndex(x => low(x.label) === low(t.label)), had = at < 0 ? null : left.splice(at, 1)[0], hint = flat(t.body);
@@ -1235,35 +1235,42 @@ function goalBoxes(goal) {
     ...left.map(x => ({key: key(x.label), label: x.label, head: x.label, extra: true, kept: !x.body, body: x.body}))];
 }
 const goalText = boxes => boxes[0].plain ? boxes[0].body : boxes.map(b => b.kept ? `## ${b.label}` : !b.body.trim() ? '' : b.top ? b.body.trim() : `## ${b.head}\n${b.body.trim()}`).filter(Boolean).join('\n\n');
+/* What a refused save held, one per box: saving another box leaves it alone. */
+const goalHeld = pid => { const all = S.goalHeld = S.goalHeld || {}; return all[pid] = all[pid] || {}; };
 function goalView(p) {
-  const boxes = goalBoxes(p.goal).filter(b => !b.kept), draft = S.goalDraft && S.goalDraft.pid === p.id ? S.goalDraft : null;
-  /* What a refused save held keeps its place, even when the box it was typed in is gone. */
-  if (draft && !boxes.some(b => b.key === draft.key)) boxes.push({key: draft.key, label: draft.label, extra: true, body: ''});
+  const boxes = goalBoxes(p.goal).filter(b => !b.kept), held = goalHeld(p.id);
+  /* It keeps its place even when the box it was typed in is gone. */
+  Object.entries(held).forEach(([key, one]) => { if (!boxes.some(b => b.key === key)) boxes.push({key, label: one.label, extra: true, gone: true, body: ''}); });
   if (st.shot) return `<div class="goalbox" data-pgoal="${p.id}">${boxes.filter(b => b.body).map(b => `<div class="gb">${b.label ? `<span class="gl">${esc(b.label)}</span>` : ''}<div class="gt">${esc(b.body)}</div></div>`).join('')}</div>`;
-  return `<div class="goalbox" role="group" aria-label="Goal" data-pgoal="${p.id}" ${blameAt('project', p.id, 'goal')}>${boxes.map(b => { const mine = draft && draft.key === b.key, k = esc(b.key);
+  return `<div class="goalbox" role="group" aria-label="Goal" data-pgoal="${p.id}" ${blameAt('project', p.id, 'goal')}>${boxes.map(b => { const mine = held[b.key], k = esc(b.key);
     return `<div class="gb ${b.extra ? 'x' : ''}">${b.label ? `<label class="gl" for="gb-${k}">${esc(b.label)}${b.extra ? '<span class="muted" data-tip="The team\'s goal template has no box for this. It stays until someone moves or empties it."> · not in the template</span>' : ''}</label>` : ''}
-      <textarea class="gt grow" id="gb-${k}" rows="1" data-goalbox="${k}" data-k="p-goal-${k}" data-was="${esc(b.body)}" placeholder="${esc(b.hint || '')}" aria-label="${esc(b.label || 'Goal')}">${esc(mine ? draft.value : b.body)}</textarea>
-      ${mine ? `<div class="gnote" role="alert"><span>Not saved: somebody changed the goal first.${b.body ? ` Theirs reads “${esc(b.body)}”.` : ''}</span><button type="button" class="linkb" data-act="goalmine" data-key="${k}">Save mine over it</button><button type="button" class="linkb" data-act="goaltheirs">Keep theirs</button></div>` : ''}
+      <textarea class="gt grow" id="gb-${k}" rows="1" data-goalbox="${k}" data-k="p-goal-${k}" data-was="${esc(b.body)}" placeholder="${esc(b.hint || '')}" aria-label="${esc(b.label || 'Goal')}">${esc(mine ? mine.value : b.body)}</textarea>
+      ${mine ? `<div class="gnote" role="alert"><span>${b.gone ? 'Not saved: this box was taken away while you typed.' : 'Not saved: somebody changed the goal first.'}${b.body ? ` Theirs reads “${esc(b.body)}”.` : ''}</span><button type="button" class="linkb" data-act="goalmine" data-key="${k}">${b.gone ? 'Save it under its old heading' : 'Save mine over it'}</button><button type="button" class="linkb" data-act="goaltheirs" data-key="${k}">${b.gone ? 'Drop it' : 'Keep theirs'}</button></div>` : ''}
       ${b.extra && b.body && !mine ? `<div class="gmove"><span>Move into</span>${boxes.filter(t => !t.extra).map(t => `<button type="button" class="linkb" data-act="goalmove" data-from="${k}" data-to="${esc(t.key)}">${esc(t.label)}</button>`).join('')}</div>` : ''}</div>`; }).join('')}</div>`;
 }
 /* One box changed; the whole goal is written, expecting the goal the page was
    drawn from. Saves take turns, so tabbing through the boxes is several saves
    that each know what the one before it left. */
 let goalQueue = Promise.resolve();
-const saveGoal = (key, value, was) => writeGoal(boxes => { const b = boxes.find(x => x.key === key);
+const saveGoal = (key, value, was, label) => writeGoal(boxes => { const b = boxes.find(x => x.key === key);
   /* The box as this page drew it, not as a refresh held back by the caret has it since: theirs is not written over unseen. */
   if (was !== undefined && (b ? b.body : '').trim() !== was.trim()) throw new ApiError(409, {fields: ['goal']});
-  if (b) b.body = value; else if (S.goalDraft && value.trim()) boxes.push({label: S.goalDraft.label, head: S.goalDraft.label, body: value}); }, {key, value});
+  if (b) { b.body = value; return; }
+  if (!value.trim()) return;
+  /* The template lost this box while it was typed in: said, and kept, never dropped. */
+  if (was !== undefined) throw new ApiError(409, {fields: ['goal']});
+  if (boxes[0].plain) boxes[0].body = [boxes[0].body.trim(), `## ${label}\n${value.trim()}`].filter(Boolean).join('\n\n');
+  else boxes.push({label, head: label, body: value}); }, {key, value, label});
 const moveGoal = (from, to) => writeGoal(boxes => { const a = boxes.find(x => x.key === from), b = boxes.find(x => x.key === to); if (a && b) { b.body = [b.body.trim(), a.body.trim()].filter(Boolean).join('\n\n'); a.body = ''; } });
 function writeGoal(edit, typed) {
-  const p = S.plan.project, path = `/api/projects/${p.id}`, was0 = p.goal || '';
+  const p = S.plan.project, path = `/api/projects/${p.id}`, was0 = p.goal || '', held = goalHeld(p.id), letGo = () => { if (typed) delete held[typed.key]; };
   return goalQueue = goalQueue.then(async () => {
     let was = p.goalNow ?? was0, boxes;
     for (let again = true; ; again = false) try {
       boxes = goalBoxes(was); const before = goalText(boxes); edit(boxes); const goal = goalText(boxes);
-      if (goal === before) { S.goalDraft = null; return; }
+      if (goal === before) { if (typed && held[typed.key]) { letGo(); render(); } return; }
       const from = was; await api(path, {method: 'PUT', body: {goal, expect: {goal: from}}});
-      p.goalNow = goal; S.goalDraft = null;
+      p.goalNow = goal; letGo();
       toast('Goal saved.', () => api(path, {method: 'PUT', body: {goal: from, expect: {goal}}}));
       break;
     } catch (e) {
@@ -1271,8 +1278,8 @@ function writeGoal(edit, typed) {
       /* Perhaps only another box moved, or this page's own last save: read it again, and `edit` says whether this one did. */
       if (again) try { was = (await api(path)).project.goal || ''; continue; } catch (x) { fail(x); return; }
       if (!typed) { fail(e); return; }
-      S.goalDraft = {pid: p.id, label: (boxes.find(b => b.key === typed.key) || {}).label || 'Goal', ...typed};
-      toast('Somebody else changed the goal first. Yours is kept in its box, not saved.', null, 'bad'); break;
+      held[typed.key] = {label: typed.label || 'Goal', value: typed.value};
+      toast(boxes.some(b => b.key === typed.key) ? 'Somebody else changed the goal first. Yours is kept in its box, not saved.' : 'That box was taken away while you typed. What you typed is kept, not saved.', null, 'bad'); break;
     }
     await load(); render();
   });
@@ -2124,6 +2131,10 @@ function spRow(P, r, i) {
 const newRowIn = block => st.newrow && st.newrow.n === S.spage.number && st.newrow.block === block ? st.newrow : null;
 const newRowTr = (g, at) => { const later = (kind, name) => `<td><button type="button" class="later" tabindex="-1" data-act="srnewto" data-to="${kind}" aria-label="${name} of the new task">–</button></td>`;
   return `<tr class="xrow newrow"><td><div class="tc"><span class="xtag">extra</span>${wordBox('data-newrow data-k="newrow" placeholder="What is the task?" aria-label="New task"', g.text, 'st')}</div></td>${later('pic', 'PIC')}${at.sp >= 0 ? later('sp', 'SP') : ''}${at.status >= 0 ? later('status', 'Status') : ''}<td class="rxc"></td></tr>`; };
+/* Rows whose save failed while the next one was already open. One whose table
+   has gone is shown under the first, so it is never out of sight. */
+const unsavedRows = (P, s) => st.unsaved.map((g, i) => g.n === P.number && (g.block === s.block || (s === P.sections[0] && !P.sections.some(x => x.block === g.block)))
+  ? `<div class="gnote" role="alert" data-k="unsaved-${i}"><span>Not saved: “${esc(g.text)}”.</span><button type="button" class="linkb" data-act="srretry" data-i="${i}" data-block="${s.block}">Try again</button><button type="button" class="linkb" data-act="srforget" data-i="${i}">Drop it</button></div>` : '').join('');
 /* The table's own Total row (amendment 11): the file says which columns, and the
    sum is of this one table. It is no task, and nothing reads it. */
 const sumText = c => `<span data-sum="${c.c}">Σ ${esc(c.sum)}</span>${`<small class="skipped" data-skip="${c.c}" ${c.skipped ? '' : 'hidden'} data-tip="Not plain numbers, so left out of the sum">${c.skipped} skipped</small>`}`;
@@ -2149,7 +2160,7 @@ function spSections(P) {
     const parents = s.projects.map(g => `<tr class="grp" data-k="grp-${s.block}-${g.id ?? 'gone'}"><td colspan="${cols}">${g.missing ? '<b>Not in the plan any more</b>' : `<a href="#/project/${g.id}"><b>${esc(g.name)}</b></a>`} <span class="muted">· ${plural(g.rows.length, 'task')}</span>${g.at_risk ? ` · <span class="late">${g.at_risk} at risk</span>` : ''}</td></tr>${draw(g.rows)}`).join('');
     const extra = s.extra.length || g ? (s.projects.length ? `<tr class="grp x" data-k="grp-${s.block}-extra"><td colspan="${cols}">Not linked to a project</td></tr>` : '') + draw(s.extra) + (g ? newRowTr(g, at) : '') : '';
     return `<section class="sptab" data-sec="${s.block}"><h2>${esc(sectionName(s.heading) || 'Tasks')}<span class="cnt">${n}</span></h2>
-      ${n || g ? `<table class="spt rows"><thead><tr><th>Task</th><th class="p">PIC</th>${at.sp >= 0 ? '<th class="n">SP</th>' : ''}${at.status >= 0 ? '<th class="s">Status</th>' : ''}<th class="x"></th></tr></thead><tbody>${parents}${extra}</tbody>${total ? `<tfoot>${totalTr(t)}</tfoot>` : ''}</table>` : '<p class="empty1">Nothing here yet.</p>'}
+      ${n || g ? `<table class="spt rows"><thead><tr><th>Task</th><th class="p">PIC</th>${at.sp >= 0 ? '<th class="n">SP</th>' : ''}${at.status >= 0 ? '<th class="s">Status</th>' : ''}<th class="x"></th></tr></thead><tbody>${parents}${extra}</tbody>${total ? `<tfoot>${totalTr(t)}</tfoot>` : ''}</table>` : '<p class="empty1">Nothing here yet.</p>'}${unsavedRows(P, s)}
       <button type="button" class="linkb addrow" data-act="sradd" data-block="${s.block}" data-k="sradd-${s.block}">${ic('plus', 14, 2)}Add row</button>${n && !total && at.sp >= 0 ? `<button type="button" class="linkb addrow quiet" data-act="srtotadd" data-block="${s.block}" data-k="srtotadd-${s.block}">Σ Add total</button>` : ''}</section>`; }).join('');
 }
 function spBar(P) {
@@ -2273,7 +2284,7 @@ function putRow(block, text) {
   saving.add(one); one.add(P);
   taskQueue = taskQueue.then(async () => { const row = await placeRow(n, t, text), g = st.draft;
     if (g && g.n === n && g.block === block && g.row === r.row) g.row = row; r.row = row; })
-    .catch(e => { r.row = -1; fail(e); if (!st.newrow && S.spage && S.spage.number === n) st.newrow = {n, block, text}; })   // still there to try again
+    .catch(e => { r.row = -1; fail(e); if (!st.newrow && S.spage && S.spage.number === n) st.newrow = {n, block, text}; else st.unsaved.push({n, block, text}); })   // still there to try again, the next row being open or not
     .then(() => { saving.delete(one); return refresh(); });
   return r;
 }
@@ -2319,12 +2330,14 @@ function totalMenu(btn) {
   menu(btn, [...t.total.columns.filter(c => c.sum !== null || c.numbers || c.c === t.positions.sp).map(c => [`${c.sum !== null ? 'Stop summing' : 'Sum'} ${c.name}`, 'srsum', at(c.c)]), '-', ['Remove the total', 'srtotrm', at(0)]]);
 }
 /* The row an element was drawn for. Rows are addressed by position, and removing
-   one moves the rest, so the task it was drawn with has the last word. */
+   one moves the rest, so the task it was drawn with has the last word. Rows with
+   no name yet all share one, so those are told apart by their PIC and SP. */
 function rowOf(el) {
   const tr = el.closest('[data-srow]'), box = tr && tr.querySelector('[data-sc$=":task"]'); if (!box) return null;
   const [block, row] = box.dataset.sc.split(':').map(Number), rows = S.spage.rows.filter(x => x.block === block), name = box.dataset.was;
-  const here = rows.find(x => x.row === row); if (here && here.task === name) return here;
-  const same = rows.filter(x => x.task === name); return same.length === 1 ? same[0] : null;
+  const drawn = kind => tr.querySelector(`[data-sc$=":${kind}"]`)?.dataset.was, like = x => x.task === name && (!!name || ((drawn('pic') ?? x.pic) === x.pic && (drawn('sp') ?? x.sp_raw) === x.sp_raw));
+  const here = rows.find(x => x.row === row); if (here && like(here)) return here;
+  const same = rows.filter(like); return same.length === 1 ? same[0] : null;
 }
 function rowGone() { toast('That row was moved or removed since this was drawn. Try again.', null, 'bad'); refresh(); }
 /* Every write to a row waits its turn: two lines of one cell are one guarded
@@ -2513,7 +2526,8 @@ async function newSprint() {
 const ACT = {
   search, mode: () => { st.mode = st.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mm-calm-mode', st.mode); } catch (e) {} render(true); },
   settings: () => settingsSheet(), newproj: () => newProject(), pickme: b => pickMe(b),
-  sradd: b => openNewRow(+b.dataset.block), srnewto: b => newRowTo(b.dataset.to), srtotadd: b => addTotal(+b.dataset.block), srtotrm: b => dropTotal(+b.dataset.block), srtotal: b => totalMenu(b), srsum: b => sumColumn(+b.dataset.block, +b.dataset.c), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srlink: b => linkRow(b), srstatus: b => statusPick(b),
+  sradd: b => openNewRow(+b.dataset.block), srforget: b => { st.unsaved.splice(+b.dataset.i, 1); render(true); },
+  srretry: b => { const [g] = st.unsaved.splice(+b.dataset.i, 1); if (g) { putRow(+b.dataset.block, g.text); render(true); } }, srnewto: b => newRowTo(b.dataset.to), srtotadd: b => addTotal(+b.dataset.block), srtotrm: b => dropTotal(+b.dataset.block), srtotal: b => totalMenu(b), srsum: b => sumColumn(+b.dataset.block, +b.dataset.c), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srlink: b => linkRow(b), srstatus: b => statusPick(b),
   sraddref: b => { const P = S.spage, c = P.choices.find(x => x.id === +b.dataset.d); if (P.task_table == null) { toast('This file has no task table to add to. Open it in the editor.', null, 'bad'); return; } addLinked(P.task_table, +b.dataset.d, c ? c.name : 'D-' + b.dataset.d); },
   jumpattn: (b, e) => { e.preventDefault(); $('#attn')?.scrollIntoView({behavior: 'smooth'}); $('#attn a')?.focus({preventScroll: true}); },
   arch: () => { st.arch = !st.arch; render(); },
@@ -2553,7 +2567,7 @@ const ACT = {
     try { const x = await api('/api/dependencies', {method: 'POST', body: {predecessor_project_id: to, successor_project_id: p.id}}); toast(`${p.name} now waits on ${(projectById(to) || {}).name}.`, () => api(`/api/dependencies/${x.id}`, {method: 'DELETE'})); } catch (e) { fail(e); } refresh(); },
   unlink: async b => { const x = (S.plan.dependencies || []).find(z => z.id === +b.dataset.dep); if (!x) return;
     try { await api(`/api/dependencies/${x.id}`, {method: 'DELETE'}); toast(`${x.successor_name} no longer waits on ${x.predecessor_name}.`, () => api('/api/dependencies', {method: 'POST', body: {predecessor_project_id: x.predecessor_project_id, successor_project_id: x.successor_project_id}})); } catch (e) { fail(e); } refresh(); },
-  goalmine: b => saveGoal(b.dataset.key, $(`[data-goalbox="${CSS.escape(b.dataset.key)}"]`).value), goaltheirs: () => { S.goalDraft = null; render(true); }, goalmove: b => moveGoal(b.dataset.from, b.dataset.to),
+  goalmine: b => { const el = $(`[data-goalbox="${CSS.escape(b.dataset.key)}"]`); saveGoal(b.dataset.key, el.value, undefined, el.getAttribute('aria-label')); }, goaltheirs: b => { delete goalHeld(S.plan.project.id)[b.dataset.key]; render(true); }, goalmove: b => moveGoal(b.dataset.from, b.dataset.to),
   finish: () => finishDlg(S.plan.project), slips: () => slipsPop(), rebaseline: () => rebaselineDlg(S.plan.project),
   wnadd: b => winDlg(null, b.dataset.kind, b.dataset.idea), wnedit: b => { const x = S.wins.find(z => z.id === +b.dataset.id); if (x) winDlg(x); },
   wnrm: b => { const x = S.wins.find(z => z.id === +b.dataset.id); if (x) removeLater('win', {id: x.id, name: 'Win'}); },
@@ -2589,7 +2603,7 @@ document.addEventListener('change', async e => {
   if (el.matches('[data-sc]')) return writeSprintCell(el);
   if (el.matches('[data-sub]')) return writeSub(el);
   if (el.matches('[data-subtick]')) return tickSub(el);
-  if (el.matches('[data-goalbox]')) { const was = el.dataset.was; el.dataset.was = el.value; inflight.add(el); return saveGoal(el.dataset.goalbox, el.value, was).finally(() => inflight.delete(el)); }
+  if (el.matches('[data-goalbox]')) { const was = el.dataset.was; el.dataset.was = el.value; inflight.add(el); return saveGoal(el.dataset.goalbox, el.value, was, el.getAttribute('aria-label')).finally(() => inflight.delete(el)); }
   if (await saveText(el)) return;
   if (el.matches('[data-pf="duration_weeks"], [data-pf="effort_points"]')) {
     /* Judged by what the box was drawn with: the plan behind it may have moved on under the caret. */
@@ -2765,7 +2779,10 @@ function winDlg(x = null, kind = '', idea = '', begun = {}) {
     busy--; if (box.isConnected) draw(); } };
   box.addEventListener('change', e => { if (e.target.files) take(e.target.files); });
   box.addEventListener('click', e => { const b = e.target.closest('[data-drop]'); if (!b) return; const at = +b.dataset.drop.slice(1); b.dataset.drop[0] === 'k' ? kept = kept.filter((_, i) => i !== at) : added.splice(at, 1); draw(); });
-  fm.addEventListener('paste', e => { const f = e.clipboardData && e.clipboardData.files; if (f && f.length) { e.preventDefault(); take(f); } });
+  /* Cells copied from Excel, and text from Word, come with a picture of themselves:
+     the words are what was meant. A copied file brings only its own name as text. */
+  fm.addEventListener('paste', e => { const c = e.clipboardData, f = c ? [...c.files] : [], words = c ? c.getData('text/plain').trim() : '';
+    if (f.length && (!words || f.some(x => x.name === words))) { e.preventDefault(); take(f); } });
   fm.addEventListener('dragover', e => e.preventDefault());
   fm.addEventListener('drop', e => { e.preventDefault(); take(e.dataTransfer.files); });
   draw();
@@ -2850,9 +2867,11 @@ function issueResults(k) {
   const bad = v.errors.length ? `<div class="knock" role="status">${v.errors.map(e => `<div class="kr"><span>${ic('warn', 16)}</span><span><b>${esc(e.repo_label || 'Issues')}</b> ${e.repo_label ? 'could not be read' : 'could not be read at all'}<small>${esc(e.message)}</small></span></div>`).join('')}</div>` : '';
   if (!v.counts.length && !v.errors.length) return `<div class="isnone"><p>No repository is being read yet.</p><button type="button" class="btn" data-act="isrepos" data-k="is-first-${k}">${ic('plus', 16, 2)}Add a repository</button></div>`;
   const chips = v.counts.length > 1 ? `<div class="fgrp ischips">${v.counts.map(c => `<button type="button" class="fchip" data-act="ischip" data-is="${k}" data-ref="${esc(c.repo_ref)}" data-k="isc-${k}-${esc(c.repo_ref)}" aria-pressed="${!v.off.has(c.repo_ref)}">${esc(c.repo_label)}<span class="c">${c.count == null ? '–' : c.count >= IS.limit ? c.count + '+' : c.count}</span></button>`).join('')}</div>` : '';
+  /* The hosts' own count, so an empty read is not told as an empty tracker. */
+  const known = k === 'page' ? IS.totals && IS.totals.totals[IS.state] : S.issues.open;
   const list = some.length ? `<div class="islist">${some.map(x => issueRow(x, k)).join('')}</div>`
     : v.rows.length ? `<div class="isnone"><p>Nothing here matches.</p><button type="button" class="ghost" data-act="isclear" data-is="${k}" data-k="is-clear-${k}">Show everything</button></div>`
-    : v.counts.some(c => c.count != null) ? `<div class="isnone"><p>No ${what}issues${v.errors.length ? ' in the ones that answered' : ''}.</p></div>` : '';
+    : v.counts.some(c => c.count != null) ? `<div class="isnone"><p>${known ? `None of the newest ${IS.limit} read here is an issue: a host can count pull requests among them. ${known} ${what}issues are further back.` : `No ${what}issues${v.errors.length ? ' in the ones that answered' : ''}.`}</p>${known && k === 'page' && IS.limit < 100 ? '<button type="button" class="ghost" data-act="islimit" data-k="is-limit" aria-haspopup="listbox">Read more per repository</button>' : ''}</div>` : '';
   const step = (n, text, stop) => `<button type="button" class="ghost" data-act="ispage" data-is="${k}" data-n="${n}" data-k="is-go-${k}${n}" ${stop ? 'disabled' : ''}>${text}</button>`;
   const total = k === 'page' && IS.totals && IS.totals.totals[IS.state], cut = total && v.rows.length < total;
   const sizes = k !== 'page' ? '' : `<span class="ispg-r"><button type="button" class="ghost" data-act="issize" data-k="is-size" aria-haspopup="listbox">${v.size} per page</button><button type="button" class="ghost" data-act="islimit" data-k="is-limit" aria-haspopup="listbox" data-tip="How many each host is asked for">${IS.limit} per repository</button></span>`;
@@ -2890,12 +2909,16 @@ async function repoSheet(add = false) {
     <p class="err" id="iserr" role="alert"></p>
     <div class="sbtns"><button type="button" class="btn" id="issave">Save</button><button type="button" class="ghost" data-close>Cancel</button></div>
     <details class="islog"><summary>Change log</summary><div id="islog"></div></details></aside>`;
-  const box = $('.isset'); box.draft = IS.repos.map(r => ({...r, token: null})); box.editing = null;
+  const box = $('.isset'); box.draft = IS.repos.map(r => ({...r, token: null, was: repoIs(r)})); box.editing = null;
   const more = () => { box.draft.push({provider: 'github', base_url: '', owner: '', repo: '', label: '', enabled: true, token: '', token_set: false}); box.editing = box.draft.length - 1; repoRows(); $('#isrows [data-f=owner]')?.focus(); };
   $('#isadd').onclick = more; $('#issave').onclick = saveRepos;
   $('.islog').addEventListener('toggle', e => { if (e.target.open) repoLog(); });
   add ? more() : (repoRows(), $('.isset .x').focus());
 }
+/* A stored token belongs to one repository (`repo_ref` on the server), and the server
+   does not carry it to another. `was` is the one it was saved for. */
+const repoIs = r => [r.provider || 'github', (r.owner || '').trim(), (r.repo || '').trim()].join('/');
+const tokenHint = r => r.token ? 'Typed, kept on Save' : !r.token_set ? 'Read-only token' : r.was === repoIs(r) ? 'Stored. Type to replace it' : 'Needed again: the stored one is for another repository';
 const saidHTML = r => !r.said ? '' : r.said.busy ? '<span class="px plain">asking…</span>' : r.said.ok ? '<span class="px ok">✓ answers</span>' : '<span class="px late">refused</span>';
 function repoRows() {
   const D = $('.isset'), box = $('#isrows'); if (!box) return;
@@ -2903,7 +2926,7 @@ function repoRows() {
     return `<div class="isent" data-i="${i}"><div class="isline"><i ${hue(i)}></i><b>${esc(repoName(r))}</b><span class="muted small2">${esc((ISSUE_HOSTS.find(h => h[0] === r.provider) || ['', ''])[1])}${r.enabled === false ? ' · not read' : ''}</span><span class="issaid">${saidHTML(r)}</span><button type="button" class="ghost sm" data-b="edit" aria-expanded="${open}">${open ? 'Done' : 'Edit'}</button></div>
       ${open ? `<div class="isform"><div class="seg full" role="group" aria-label="Host">${ISSUE_HOSTS.map(([v, l]) => `<button type="button" data-b="host" data-v="${v}" aria-pressed="${r.provider === v}">${l}</button>`).join('')}</div>
         ${[['owner', 'Owner', 'Person, organisation or group'], ['repo', 'Repository', 'Its own name'], ['base_url', 'Address', r.provider === 'forgejo' ? 'https://git.example.com' : 'Blank for the public one'], ['label', 'Shown as', 'Blank for owner/name']].map(([f, l, ph]) => `<label><span class="lbl">${l}</span><input data-f="${f}" value="${esc(r[f] || '')}" placeholder="${ph}" autocomplete="off" spellcheck="false"></label>`).join('')}
-        <label class="full"><span class="lbl">Token</span><input type="password" data-f="token" value="" placeholder="${r.token ? 'Typed, kept on Save' : r.token_set ? 'Stored. Type to replace it' : 'Read-only token'}" autocomplete="new-password"></label>
+        <label class="full"><span class="lbl">Token</span><input type="password" data-f="token" value="" placeholder="${tokenHint(r)}" autocomplete="new-password"></label>
         <p class="err full ismsg">${r.said && !r.said.ok && !r.said.busy ? esc(r.said.message) : ''}</p>
         <div class="full isbtns"><label class="chk rip"><input type="checkbox" data-f="enabled" ${r.enabled !== false ? 'checked' : ''}><span>Read this one</span></label><button type="button" class="ghost" data-b="test">Test</button>${r.token_set ? '<button type="button" class="ghost" data-b="forget">Forget token</button>' : ''}<button type="button" class="ghost isrm" data-b="remove">Remove</button></div></div>` : ''}</div>`; }).join('') || '<p class="empty1">None yet.</p>';
   $$('.isent', box).forEach(el => { const i = +el.dataset.i, r = D.draft[i];
@@ -2915,6 +2938,11 @@ function repoRows() {
     $$('[data-f]', el).forEach(x => { const f = x.dataset.f;
       if (f === 'enabled') x.onchange = () => { r.enabled = x.checked; };
       else x.oninput = () => { r[f] = x.value; $('.isline b', el).textContent = repoName(r); clearTimeout(IS.testT);
+        /* Emptied again is not a request to forget: only Forget token clears a stored one. */
+        if (f === 'token' && !x.value.trim()) r.token = r.token_set ? null : '';
+        /* What the host said was about what was typed then. */
+        if (f !== 'label' && r.said) { r.said = null; $('.issaid', el).innerHTML = ''; $('.ismsg', el).textContent = ''; }
+        $('[data-f=token]', el).placeholder = tokenHint(r);
         /* A wrong token is what this form is for catching, so it is tried once the typing stops. */
         if (f === 'token' && x.value) IS.testT = setTimeout(() => testRepo(r, el), 900); }; }); });
 }
@@ -2927,7 +2955,10 @@ async function testRepo(r, el) {
   if (r.said === mine && $('#isrows')) { r.said = got; say(); }
 }
 async function saveRepos() {
-  const b = $('#issave'); b.disabled = true; clearTimeout(IS.testT);
+  const b = $('#issave'); clearTimeout(IS.testT);
+  const lost = $('.isset').draft.find(r => r.token_set && !r.token && r.was !== repoIs(r));
+  if (lost) { $('#iserr').textContent = `${repoName(lost)} is another repository now, so its stored token was not used. Type a token for it, or press Forget token to go without one.`; return; }
+  b.disabled = true;
   try { const c = await api('/api/issues/repos', {method: 'PUT', body: {repos: $('.isset').draft.map(repoBody)}}); IS.repos = c.repos || []; close(); toast('Repositories saved.');
     IS.fold.read = false; S.issuesAt = 0; render(); if (st.view === 'issues') readIssues('page'); }
   catch (e) { const m = $('#iserr'); if (m) m.textContent = e.message; b.disabled = false; }
@@ -3029,9 +3060,9 @@ function rvChart(D) {
 /* How the plan held, by the quarter a date was due in (amendment 17). The team's only. */
 function rvAccuracy(D) {
   const A = D.accuracy; if (!A) return '';
-  const rows = A.quarters.map(q => { const why = [...q.causes.map(c => `${esc(c.cause)} ×${c.count}`), q.no_cause ? `no cause recorded ×${q.no_cause}` : ''].filter(Boolean).join(' · ');
+  const rows = A.quarters.map(q => { const why = [...q.causes.map(c => `${esc(c.cause)} ×${c.count}`), q.followed ? `moved with another item ×${q.followed}` : '', q.no_cause ? `no cause recorded ×${q.no_cause}` : ''].filter(Boolean).join(' · ');
     return `<div class="rvq"><b>${esc(q.quarter.slice(5))}</b><div>${q.due ? `<span class="mtr" role="img" aria-label="${q.kept} of ${q.due}"><i style="width:${q.kept / q.due * 100}%"></i></span><p>${q.kept} of ${q.due} on time${q.late ? ` · ${rvLate(`${q.late} late, median ${n1(q.median_late_days)} d`)}${q.open ? `, ${q.open} still open` : ''}` : ''}</p>${why ? `<p class="muted small2">${why}</p>` : ''}` : '<p class="muted">Nothing due</p>'}</div></div>`; }).join('');
-  return rvCard('How the plan held', rows, {tip: 'Phase ends and checkpoints, in the quarter they were first promised for: how many landed on or before that day, and what was behind the rest. One still open past its day counts as late.', n: A.due ? `${A.kept}/${A.due}` : ''});
+  return rvCard('How the plan held', rows, {tip: 'Phase ends and checkpoints, in the quarter they were promised for: how many landed on or before that day, and what was behind the rest. One still open past its day counts as late.', n: A.due ? `${A.kept}/${A.due}` : ''});
 }
 function rvPeople(D) {
   const cols = ['Owned', 'Big / small', 'Delivered', 'Product SP', 'Platform SP', 'Reviews', 'Interrupts'];

@@ -2732,26 +2732,29 @@ def planning_accuracy(items, versions, year, today):
     so far, which is why a quarter's median can grow.
 
     `causes` counts items, not moves: a phase moved twice for one cause is one.
-    A move that brought a date forward explains nothing late; one that followed
-    another item, or was undone, is left out as in the slips list; and a reset
-    baseline starts the count again. An item with no cause on record is counted
-    in `no_cause`, never guessed. **Nothing here is keyed by a person**, and no
-    row carries who moved the date.
+    A move that brought a date forward explains nothing late, one that was undone
+    is left out, and a reset baseline starts the count again. An item that only
+    moved because another one did is counted in `followed`: its cause belongs to
+    the item it followed, and one slip that pushed five would otherwise read as
+    five. An item with neither is counted in `no_cause`, never guessed. **Nothing
+    here is keyed by a person**, and no row carries who moved the date.
     """
     today = as_date(today)
     undone = reversed_changes(versions)
     resets, moves = {}, {}
     for version in versions:
+        followed = is_followed_reason(version["reason"])
         if version["entity"] == "project" and version["field"] == "baseline":
             resets[version["entity_id"]] = version["at"]
-        elif (version.get("cause") and version["id"] not in undone
-                and not is_followed_reason(version["reason"])
+        elif ((version.get("cause") or followed) and version["id"] not in undone
                 and (days_moved(version["field"], version["old_value"],
                                 version["new_value"]) or 0) > 0):
-            moves.setdefault((version["entity"], version["entity_id"]), []).append(version)
+            moves.setdefault((version["entity"], version["entity_id"]), []).append(
+                {"at": version["at"], "cause": "" if followed else version["cause"]})
 
     quarters = [{"quarter": f"{int(year)}-Q{number}", "due": 0, "kept": 0, "late": 0,
-                 "open": 0, "median_late_days": 0, "causes": {}, "no_cause": 0, "days": []}
+                 "open": 0, "median_late_days": 0, "causes": {}, "followed": 0, "no_cause": 0,
+                  "days": []}
                 for number in (1, 2, 3, 4)]
     for item in items:
         due, on = as_date(item["due"]), as_optional_date(item["on"])
@@ -2769,9 +2772,11 @@ def planning_accuracy(items, versions, year, today):
         since = resets.get(item["project_id"], "")
         found = {one["cause"] for one in moves.get((item["entity"], item["id"]), [])
                  if one["at"] > since}
-        for cause in found:
+        own = found - {""}
+        for cause in own:
             box["causes"][cause] = box["causes"].get(cause, 0) + 1
-        box["no_cause"] += 0 if found else 1
+        if not own:
+            box["followed" if found else "no_cause"] += 1
     for box in quarters:
         days = box.pop("days")
         box["median_late_days"] = round(median(days), 1) if days else 0
@@ -2938,16 +2943,23 @@ def subtasks(cell):
     return found
 
 
-def total_label_row(rows):
+def total_label_row(rows, positions):
     """Index of a last row whose first cell says Total, bold or not, or None.
 
     Bold is a sum (`markdown.total_row`); plain is what the editor's "Remove
     Total format" leaves behind. Neither is work, so neither is read as a task,
-    and a new row lands above both.
+    and a new row lands above both. **A plain one with a PIC or a status is
+    work**: somebody named a task "Total", and a sum has neither.
     """
-    if rows and rows[-1] and str(rows[-1][0] or "").strip().strip("*").strip().lower() == "total":
-        return len(rows) - 1
-    return None
+    if not rows or not rows[-1]:
+        return None
+    label = str(rows[-1][0] or "").strip()
+    if label.strip("*").strip().lower() != "total":
+        return None
+    if not label.startswith("**") and any(
+            _cell(rows[-1], positions.get(key, -1)) for key in ("pic", "status")):
+        return None
+    return len(rows) - 1
 
 
 def blank_row(row, positions):
@@ -2967,7 +2979,7 @@ def next_row(rows, positions):
     The first blank row after the last filled one, so rows read in the order they
     were added; failing that a row inserted at the end, above the Total.
     """
-    total = total_label_row(rows)
+    total = total_label_row(rows, positions)
     end = len(rows) if total is None else total
     after = max((at for at in range(end) if not blank_row(rows[at], positions)), default=-1) + 1
     return {"row": after, "blank": after < end}
@@ -3347,7 +3359,7 @@ def rows_into_table(table, positions, new_rows):
     head = list(table.get("head", []))
     rows = [list(row) for row in table.get("rows", [])]
     width = max([len(head)] + [len(row) for row in rows])
-    total = total_label_row(rows)
+    total = total_label_row(rows, positions)
     free = [at for at, row in enumerate(rows) if at != total and blank_row(row, positions)]
     for one in new_rows:
         if free:

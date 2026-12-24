@@ -2237,7 +2237,7 @@ def test_planning_accuracy_counts_what_was_due_in_each_quarter():
     found = planning_accuracy(items, moves, 2026, "2026-04-30")
     first, second, third, fourth = found["quarters"]
     assert first == {"quarter": "2026-Q1", "due": 3, "kept": 1, "late": 2, "open": 0,
-                     "median_late_days": 16.5, "no_cause": 1,
+                     "median_late_days": 16.5, "followed": 0, "no_cause": 1,
                      "causes": [{"cause": "Scope grew", "count": 1}]}
     assert (second["due"], second["late"], second["open"], second["median_late_days"]) == (1, 1, 1, 10)
     assert third["due"] == 0
@@ -2247,22 +2247,27 @@ def test_planning_accuracy_counts_what_was_due_in_each_quarter():
     assert "QingHao" not in str(found)
 
 
-def test_planning_accuracy_leaves_out_followers_undone_moves_and_what_a_reset_forgave():
+def test_planning_accuracy_names_followers_and_leaves_out_undone_moves_and_what_a_reset_forgave():
     items = [{"entity": "milestone", "id": 1, "project_id": 9, "due": "2026-01-10",
               "on": "2026-01-12"}]
 
     def causes(*moves):
         box = planning_accuracy(items, list(moves), 2026, "2026-06-01")["quarters"][0]
-        return [one["cause"] for one in box["causes"]], box["no_cause"]
+        return [one["cause"] for one in box["causes"]], box["followed"], box["no_cause"]
 
-    assert causes(_move(1, 1, "2026-01-05", "Other")) == (["Other"], 0)
-    assert causes(_move(1, 1, "2026-01-05", "Other", reason=FOLLOWED_MARK + "Because")) == ([], 1)
+    followed = _move(1, 1, "2026-01-05", "Other", reason=FOLLOWED_MARK + "Because")
+    assert causes(_move(1, 1, "2026-01-05", "Other")) == (["Other"], 0, 0)
+    # It has a cause on record, on the item it followed: said, and not counted twice.
+    assert causes(followed) == ([], 1, 0)
+    # Moved with another item and later for its own reason: its own is what is read.
+    assert causes(followed, _move(2, 1, "2026-01-06", "Scope grew", "2026-01-20", "2026-02-01")) == (
+        ["Scope grew"], 0, 0)
     assert causes(_move(1, 1, "2026-01-05", "Other"),
-                  _move(2, 1, "2026-01-05", "", "2026-01-20", "2026-01-10")) == ([], 1)
+                  _move(2, 1, "2026-01-05", "", "2026-01-20", "2026-01-10")) == ([], 0, 1)
     reset = {"id": 2, "entity": "project", "entity_id": 9, "field": "baseline",
              "old_value": "", "new_value": "reset", "reason": "Replan", "cause": "Other",
              "at": "2026-01-06"}
-    assert causes(_move(1, 1, "2026-01-05", "Other"), reset) == ([], 1)
+    assert causes(_move(1, 1, "2026-01-05", "Other"), reset) == ([], 0, 1)
 
 
 def test_promised_items_read_the_promise_and_skip_an_unrecorded_day():
@@ -2567,6 +2572,10 @@ def test_a_new_row_goes_after_the_last_filled_one_and_never_below_the_total():
     assert next_row([filled, blank, blank, ["**Total**", "", "0", ""]], at) == {"row": 1, "blank": True}
     assert next_row([blank, filled, ["**Total**", "", "0", ""]], at) == {"row": 2, "blank": False}
     assert next_row([filled, ["Total", "", "3", ""]], at) == {"row": 1, "blank": False}
+    # A task somebody named "Total" is work: it has a PIC or a status, and a sum has neither.
+    assert next_row([filled, ["Total", "@sam", "7", ""]], at) == {"row": 2, "blank": False}
+    assert next_row([filled, ["Total", "", "", "Not Started"]], at) == {"row": 2, "blank": False}
+    assert next_row([filled, ["**Total**", "@sam", "0", ""]], at) == {"row": 1, "blank": False}
     # A status somebody moved on makes the row theirs, not a blank to write over.
     assert next_row([["", "", "", "Blocked"]], at) == {"row": 1, "blank": False}
     assert next_row([], at) == {"row": 0, "blank": False}
