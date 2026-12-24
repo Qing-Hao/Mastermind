@@ -27,6 +27,10 @@
         {
           "title": "The Sprint page listens to how you plan",
           "text": "In the new view, Add row gives you an empty row at once, and you link it afterwards if you want, choosing the project first and then the deliverable. Type @ to name people in PIC, a task or a subtask. Long tasks wrap, and the Total row is back."
+        },
+        {
+          "title": "See each other, live",
+          "text": "In the new view, you see who else is here and which box they are in. A box somebody is typing in is held until they leave it, or until you press Take after half a minute of silence. Everybody's changes appear as they happen, even while you are typing."
         }
       ]
     },

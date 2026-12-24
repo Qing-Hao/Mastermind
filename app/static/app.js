@@ -16130,7 +16130,8 @@ function watchTakeable() {
 // Nothing is stored and nothing is asked for: the roll on screen is the whole
 // input, and a badge that has gone stale simply lands on the view and stops.
 async function jumpToPresence(user) {
-  if (!user.view) return;
+  // Calm has a page this shell does not (its Home): nowhere to land.
+  if (!VIEW_TITLE[user.view]) return;
   if (user.view === "sprint") {
     // `key` is null for somebody on the Sprint tab with no file open yet.
     if (user.key === null) {

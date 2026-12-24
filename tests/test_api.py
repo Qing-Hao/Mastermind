@@ -4126,6 +4126,28 @@ def test_a_second_caret_does_not_take_a_held_field(client):
         assert main.live_clients[first].holding == GOAL_FIELD
 
 
+def test_a_page_that_reconnects_keeps_its_own_field(client):
+    """Its old socket is dead and not yet noticed: it must not hold the field against it."""
+    with client.websocket_connect("/ws") as old:
+        first = old.receive_json()
+        old.send_json(here(GOAL_FIELD))
+        assert wait_until(lambda: main.live_clients[first["id"]].holding == GOAL_FIELD)
+        with client.websocket_connect(f"/ws?was={first['resume']}") as new:
+            second = new.receive_json()
+            assert list(main.live_clients) == [second["id"]]
+            assert main.live_clients[second["id"]].holding == GOAL_FIELD
+            assert second["resume"] != first["resume"]
+        # A made-up one, or none, takes nothing from anybody.
+        with client.websocket_connect("/ws") as holder:
+            mine = own_id(holder)
+            holder.send_json(here(GOAL_FIELD))
+            assert wait_until(lambda: main.live_clients[mine].holding == GOAL_FIELD)
+            for guess in ("?was=nothing", "?was=%C3%A9", "?was=", ""):
+                with client.websocket_connect(f"/ws{guess}") as stranger:
+                    assert main.live_clients[own_id(stranger)].holding == ""
+                    assert main.live_clients[mine].holding == GOAL_FIELD
+
+
 def test_a_hold_is_given_up_when_the_caret_moves_on(client):
     with client.websocket_connect("/ws") as socket:
         mine = own_id(socket)

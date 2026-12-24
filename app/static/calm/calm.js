@@ -16,7 +16,8 @@
  * - nothing outside that page sums points across sprint files: Home reads the
  *   current file only;
  * - nothing derives from a deliverable tick except drawing it;
- * - a live refresh never writes into the field that has focus (see `render`).
+ * - a live refresh never writes into the field that has focus (see `render` and
+ *   "a redraw that leaves the caret alone").
  */
 (() => {
 'use strict';
@@ -129,11 +130,15 @@ async function api(path, opt = {}) {
 
 /* ---------- render loop: never write into a field that has focus ----------
  * A live refresh (somebody else's write, or our own save coming back) re-reads
- * and redraws. Redrawing replaces elements, and setting `.value` on the field
- * someone is in resets the browser's change tracking, so their edit would be
- * lost silently. So: while an editable element in the page has focus, or a
- * picker is open, the redraw waits. It is re-checked when focus leaves, after
- * the next field has taken it, and after every async reload resolves. */
+ * and redraws. Replacing the field someone is in, or setting its `.value`,
+ * resets the browser's change tracking, so their edit would be lost silently.
+ * So a redraw of the page already on screen goes in around that field (`paint`,
+ * under "live updates"), and everything else on the page stays current.
+ *
+ * `render(true)` is a person's own act (another page, a row opened) and puts the
+ * page in afresh. Any other redraw that cannot go in around the caret waits:
+ * while a drag is on, and for the part of the page the caret's own row has gone
+ * from. It is re-checked when focus leaves, after the next field has taken it. */
 const EDITABLE = 'input:not([type=checkbox]):not([type=radio]):not([type=button]), textarea, select, [contenteditable="true"]';
 function editingNow() {
   if (pressing) return true;   // a button replaced between press and release never gets its click
@@ -141,22 +146,29 @@ function editingNow() {
   if (a && a !== document.body && a.matches && a.matches(EDITABLE) && a.closest('#view, #side')) return true;
   const pk = $('#pk'); return !!(pk && pk.innerHTML);
 }
-let renderWanted = false;
+let renderWanted = false, drawnAt = '';
 function render(force) {
-  if (!force && editingNow()) { renderWanted = true; return false; }
-  renderWanted = false;
-  const a = document.activeElement, key = a && a.dataset ? a.dataset.k : null;
+  const at = [S.loaded, st.view, st.pid, st.view === 'sprint' && S.spage ? S.spage.number : st.spn, st.pmode, st.shot].join();
+  soft = !force && at === drawnAt;
+  if (!force && (pressing || liveBusy() || (!soft && editingNow()))) { renderWanted = true; return false; }
+  drawnAt = at; changed = [];
+  const a = caret = document.activeElement, key = a && a.dataset ? a.dataset.k : null;
   document.documentElement.dataset.mode = st.mode;
+  clearLive();
   side();
   const v = $('#view');
-  v.innerHTML = !S.loaded ? `<div class="page"><p class="lede">${S.error ? esc(S.error) : 'Loading…'}</p></div>` : VIEWS[st.view]();
+  renderWanted = !paint(v, !S.loaded ? `<div class="page"><p class="lede">${S.error ? esc(S.error) : 'Loading…'}</p></div>` : VIEWS[st.view]());
   after[st.view] && S.loaded && after[st.view]();
-  mentionClose(); drawMentions(); $$('#view textarea.grow').forEach(grow);
+  if (!(soft && mention.el && mention.el === document.activeElement)) mentionClose();
+  drawMentions(); $$('#view textarea.grow').forEach(grow);
   drawBlame();
-  if (key) { const back = $(`[data-k="${CSS.escape(key)}"]`); if (back && !back.matches(EDITABLE)) back.focus({preventScroll: true}); }
+  if (soft && live.remote) flash(changed);
+  live.remote = false;
+  sendHere(); drawLive(true);
+  if (key && document.activeElement !== a) { const back = $(`[data-k="${CSS.escape(key)}"]`); if (back && !back.matches(EDITABLE)) back.focus({preventScroll: true}); }
   return true;
 }
-document.addEventListener('focusout', () => setTimeout(() => { if (renderWanted && !editingNow()) render(); }, 0));
+document.addEventListener('focusout', () => setTimeout(() => { if (renderWanted) render(); }, 0));
 /* Leaving a box by pressing a button saves the box, and the save redraws: that
    waits for the button to come up, or the first press on it would be lost. */
 let pressing = false, onRelease = [];
@@ -164,7 +176,7 @@ const afterPress = fn => { pressing ? onRelease.push(fn) : setTimeout(fn, 0); };
 document.addEventListener('pointerdown', () => { pressing = true; }, true);
 document.addEventListener('click', () => { pressing = false; }, true);
 ['pointerup', 'pointercancel'].forEach(x => document.addEventListener(x, () => setTimeout(() => {
-  pressing = false; onRelease.splice(0).forEach(fn => fn()); if (renderWanted && !editingNow()) render(); }, 0), true));
+  pressing = false; onRelease.splice(0).forEach(fn => fn()); if (renderWanted) render(); }, 0), true));
 
 /* ---------- loading ---------- */
 let loadSeq = 0;
@@ -216,8 +228,11 @@ function removeLater(kind, row) {
   toast(`${row.name} removed.`, () => { const one = leaving.get(key); if (one) clearTimeout(one.timer); leaving.delete(key); draw(); });
 }
 window.addEventListener('pagehide', () => { for (const {path, timer} of leaving.values()) { clearTimeout(timer); fetch(path, {method: 'DELETE', keepalive: true}); } leaving.clear(); });
+let planAsked = 0, planKept = 0;
 async function loadProject(id) {
-  const plan = await api(`/api/projects/${id}`);
+  const seq = ++planAsked, plan = await api(`/api/projects/${id}`);
+  if (seq < planKept || id !== st.pid) return plan;   // a read answered late: another project is open by now, or a newer answer is in
+  planKept = seq;
   S.planRead = plan; S.plan = prune(plan); S.planId = id; S.settings = plan.settings;
   if (!S.people.length) api('/api/people').then(p => { S.people = p; drawMentions(); }).catch(() => {});
   loadBlame(plan); loadVersions(plan);
@@ -248,18 +263,362 @@ async function loadPerson(h) {
 }
 async function loadPeople() { if (!S.people.length) { try { S.people = await api('/api/people'); } catch (e) {} } return S.people; }
 
-/* ---------- live updates ---------- */
-let sock = null, sockTries = 0, sockTimer = 0;
+/* ---------- live updates ----------
+ * One socket. Down it come "something changed" (read again) and the roll of who
+ * is here; up it go where the caret is (`here`), that it is still typing
+ * (`active`) and a field asked for (`take`). app.js speaks the same protocol
+ * with the same field names, so the two front ends see and hold each other.
+ *
+ * **A hold is a caret, not a lock.** It lives in the server's memory beside an
+ * open socket and dies with it; no write consults it, and a 409 is still the
+ * only refusal on a row. Nothing about who is here is stored, anywhere.
+ *
+ * How a field takes part: it is found by `LIVE_NAMES` below. `data-blame-at`
+ * (every project, phase, deliverable and checkpoint field) and `data-sc` (every
+ * sprint cell) are enough by themselves; anything else, a wrapper round several
+ * boxes included, says `data-live="project:12:goal"`, and `data-live=""` stays
+ * out. Boxes sharing one name are held together. */
+const WS_SIGN_IN_REQUIRED = 1008;   // main.py: the gate is armed and this page has no session
+const HOLD_IDLE_MS = 30000;         // main.py's HOLD_IDLE_SECONDS decides; this only shows the button
+const PING_MS = 5000;
+const live = {me: 0, name: '', resume: '', users: [], heard: 0, down: false, said: '', holding: '', btn: '', fresh: '', want: null, pinged: 0, sig: '', tick: 0, rev: 0, remote: false, drag: false};
+let sock = null, sockTries = 0, sockTimer = 0, sockRetry = 0;
 function connect() {
-  try { sock = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws'); } catch (e) { return; }
-  sock.onopen = () => { if (sockTries) refresh(); sockTries = 0; sendHere(); };
+  clearTimeout(sockRetry);
+  try { sock = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws' + (live.resume ? '?was=' + encodeURIComponent(live.resume) : '')); } catch (e) { return; }
+  sock.onopen = () => { if (sockTries) refresh(); sockTries = 0; live.down = false; live.said = ''; sendHere(); drawLive(); };
   sock.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch (x) { return; }
-    if (m.type === 'changed') { clearTimeout(sockTimer); sockTimer = setTimeout(refresh, 120); }
+    if (m.type === 'welcome') { live.me = m.id; live.name = m.name; live.resume = m.resume || ''; live.said = ''; sendHere(); }
+    else if (m.type === 'presence') { live.users = m.users || []; live.heard = Date.now(); onRoll(); }
+    else if (m.type === 'changed' && concerns(m)) { clearTimeout(sockTimer); sockTimer = setTimeout(() => { live.remote = live.remote || revision === live.rev; live.rev = revision; refresh(); }, 120); }
   };
-  sock.onclose = ev => { if (ev.code === 4401) { location.href = '/auth/signin?next=' + encodeURIComponent(location.pathname + location.hash); return; } sockTries++; setTimeout(connect, Math.min(10000, 500 * 2 ** sockTries)); };
+  /* While it is down nothing here knows where anybody is, so nobody is drawn. */
+  sock.onclose = ev => {
+    sock = null; live.users = []; live.holding = ''; live.down = true; drawLive();
+    if (ev.code === WS_SIGN_IN_REQUIRED) { location.href = '/auth/signin?next=' + encodeURIComponent(location.pathname + location.hash); return; }   // and no reconnect: the next one would be refused too
+    sockTries++; sockRetry = setTimeout(connect, Math.min(10000, 500 * 2 ** sockTries));
+  };
 }
-function sendHere() { try { if (sock && sock.readyState === 1) sock.send(JSON.stringify({type: 'here', view: st.view === 'project' ? 'project' : st.view, key: st.view === 'project' ? st.pid : null, field: ''})); } catch (e) {} }
+/* A lid opened or a network back: do not sit out the rest of the wait. */
+const reconnectNow = () => { if (!sock && live.down && document.visibilityState === 'visible') connect(); };
+document.addEventListener('visibilitychange', reconnectNow); window.addEventListener('online', reconnectNow);
+/* A sprint file no part of this page is drawn from is not worth a read, nor is
+   the echo of a write this page already holds. */
+function concerns(m) {
+  if (m.scope !== 'sprint') return true;
+  if (m.key === 'template' || st.view === 'project') return false;
+  if (st.view === 'plan') return !!st.f.person;
+  if (st.view !== 'sprint' || !S.spage) return true;
+  return m.key === S.spage.number ? m.mtime !== S.spage.mtime : !S.sprints.some(s => s.number === m.key);
+}
+const sendLive = m => { try { if (sock && sock.readyState === 1) { sock.send(JSON.stringify(m)); return true; } } catch (e) {} return false; };
+
+/* ----- what a field is called: app.js's `data-presence`, letter for letter -----
+   A sprint cell is `sprint:<file>:<block>:cell:<row>:<column>`. A subtask is a
+   line of the task cell, so it is that cell; so are the task's tag and buttons. */
+const cellName = (block, row, col) => S.spage && col >= 0 ? `sprint:${S.spage.number}:${block}:cell:${row}:${col}` : '';
+const taskAt = el => { const box = el.closest('[data-srow]')?.querySelector('[data-sc$=":task"]'); return box ? box.dataset.sc.split(':') : null; };
+const LIVE_NAMES = [
+  ['[data-live]', el => el.dataset.live],
+  ['[data-sc]', el => cellName(...el.dataset.sc.split(':'))],
+  ['[data-sub], [data-draft], [data-act="srlink"], [data-act="srsub"], [data-act="srsubrm"]', el => { const t = taskAt(el); return t ? cellName(...t) : ''; }],
+  ['[data-act="srstatus"]', el => { const t = taskAt(el), T = t && S.spage && S.spage.tables.find(x => x.block === +t[0]); return T ? cellName(t[0], t[1], T.positions.status) : ''; }],
+  ['[data-goal]', el => `quarter_goal:${el.dataset.goal}:goal`],
+  ['#fm[aria-label="Project settings"] [name="v"]', () => `project:${st.pid}:velocity_override`],
+  /* The status tag only explains itself and Reach is a tick: neither is ever held. */
+  ['[data-blame-at]:not([data-act="ladder"], [data-act="reach"])', el => el.dataset.blameAt]
+];
+const LIVE_SEL = LIVE_NAMES.map(x => x[0]).join(', ');
+const liveName = el => el ? LIVE_NAMES.find(([sel]) => el.matches(sel))[1](el) || '' : '';
+const liveEl = el => el && el.closest ? el.closest(LIVE_SEL) : null;
+const liveFields = key => $$(LIVE_SEL).filter(el => { const n = liveName(el); return n && covers(key, n); });
+/* Classic can hold a whole block of the file; that holds every cell of it. */
+const covers = (held, name) => held === name || name.startsWith(held + ':cell:');
+const others = () => live.users.filter(u => u.id !== live.me);
+const holderOf = name => name ? others().find(u => u.holding && covers(u.holding, name)) : null;
+
+/* Where this page is. A picker belongs to the button that opened it, and a
+   button is only being edited while its picker is open. */
+function liveField() {
+  const a = document.activeElement; if (!a || a === document.body) return '';
+  if (a.closest('#pk')) return live.btn;
+  return a.matches('button, input[type=checkbox]') ? '' : liveName(liveEl(a));
+}
+function sendHere() {
+  const view = st.view === 'plan' ? st.pmode === 'map' ? 'map' : 'portfolio' : st.view;   // classic's names for them
+  const place = {view, key: st.view === 'project' ? st.pid : st.view === 'sprint' ? S.spage ? S.spage.number : st.spn || null : null, field: liveField()}, now = JSON.stringify(place);
+  if (now !== live.said && sendLive({type: 'here', ...place})) live.said = now;
+}
+document.addEventListener('focusin', e => {
+  if (!e.target.closest('#pk')) live.btn = e.target.matches('button') ? liveName(liveEl(e.target)) : '';
+  if (live.fresh && liveField() !== live.fresh) live.fresh = '';
+  sendHere();
+});
+document.addEventListener('focusout', () => setTimeout(sendHere, 0));   // after the next field has it: no moment of nothing between two
+/* Typing is what keeps a hold, not a caret parked in a box over lunch. */
+document.addEventListener('input', e => {
+  live.fresh = '';
+  if (!liveField() || Date.now() - live.pinged < PING_MS) return;
+  live.pinged = Date.now(); sendLive({type: 'active'});
+});
+
+/* The roll arrived. */
+function onRoll() {
+  const me = live.users.find(u => u.id === live.me), had = live.holding, a = document.activeElement, name = liveField(), by = holderOf(name);
+  live.holding = me ? me.holding : '';
+  if (by && !a.closest('#pk')) {
+    /* Somebody else has the box this caret is in: they took it, or got there
+       first. What was typed is saved now, as leaving the box would save it. */
+    if (typedIn(a) || a.isContentEditable) {
+      const kept = typedIn(a), saves = a.matches('[data-was], [data-pf], [data-draft]'); a.blur();
+      if (kept || had === name) tellAt(a, `${whoIs(by)} took this field.${kept ? saves ? ' What you typed is being saved.' : ' What you typed is still in it.' : ''}`, 6000);
+    } else live.fresh = name;
+  } else if (name && me && !live.holding) { live.said = ''; sendHere(); }   // it came free while this caret waited in it
+  drawLive();
+  const w = live.want; if (!w) return;
+  if (live.holding === w.hold) {
+    live.want = null; const el = liveFields(w.name).find(x => x.dataset.k === w.k) || liveFields(w.name)[0]; if (!el) return;
+    if (el.matches('button')) { el.click(); return; }
+    const box = el.matches(EDITABLE) ? el : el.querySelector(EDITABLE); if (!box) return;
+    box.focus(); live.fresh = w.name;   // theirs may still be on its way to the file
+  } else if (Date.now() > w.until) live.want = null;
+}
+
+/* ----- drawn on the page: an edge, who, and after a while the way to take it ----- */
+const LIVE_HUES = 6;   // app.js's, so one person is one colour in both
+const liveHue = n => [...n].reduce((t, c) => (t + c.charCodeAt(0)) % 997, 0) % LIVE_HUES;
+const initials = n => { const p = n.split(/[.\-_\s]+/).filter(Boolean); return (p.length > 1 ? p[0][0] + p[1][0] : n.slice(0, 2)).toUpperCase(); };
+/* With the gate off everybody is a guest-N, so only a real name can be one's own. */
+const whoIs = u => S.armed && u.name === live.name ? 'You, in another window' : u.name;
+const freeAt = u => live.heard + Math.max(0, HOLD_IDLE_MS - (u.idle_ms || 0));
+const heldTip = u => S.armed && u.name === live.name ? 'You are editing this in another window' : `${u.name} is editing this. It frees when they move on.`;
+function lock(el, u) {
+  if (el.matches('input[type=checkbox]')) return;   // a tick is never held
+  if (!el.matches(`button, ${EDITABLE}`)) { $$(`button, ${EDITABLE}`, el).forEach(x => lock(x, u)); return; }
+  el.classList.add('held', 'lvh' + liveHue(u.name)); el.dataset.heldBy = u.id;
+  if (el.isContentEditable) { el.contentEditable = 'false'; el.dataset.heldRich = ''; }
+  else if (el.matches('button')) el.setAttribute('aria-disabled', 'true');
+  else if (!el.readOnly) { el.readOnly = true; el.dataset.heldRo = ''; }   // readable, and in the tab order still
+}
+function clearLive() {
+  $$('.lvp').forEach(x => x.remove());
+  $$('.held').forEach(el => {
+    el.classList.remove('held', ...Array.from({length: LIVE_HUES}, (_, i) => 'lvh' + i)); delete el.dataset.heldBy;
+    if ('heldRich' in el.dataset) { el.contentEditable = 'true'; delete el.dataset.heldRich; }
+    if ('heldRo' in el.dataset) { el.readOnly = false; delete el.dataset.heldRo; }
+    if (el.matches('button')) el.removeAttribute('aria-disabled');
+  });
+}
+function drawLive(painted) {
+  const all = others(), sig = JSON.stringify([live.down, all.map(u => [u.id, u.name, u.view, u.key, u.field, u.holding])]);
+  if (painted || sig !== live.sig) {
+    live.sig = sig; clearLive();
+    for (const u of all) {
+      const els = u.holding ? liveFields(u.holding) : []; if (!els.length) continue;
+      els.forEach(el => lock(el, u));
+      /* One badge a cell or a field, on its own box rather than on a button beside it. */
+      const seen = new Set();
+      els.sort((a, b) => b.matches('[data-sc]') - a.matches('[data-sc]')).forEach(el => { const n = liveName(el); if (seen.has(n)) return; seen.add(n); badge(el, n, u); });
+    }
+    drawStrip(all);
+  }
+  takeables();
+}
+/* Beside the field and out of the flow, so a column never moves when somebody arrives. */
+function badge(el, name, u) {
+  const p = document.createElement('span'); p.className = `lvp lvh${liveHue(u.name)}`; p.lvEl = el; p.dataset.u = u.id; p.dataset.tip = heldTip(u);
+  p.innerHTML = `<i>${esc(initials(u.name))}</i><b>${esc(whoIs(u))}</b><button type="button" class="lvtake" aria-label="Take this field from ${esc(u.name)}" hidden>Take</button>`;
+  p.onmousedown = e => e.preventDefault();
+  p.querySelector('button').onclick = e => { e.preventDefault(); e.stopPropagation(); live.want = {hold: u.holding, name, k: el.dataset.k, until: Date.now() + 3000}; sendLive({type: 'take', field: u.holding}); };
+  el.after(p);
+}
+function placeBadges() {
+  $$('.lvp').forEach(p => {
+    const el = p.lvEl, r = el.getBoundingClientRect(), btn = el.matches('button'), room = (el.closest('td, dd') || el.parentElement).getBoundingClientRect().right;
+    p.classList.toggle('tight', !btn && r.width < 240); p.style.left = p.style.top = '0px';
+    const q = p.getBoundingClientRect(), x = btn && r.right + 4 + q.width <= room ? r.right + 4 : r.right - q.width - 4, 
+      /* In a line of a table, on that line, or under a long text's last words; anywhere else, on the top edge, clear of the text. */
+      y = !el.closest('td, dd, .dlrow') ? r.top - q.height / 2 : r.height > 44 ? r.bottom - q.height - 4 : r.top + (r.height - q.height) / 2;
+    p.style.left = x - q.left + 'px'; p.style.top = y - q.top + 'px';
+  });
+}
+/* The only thing on screen that changes with no message arriving. */
+function takeables() {
+  let wait = false;
+  $$('.lvp').forEach(p => { const u = live.users.find(x => x.id === +p.dataset.u); if (!u) return;
+    const free = Date.now() >= freeAt(u); if (!free) wait = true; p.querySelector('.lvtake').hidden = !free; p.classList.toggle('free', free);
+    p.dataset.tip = free ? `${u.name} has not typed here for a while. Take moves the field to you; nothing they typed is lost.` : heldTip(u); });
+  placeBadges();
+  if (!wait) { clearInterval(live.tick); live.tick = 0; } else if (!live.tick) live.tick = setInterval(takeables, 1000);
+}
+if (window.ResizeObserver) new ResizeObserver(placeBadges).observe($('#view'));   // the page grew under them, or the window changed
+
+/* What a held field refuses, in one place: a guard on each gesture is a guard
+   somebody adds a gesture next to. Reading, copying and moving on all still work. */
+let saidHeld = 0;
+function tellAt(el, tip, ms) {
+  const r = el.getBoundingClientRect();
+  showTip({dataset: {tip}, getAttribute: () => null, getBoundingClientRect: () => r});
+  clearTimeout(saidHeld); saidHeld = setTimeout(() => { tipx.hidden = true; }, ms);
+}
+function refuse(e, el) {
+  e.preventDefault(); e.stopImmediatePropagation();
+  const u = live.users.find(x => x.id === +el.dataset.heldBy); if (u) tellAt(el, heldTip(u), 2500);
+}
+const heldAt = e => e.target.closest && e.target.closest('.held');
+document.addEventListener('click', e => {
+  const el = heldAt(e), b = e.target.closest && e.target.closest('#view button');
+  if (el && el.matches('button')) refuse(e, el); else if (b) live.btn = liveName(liveEl(b));   // some browsers never focus a pressed button
+}, true);
+document.addEventListener('beforeinput', e => { const el = heldAt(e); if (el) refuse(e, el); }, true);
+document.addEventListener('keydown', e => { const el = heldAt(e); if (el && !e.ctrlKey && !e.metaKey && (e.key.length === 1 || ['Enter', 'Backspace', 'Delete'].includes(e.key))) refuse(e, el); }, true);
+/* Taking a row out moves what every cell under it is called, so it waits for whoever is in the table. */
+function tableHeld(el) {
+  const t = taskAt(el), u = t && S.spage && others().find(x => x.holding && x.holding.startsWith(`sprint:${S.spage.number}:${t[0]}:cell:`)); if (!u) return false;
+  toast(`${whoIs(u)} is editing a cell of this table. Its rows stay put until they move on.`); return true;
+}
+
+/* ----- who is here, at the foot of the sidebar ----- */
+function placeOf(u) {
+  if (!u.view) return 'just arrived';
+  if (u.view === 'project') return (projectById(u.key) || {}).name || 'a project';
+  if (u.view === 'sprint') return u.key === 'template' ? 'the sprint template' : u.key == null ? 'Sprint' : `Sprint ${u.key}`;
+  return {home: 'Home', plan: 'Plan', portfolio: 'Plan', map: 'Plan, map', issues: 'Issues', wins: 'Wins', review: 'Year review'}[u.view] || u.view;
+}
+function hrefOf(u) {
+  if (u.view === 'project' && u.key) return `#/project/${u.key}`;
+  if (u.view === 'sprint') return +u.key ? `#/sprint/${u.key}` : '#/sprint';
+  if (u.view === 'map') return '#/plan?view=map';
+  if (u.view === 'portfolio') return '#/plan';
+  return VIEWS[u.view] ? `#/${u.view}` : u.view ? `/#/${u.view}` : '#/home';   // a page only classic has yet
+}
+function drawStrip(all) {
+  const el = $('#lvstrip'); if (!el) return;
+  const at = JSON.parse(live.said || '{}'), few = all.length < 4;
+  const html = live.down ? '<p class="lvdown" role="status"><i></i><span><b>Reconnecting…</b> Other people’s changes are not showing.</span></p>'
+    : all.map(u => { const here = u.view === at.view && String(u.key) === String(at.key), where = here ? 'on this page' : placeOf(u), row = `${whoIs(u)}, ${here ? where : `on ${where}`}`;
+      return `<a class="lvu lvh${liveHue(u.name)}" href="${esc(hrefOf(u))}" data-lvgo="${u.id}" data-k="lv-${u.id}" aria-label="${esc(row)}" data-tip="${esc(row)}. Press to go there"><i>${esc(initials(u.name))}</i>${few ? `<span><b>${esc(whoIs(u))}</b><small>${esc(where)}</small></span>` : ''}</a>`; }).join('');
+  if (el.lvHtml !== html) { el.innerHTML = html; el.lvHtml = html; }
+  el.classList.toggle('few', few || live.down); el.hidden = !html;
+}
+document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('[data-lvgo]'), u = a && live.users.find(x => x.id === +a.dataset.lvgo); if (u && u.field) goTo(u, Date.now() + 4000); });
+/* The field itself, once its page has loaded and what folds round it is open. A miss just stops at the page. */
+function goTo(u, until) {
+  const ready = u.view === 'project' ? st.view === 'project' && S.plan && S.plan.project.id === u.key : u.view === 'sprint' ? st.view === 'sprint' && S.spage && S.spage.number === u.key : true;
+  const [, kind, id] = /^(phase|deliverable|milestone):(\d+):/.exec(u.field) || [];
+  if (ready && kind && u.view === 'project') {
+    const q = kind === 'deliverable' ? S.plan.phases.find(x => x.deliverables.some(z => z.id === +id)) : null, set = kind === 'milestone' ? st.msOpen : st.open, n = q ? q.id : +id;
+    if (!set.has(n)) { set.add(n); render(); }
+  }
+  const el = ready && liveFields(u.field)[0];
+  if (el) { el.scrollIntoView({block: 'center', behavior: 'smooth'}); flash([el]); } else if (Date.now() < until) setTimeout(() => goTo(u, until), 200);
+}
+/* A value that changes with nobody touching it reads as a bug, so it washes once. */
+function flash(els) {
+  const at = new Set(els.map(x => x.closest('tr[data-srow], [data-row], .prop, .pedit label, .card, .r1, .rm-lane, .gb, .wn, h1, .nwrap')).filter(Boolean)); if (at.size > 12) return;
+  const wash = getComputedStyle(document.documentElement).getPropertyValue('--accent-soft');
+  at.forEach(x => x.animate && x.animate([{backgroundColor: wash}, {backgroundColor: wash, offset: .4}, {}], 1600));
+}
+
+/* ----- a redraw that leaves the caret alone -----
+ * `render` still builds the whole page as text. On a page already on screen it
+ * is not put in place of the old one: the two trees are walked together and only
+ * what differs is written, so every element that stays is the same element.
+ *
+ * The box with the caret is never written, moved or removed, whatever arrives:
+ * its text, `data-was` (what the 409 is judged by), undo and IME stay as they
+ * were. Its attributes do follow, so a row that moved is known by its new place.
+ * If the new page has no such box, because its row went away, the part that held
+ * it is left exactly as it is and drawn when the caret leaves; `rowOf` then
+ * finds no row by that name and nothing is written. */
+let soft = false, caret = null, changed = [];
+const inflight = new WeakSet();   // boxes whose save has not been answered: a read may still have the old text
+const liveBusy = () => live.drag || $('#view').inert;
+const holdsCaret = x => !!caret && x.nodeType === 1 && x.contains(caret);
+const wasOf = el => el.dataset.was ?? (el.isContentEditable || el.hasAttribute('contenteditable') ? el.textContent : el.defaultValue ?? '');
+const textIn = el => el.isContentEditable ? el.innerText : el.value ?? '';
+const typedIn = el => textIn(el).replace(/\s+$/, '') !== wasOf(el).replace(/\s+$/, '');
+function paint(el, html) {
+  if (!soft) { el.innerHTML = html; return true; }
+  const to = el.cloneNode(false); to.innerHTML = html; return patchKids(el, to);
+}
+/* What an element is, so that it is matched with itself after rows move. Sprint
+   rows are addressed by position, so there the name of the task is the row. */
+function keyOf(x) {
+  if (x.nodeType !== 1) return x.nodeName;
+  const D = x.dataset, row = x.matches('tr[data-srow]') && x.querySelector('[data-sc$=":task"]'), sub = x.matches('.sub') && x.querySelector('[data-sub]');
+  const k = row ? `${row.dataset.sc.split(':')[0]}|${row.dataset.was}` : sub ? sub.dataset.was : x.matches('.dls') ? 'under ' + (x.previousElementSibling || x).dataset.row
+    : D.row || D.sec || D.col || x.id || (D.k || '').replace(/^(\w+)-\d+:\d+(:\d+)?/, '$1') || x.getAttribute('href') || '.' + (x.getAttribute('class') || '').split(' ')[0];
+  return x.nodeName + ' ' + k;
+}
+/* The row's other cells: a new name at the same place, with these the same, is a rename. */
+const restOfRow = tr => { const v = $$('[data-sc]:not([data-sc$=":task"])', tr).map(x => x.dataset.was || ''); return v.some(Boolean) ? [taskAt(tr).slice(0, 2), v, $('[data-act="srstatus"]', tr)?.textContent].join('|') : ''; };
+function pair(a, b, hold) {
+  const pool = new Map(), out = [];
+  for (const x of a.childNodes) { const k = keyOf(x); pool.has(k) ? pool.get(k).push(x) : pool.set(k, [x]); }
+  if (hold && hold.matches('tr[data-srow], .sub')) {   // two of one name, and one gone: no telling which
+    const k = keyOf(hold), n = [...b.childNodes].filter(y => keyOf(y) === k).length; if (pool.get(k).length > 1 && pool.get(k).length !== n) pool.delete(k);
+  }
+  for (const y of b.childNodes) { const l = pool.get(keyOf(y)); out.push([y, l && l.length ? l.shift() : null]); }
+  const spare = [...pool.values()].flat().filter(x => x.nodeType === 1 && x.matches('tr[data-srow]'));
+  if (spare.length) out.forEach(p => { if (p[1] || !p[0].matches || !p[0].matches('tr[data-srow]')) return; const sig = restOfRow(p[0]), i = sig ? spare.findIndex(x => restOfRow(x) === sig) : -1; if (i >= 0) p[1] = spare.splice(i, 1)[0]; });
+  return out;
+}
+function patchKids(a, b) {
+  const hold = holdsCaret(a) ? [...a.childNodes].find(holdsCaret) : null, plan = pair(a, b, hold);
+  if (hold && caret.matches(EDITABLE) && !plan.some(p => p[1] === hold)) return false;
+  const keep = new Set(plan.map(p => p[1])); let whole = true;
+  [...a.childNodes].forEach(x => { if (!keep.has(x)) { x.remove(); changed.push(a); } });
+  let at = a.firstChild;
+  for (const [y, x] of plan) {
+    if (x) whole = patch(x, y) && whole; else if (y.nodeType === 1) changed.push(y);
+    const node = x || y;
+    if (node === at) { at = at.nextSibling; continue; }
+    /* Moving the box would take the caret out of it, so what stands before it moves instead. */
+    if (node === hold) { while (at !== hold) { const next = at.nextSibling; at.remove(); at = next; } at = hold.nextSibling; continue; }
+    a.insertBefore(node, at);
+  }
+  return whole;
+}
+function patchAttrs(a, b, skip = []) {
+  for (const n of a.getAttributeNames()) if (!b.hasAttribute(n) && !skip.includes(n) && !(n === 'open' && a.nodeName === 'DETAILS')) a.removeAttribute(n);
+  for (const n of b.getAttributeNames()) if (!skip.includes(n) && a.getAttribute(n) !== b.getAttribute(n)) a.setAttribute(n, b.getAttribute(n));
+}
+function patch(a, b) {
+  if (a.nodeType !== 1) { if (a.data !== b.data) { a.data = b.data; changed.push(a.parentElement); } return true; }
+  if (a.id === 'lvstrip') return true;   // drawn by `drawStrip`
+  if (a.matches('.nmirror')) return true;   // the copy behind a box: `drawMentions` redraws it from the box
+  if (a === caret && a.matches(EDITABLE)) return patchCaret(a, b);
+  const box = a.matches('input, textarea'), mine = box ? inflight.has(a) : a.hasAttribute('contenteditable') && inflight.has(a);
+  patchAttrs(a, b, mine ? ['value', 'data-was'] : []);
+  if (mine) return true;
+  if (!box) return patchKids(a, b);
+  if (a.matches('[type=checkbox], [type=radio]')) { if (a.checked !== b.checked) { a.checked = b.checked; changed.push(a); } return true; }
+  if (a.nodeName === 'TEXTAREA' && a.defaultValue !== b.defaultValue) a.defaultValue = b.defaultValue;
+  /* A box that keeps nothing by itself (a new deliverable's, say): what is in it is still being typed. */
+  if (b.dataset.was === undefined && !b.defaultValue) return true;
+  if (a.value !== b.value) { a.value = b.value; changed.push(a); }
+  return true;
+}
+/* Only a box this page had to wait for, and has not typed in since, takes the text that was being waited for. */
+function patchCaret(a, b) {
+  patchAttrs(a, b, ['value', 'data-was', 'style']);
+  if (wasOf(a) === wasOf(b)) return true;
+  /* Left as it is under the caret, and still owed: false draws it once the caret has gone. */
+  if (!live.fresh || live.fresh !== liveField() || typedIn(a)) return false;
+  const at = a.selectionStart, end = at === a.value?.length;
+  if (b.dataset.was !== undefined) a.dataset.was = b.dataset.was;
+  if (a.isContentEditable) a.textContent = b.textContent;
+  else { a.defaultValue = b.defaultValue; a.value = b.value; try { const to = end ? a.value.length : Math.min(at, a.value.length); a.setSelectionRange(to, to); } catch (e) {} }   // a number box has no caret to put back
+  return true;
+}
+/* A drag has hold of the elements themselves, so nothing is drawn until it lets go. */
+const dragStarts = e => { live.drag = !e.button && !!(e.target.closest && e.target.closest('[data-drag], [data-bar], [data-card]')); };
+const dragEnds = () => { if (!live.drag) return; live.drag = false; setTimeout(() => { if (renderWanted) render(); }, 0); };
+document.addEventListener('pointerdown', dragStarts, true); document.addEventListener('dragstart', dragStarts, true);
+['pointerup', 'dragend', 'drop'].forEach(k => document.addEventListener(k, dragEnds, true));
+document.addEventListener('pointercancel', e => { if (!e.target.closest || !e.target.closest('[data-card]')) dragEnds(); }, true);   // a card's own drag starts by cancelling the pointer
 
 /* ---------- toast, tip, dialogs ---------- */
 /* `offer`, [label, what it does], is for the one thing worth doing next. It goes with the message: nothing is asked twice. */
@@ -604,7 +963,7 @@ function attention() {
 function side() {
   const n = S.loaded ? attention() : 0;
   const nav = [['home', 'Home', 'home', n], ['plan', 'Plan', 'road']];
-  $('#side').innerHTML = `
+  paint($('#side'), `
     <button type="button" class="item find" data-act="search" data-k="side-search">${ic('find', 17)}Search<kbd>Ctrl K</kbd></button>
     ${nav.map(([k, l, i, c]) => `<a class="item" href="#/${k}" data-k="nav-${k}" ${st.view === k ? 'aria-current="page"' : ''}>${ic(i)}${l}${c ? `<span class="n hot" data-tip="Late, challenged, repeating or ready to close">${c}</span>` : ''}</a>`).join('')}
     <a class="item" href="#/sprint" data-k="nav-sprint" ${st.view === 'sprint' ? 'aria-current="page"' : ''}>${ic('sprint')}Sprint</a>
@@ -612,11 +971,12 @@ function side() {
     ${issuesOn() ? `<a class="item" href="#/issues" data-k="nav-issues" ${st.view === 'issues' ? 'aria-current="page"' : ''}>${ic('issue')}Issues</a>` : ''}
     ${''/* Year in review is hidden on purpose (amendment 16). To list it, one more line like these: href="#/review". */}
     ${S.loaded ? plist() : ''}
+    <div class="lvstrip" id="lvstrip" role="group" aria-label="Also here" hidden></div>
     <div class="bottom">
       <button type="button" class="item" data-act="mode" data-k="side-mode">${ic(st.mode === 'dark' ? 'sun' : 'moon', 16)}${st.mode === 'dark' ? 'Light' : 'Dark'}</button>
       <button type="button" class="item" data-act="settings" data-k="side-settings">${ic('gear', 16)}Settings</button>
       <a class="item" href="/" data-tip="The current app, unchanged">${ic('old', 16)}Classic view</a>
-    </div>`;
+    </div>`);
 }
 function projectHref() { let r = 0; try { r = +localStorage.getItem('mm-calm-recent'); } catch (e) {} const p = projectById(r) || S.projects.find(x => !['idea', 'done'].includes(stageOf(x))) || S.projects[0]; return p ? `#/project/${p.id}` : '#/plan'; }
 
@@ -905,19 +1265,23 @@ const saveGoal = (key, value, was, label) => writeGoal(boxes => { const b = boxe
   else boxes.push({label, head: label, body: value}); }, {key, value, label});
 const moveGoal = (from, to) => writeGoal(boxes => { const a = boxes.find(x => x.key === from), b = boxes.find(x => x.key === to); if (a && b) { b.body = [b.body.trim(), a.body.trim()].filter(Boolean).join('\n\n'); a.body = ''; } });
 function writeGoal(edit, typed) {
-  const p = S.plan.project, was0 = p.goal || '', held = goalHeld(p.id), letGo = () => { if (typed) delete held[typed.key]; };
+  const p = S.plan.project, path = `/api/projects/${p.id}`, was0 = p.goal || '', held = goalHeld(p.id), letGo = () => { if (typed) delete held[typed.key]; };
   return goalQueue = goalQueue.then(async () => {
-    const was = p.goalNow ?? was0, boxes = goalBoxes(was), before = goalText(boxes), path = `/api/projects/${p.id}`;
-    try {
-      edit(boxes); const goal = goalText(boxes);
+    let was = p.goalNow ?? was0, boxes;
+    for (let again = true; ; again = false) try {
+      boxes = goalBoxes(was); const before = goalText(boxes); edit(boxes); const goal = goalText(boxes);
       if (goal === before) { if (typed && held[typed.key]) { letGo(); render(); } return; }
-      await api(path, {method: 'PUT', body: {goal, expect: {goal: was}}});
+      const from = was; await api(path, {method: 'PUT', body: {goal, expect: {goal: from}}});
       p.goalNow = goal; letGo();
-      toast('Goal saved.', () => api(path, {method: 'PUT', body: {goal: was, expect: {goal}}}));
+      toast('Goal saved.', () => api(path, {method: 'PUT', body: {goal: from, expect: {goal}}}));
+      break;
     } catch (e) {
-      if (e.status !== 409 || !typed) { fail(e); return; }
+      if (e.status !== 409) { fail(e); return; }
+      /* Perhaps only another box moved, or this page's own last save: read it again, and `edit` says whether this one did. */
+      if (again) try { was = (await api(path)).project.goal || ''; continue; } catch (x) { fail(x); return; }
+      if (!typed) { fail(e); return; }
       held[typed.key] = {label: typed.label || 'Goal', value: typed.value};
-      toast(boxes.some(b => b.key === typed.key) ? 'Somebody else changed the goal first. Yours is kept in its box, not saved.' : 'That box was taken away while you typed. What you typed is kept, not saved.', null, 'bad');
+      toast(boxes.some(b => b.key === typed.key) ? 'Somebody else changed the goal first. Yours is kept in its box, not saved.' : 'That box was taken away while you typed. What you typed is kept, not saved.', null, 'bad'); break;
     }
     await load(); render();
   });
@@ -1530,12 +1894,13 @@ async function saveText(el) {
   const w = hit[1](el), was = el.dataset.was ?? '';
   if (w.value.replace(/\s+$/, '') === was.replace(/\s+$/, '')) return true;
   if (w.field === 'name' && !w.value) { if (el.isContentEditable) el.textContent = was; else el.value = was; toast('A name cannot be empty.'); return true; }
-  el.dataset.was = w.value;
+  el.dataset.was = w.value; inflight.add(el);
   const path = `/api/${ENT_PATH[w.kind]}/${w.id}`;
   try {
     const saved = await api(path, {method: 'PUT', body: {[w.field]: w.value, expect: {[w.field]: was}}}), now = saved && w.field in saved ? saved[w.field] : w.value;
     toast(`${FIELD_NAME[w.field] || w.field} saved.`, () => api(path, {method: 'PUT', body: {[w.field]: was, expect: {[w.field]: now}}}));
   } catch (e) { el.dataset.was = was; fail(e); return true; }
+  finally { inflight.delete(el); }
   refresh();
   return true;
 }
@@ -1991,7 +2356,7 @@ function writeSprintCell(el) {
   const r = rowOf(el); if (!r) { rowGone(); return; }
   el.dataset.was = val;
   if (kind === 'task') return taskLine(r, 0, line => { const toks = line.match(REF_TOKEN) || []; return [toks.reduce((v, x) => v.replace(x, ''), val).trim(), ...toks].join(' ').trim(); }, 'Task saved.', x => { x.task = val; });
-  return kind === 'sp' ? sprintCell(r, r.points_at, r.sp_raw, val, 'SP', x => { x.sp_raw = val; }) : sprintCell(r, r.pic_at, r.pic, val, 'PIC', x => { x.pic = val; });
+  return kind === 'sp' ? sprintCell(r, r.points_at, was, val, 'SP', x => { x.sp_raw = val; }) : sprintCell(r, r.pic_at, was, val, 'PIC', x => { x.pic = val; });
 }
 const putCell = (n, r, c, expect, text) => api(`/api/sprints/${n}/cells`, {method: 'PATCH', body: {at: r.block, head: S.spage.tables.find(x => x.block === r.block).head, cells: [{r: r.row, c, expect, text}]}});
 function sprintCell(r, c, expect, text, name, draw) {
@@ -2010,9 +2375,11 @@ function taskEdit(r, edit, msg, draw = () => {}) {
 const taskLine = (r, at, change, msg, draw) => taskEdit(r, p => { if (p[at * 2] !== undefined) p[at * 2] = change(p[at * 2]); }, msg, draw);
 const lineAt = v => +v.split(':')[2];
 function writeSub(el) {
-  const at = lineAt(el.dataset.sub), was = el.dataset.was, val = oneLine(el.value).trim(); if (val === was.trim()) return;
+  const was = el.dataset.was, val = oneLine(el.value).trim(); if (val === was.trim()) return;
   if (!val) { setBox(el, was); return; }
-  const r = rowOf(el); if (!r) { rowGone(); return; }
+  /* A line is addressed by position too: somebody may have added one above it. */
+  const r = rowOf(el), near = r ? r.subtasks.filter(z => z.text === was) : [], line = near.find(z => z.line === lineAt(el.dataset.sub)) || (near.length === 1 ? near[0] : null); if (!line) { rowGone(); return; }
+  const at = line.line;
   el.dataset.was = val;
   return taskLine(r, at, line => LINE_HEAD.exec(line)[1] + val, 'Subtask saved.', x => { const z = x.subtasks.find(y => y.line === at); if (z) z.text = val; });
 }
@@ -2043,6 +2410,7 @@ function removeSub(el, at) {
    served stays in the plan. The page takes no typing meanwhile, because every
    row under it is about to move up. */
 function removeRow(el) {
+  if (tableHeld(el)) return;
   const boxes = $$('#view [data-sc$=":task"]'), at = boxes.indexOf(el.closest('[data-srow]').querySelector('[data-sc$=":task"]')), view = $('#view');
   keepNewRow(); view.inert = true; st.draft = null;
   return taskQueue = taskQueue.then(async () => {
@@ -2057,7 +2425,7 @@ function removeRow(el) {
 function statusPick(btn) {
   const r0 = rowOf(btn); if (!r0) { rowGone(); return; }
   const seen = (S.statuses || []).map(s => s.value), opts = [...new Set(['Not Started', 'Development', 'PR Review', 'Testing', 'Done', 'Blocked', ...seen])].map(v => ({v, label: v}));
-  pick(btn, {opts, cur: r0.status, free: true, ph: 'Pick, or type a status', onPick: v => { const r = rowOf(btn); if (!r) return rowGone(); if (v !== r.status) sprintCell(r, r.status_at, r.status, v, 'Status', x => { x.status = v; }); }});
+  pick(btn, {opts, cur: r0.status, free: true, ph: 'Pick, or type a status', onPick: v => { const r = rowOf(btn); if (!r) return rowGone(); if (v !== r0.status) sprintCell(r, r.status_at, r0.status, v, 'Status', x => { x.status = v; }); }});
 }
 /* ---------- the keyboard on the Sprint page ----------
  * As in the classic editor's cells: Enter on a task opens a line under it, Enter
@@ -2237,15 +2605,19 @@ document.addEventListener('change', async e => {
   if (el.matches('[data-sc]')) return writeSprintCell(el);
   if (el.matches('[data-sub]')) return writeSub(el);
   if (el.matches('[data-subtick]')) return tickSub(el);
-  if (el.matches('[data-goalbox]')) { const was = el.dataset.was; el.dataset.was = el.value; return saveGoal(el.dataset.goalbox, el.value, was, el.getAttribute('aria-label')); }
+  if (el.matches('[data-goalbox]')) { const was = el.dataset.was; el.dataset.was = el.value; inflight.add(el); return saveGoal(el.dataset.goalbox, el.value, was, el.getAttribute('aria-label')).finally(() => inflight.delete(el)); }
   if (await saveText(el)) return;
   if (el.matches('[data-pf="duration_weeks"], [data-pf="effort_points"]')) {
-    const q = phaseOf(+el.dataset.q), f = el.dataset.pf, v = +el.value;
-    if (!(v >= (f === 'duration_weeks' ? 0.2 : 0)) || v === +q[f]) { el.value = +q[f]; return; }
-    if (f === 'duration_weeks' && q.start_date) return phaseMove(q, f, v);
-    return writeField('phase', q.id, f, v, q[f], {msg: `${q.name}: ${FIELD_NAME[f].toLowerCase()} saved.`});
+    /* Judged by what the box was drawn with: the plan behind it may have moved on under the caret. */
+    const q = phaseOf(+el.dataset.q), f = el.dataset.pf, v = +el.value, was = +(el.dataset.was ?? el.defaultValue);
+    if (!q) { toast('That phase is not there any more.', null, 'bad'); return refresh(); }
+    if (!(v >= (f === 'duration_weeks' ? 0.2 : 0)) || v === was) { el.value = was; return; }
+    if (f === 'duration_weeks' && q.start_date) return phaseMove({...q, [f]: was}, f, v);
+    el.dataset.was = v; inflight.add(el);
+    await writeField('phase', q.id, f, v, was, {msg: `${q.name}: ${FIELD_NAME[f].toLowerCase()} saved.`});
+    inflight.delete(el); return;
   }
-  if (el.matches('[data-dl]')) { const id = +el.dataset.dl; return writeField('deliverable', id, 'done', el.checked, !el.checked, {msg: el.checked ? 'Ticked.' : 'Unticked.'}); }
+  if (el.matches('[data-dl]')) { const id = +el.dataset.dl; inflight.add(el); return writeField('deliverable', id, 'done', el.checked, !el.checked, {msg: el.checked ? 'Ticked.' : 'Unticked.'}).finally(() => inflight.delete(el)); }
   if (el.matches('[data-goaltick]')) { const per = el.dataset.goaltick; try { await api(`/api/quarter-goals/${per}`, {method: 'PUT', body: {achieved: el.checked}}); toast(el.checked ? 'Goal reached.' : 'Goal not reached.', () => api(`/api/quarter-goals/${per}`, {method: 'PUT', body: {achieved: !el.checked}})); } catch (x) { fail(x); } return refresh(); }
   if (el.matches('[data-set]')) {
     const k = el.dataset.set, s = S.settings || {}, old = s[k] ?? '', raw = el.value;
@@ -2259,8 +2631,6 @@ document.addEventListener('change', async e => {
 });
 /* A contenteditable fires no change: save it when focus leaves. */
 document.addEventListener('focusout', e => { const el = e.target; if (el.isContentEditable && el.matches('[data-pname]')) saveText(el); });
-document.addEventListener('focusin', e => { const el = e.target; if (el.matches && el.matches('#view [data-pname], #view [data-goalbox], #view [data-pf], #view [data-mf], #view [data-dlname], #view [data-pnotes]')) {
-  try { if (sock && sock.readyState === 1) sock.send(JSON.stringify({type: 'here', view: 'project', key: st.pid, field: ''})); } catch (x) {} } });
 
 document.addEventListener('keydown', async e => {
   const t = e.target;
@@ -2280,12 +2650,12 @@ document.addEventListener('keydown', async e => {
     e.preventDefault(); const name = t.value.trim(), qid = +t.dataset.q; if (!name) return;
     t.value = '';
     try { const z = await api(`/api/phases/${qid}/deliverables`, {method: 'POST', body: {name}}); toast(`${z.name} added. Write D-${z.id} in a sprint row to link it.`, () => api(`/api/deliverables/${z.id}`, {method: 'DELETE'})); } catch (x) { fail(x); }
-    await load(); render(true); $('#new-dl')?.focus(); return;
+    await load(); render(); return;   // drawn round this box: the next name may be half typed already
   }
   if (t.id === 'new-idea' && e.key === 'Enter') {
     e.preventDefault(); const name = t.value.trim(); if (!name) return; t.value = '';
     try { const p = await api('/api/projects', {method: 'POST', body: {name, stage: 'idea'}}); toast(`${p.name} added as an idea.`, () => api(`/api/projects/${p.id}`, {method: 'DELETE'})); } catch (x) { fail(x); }
-    await load(); render(true); $('#new-idea')?.focus(); return;
+    await load(); render(); return;
   }
   if (t.matches && t.matches('[data-goal]') && e.key === 'Enter') {
     e.preventDefault(); const goal = t.value.trim(), per = t.dataset.goal; if (!goal) return;

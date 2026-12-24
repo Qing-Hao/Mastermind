@@ -956,3 +956,41 @@ html[data-mode=dark] .rvpage{--rv-pl:#0d9488}
   .rvcard:has(.rvq,.rvch,.rvmix){break-inside:avoid}
   .rvcard .sec-h,.rvh{break-after:avoid}
 }
+
+/* ---------- who else is here ----------
+   Chrome, not data: a hue means "somebody", never anything about the plan, and
+   is app.js's hue for that name, so one person is one colour in both front ends.
+   The badge is out of the flow beside its field, so a column never moves. */
+:root{--lv0:#4f46e5;--lv1:#0f766e;--lv2:#b45309;--lv3:#9d174d;--lv4:#3f6212;--lv5:#6d28d9;--lvw:0%}
+html[data-mode=dark]{--lvw:38%}
+.lvh0{--lv:var(--lv0)}.lvh1{--lv:var(--lv1)}.lvh2{--lv:var(--lv2)}.lvh3{--lv:var(--lv3)}.lvh4{--lv:var(--lv4)}.lvh5{--lv:var(--lv5)}
+#view .held,#layer .held{box-shadow:0 0 0 1.5px color-mix(in srgb,var(--lv),#fff var(--lvw));border-radius:7px;cursor:default;outline:0}
+#view .held.px{border-radius:999px}
+/* The cell's own box has the edge; what stands beside it only refuses. */
+#view .held:is(.dchip,.xtag,.rx){box-shadow:none;opacity:.6;border-radius:999px}#view .sub .held{box-shadow:none;color:var(--muted)}
+#view .prop dd:has(.held){overflow:visible}
+#view .held.linkb{box-shadow:none;opacity:0;pointer-events:none}
+.held:is(input,textarea){caret-color:transparent}
+#view .page.shot .held{box-shadow:none}#view .page.shot .lvp{display:none}
+.lvp{position:absolute;z-index:3;display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px 0 2px;border-radius:999px;background:var(--lv);color:#fff;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;text-decoration:none;letter-spacing:0;cursor:default}
+.lvp i,.lvu i{font-style:normal;font-weight:700;font-size:10px;display:grid;place-items:center;min-width:16px;height:16px}
+.cw>.lvp,.cw>.lvp *{text-indent:0}   /* the task's first line is indented past its tag; the badge is not */
+.lvp.tight b{display:none}.lvp.tight{padding:0 2px}
+.lvp.free{padding-right:3px}.lvp.tight.free i{display:none}
+.lvtake{height:16px;padding:0 7px;border-radius:999px;background:#fff;color:var(--lv);font-size:11px;font-weight:700}
+.lvtake:hover{filter:brightness(.93)}.lvtake:focus-visible{outline-color:#fff;outline-offset:-3px}
+/* At the foot of the sidebar, and in view however long the project list is. */
+.lvstrip{margin-top:auto;position:sticky;bottom:-14px;z-index:1;background:var(--side);padding:10px 4px 6px;display:flex;flex-wrap:wrap;gap:4px 6px}
+.lvstrip.few{display:grid;gap:1px}
+.lvstrip:not([hidden])+.bottom{margin-top:0;padding-top:4px}
+.lvu{display:flex;align-items:center;gap:9px;padding:4px 6px;border-radius:var(--rs);min-width:0}
+.lvstrip:not(.few) .lvu{padding:2px}
+.lvu:hover{background:var(--hover)}
+.lvu i{flex:none;width:22px;height:22px;border-radius:50%;background:var(--lv);color:#fff}
+.lvu span{min-width:0;display:grid;line-height:1.25}
+.lvu b{font-size:13px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lvu small{font-size:12px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lvdown{display:flex;gap:9px;padding:4px 6px;font-size:12.5px;line-height:1.35;color:var(--muted)}
+.lvdown b{display:block;color:var(--warn);font-weight:600}
+.lvdown i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--warn);margin-top:5px}
+@media (max-width:860px){.lvstrip{margin:0;position:static;padding:0}.lvstrip.few{display:flex}}
