@@ -788,6 +788,14 @@ c('WN3', 'wins: an empty page shows marked examples; one starts the sentence, a 
   const [one] = await until(async () => { const w = await GET('/api/wins'); return w.length && w; }, 'not kept'); eq([one.summary, one.said_by, one.project_id], ['It now takes a minute.', '', null], 'stored');
   await page.waitForSelector('.wns .wn'); ok(!(await page.$('.wn.eg')) && /Achieved/.test(await textOf(page, '.wns .wn')), 'examples stay beside a real one');
 });
+c('WN4', 'a checkpoint just reached offers to be shared as a win, begun for you; nothing is shared unless asked, and undoing one offers nothing', async page => {
+  const reach = `[data-act="reach"][data-m="${M().relevance}"]`; await page.go(`#/project/${P().search}`); await page.click(reach); await page.waitForSelector('.toast .offer');
+  ok(/^Undo/.test(await textOf(page, '.toast button >> nth=0')), 'Undo went'); eq(await GET('/api/wins'), [], 'shared without asking');
+  await page.click('.toast .offer'); eq(await page.inputValue('#fm [name=summary]'), 'We reached our milestone: Relevance beats the old box.', 'not begun'); ok(!(await page.isVisible('#fm [name=said_by]')), 'asks who said it');
+  await page.keyboard.type(' Two weeks early.'); await page.click('#fm [type=submit]');
+  const [one] = await until(async () => { const w = await GET('/api/wins'); return w.length && w; }, 'not shared'); eq([one.summary, one.project_id, one.won_on], ['We reached our milestone: Relevance beats the old box. Two weeks early.', P().search, iso(TODAY)], 'stored');
+  await page.click(reach + ':has-text("Undo")'); await page.waitForSelector('.toast:has-text("not reached")'); ok(!(await page.$('.toast .offer')), 'offered for one taken back'); eq((await GET('/api/wins')).length, 1, 'taking a checkpoint back removed the win');
+});
 c('H8', 'a task on Home, and a sprint found by search, open on this page and not the classic one', async page => {
   await page.go('#/home?as=jordan', '[data-k="mine-0"]');
   for (const k of ['mine-0', 'sig-mine']) ok(/^#\/sprint/.test(await page.getAttribute(`[data-k="${k}"]`, 'href')), k + ' leaves for the classic view');
