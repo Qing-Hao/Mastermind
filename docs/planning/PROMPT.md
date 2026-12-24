@@ -1182,6 +1182,94 @@ the text above, **the amendment wins** — the code follows the amendments.
     is still linked against extra inside one file, nothing sums across files or
     per person, and non-negotiable 4 stands: a deliverable gains nothing.
 
+21. **A sprint row is written first and linked after.** *(Added 2026-12-24.
+    Replaces one paragraph of amendment 19, "A row links first". The rest of 19
+    and all of 20 stand. No non-negotiable is touched.)*
+
+    The requester, after the team tried the page: *"Add row, cannot add extra,
+    only allow deliverables selection. I dont want this"*, and *"Deliverables
+    choosing based on project"*.
+
+    Amendment 19 made **Add row** open a list of every deliverable, with "it's
+    extra work" as the last line of it. On a real plan that line is below the
+    fold, so the page read as refusing extra work.
+
+    **Add row adds an empty row**, in the table it was pressed in, with the
+    caret in Task. It asks nothing. Until it is linked the row is **extra**, as
+    19 defines it: the grey tag says so and is where a deliverable is picked.
+
+    **The picker goes by project.** It lists projects first and then the chosen
+    project's deliverables under their phases, with the due note 19 describes. A
+    row already linked opens on its own project. Typing searches every project.
+
+    **A table's Total row is drawn again** (amendment 11), for a table whose file
+    marks one: *"Total for sprint gone"*. This narrows amendment 20's "no SP per
+    section": the sum of one marked table is shown, and still none per project
+    and none per person. Amendment 11's lines hold: nothing reads a Total, and
+    no total crosses files.
+
+    **What still holds:** linked and extra mean what they meant, the bar is
+    unchanged, and "Due soon" still adds a linked row, because there the
+    deliverable is what was pressed.
+
+22. **Wins: what the team achieved, and what others said about it.** *(Added
+    2026-12-24 as "good feedback"; renamed and widened the same day, before any
+    of it was built into `main`. A new kind of record. Non-negotiable 7's
+    "comments" and "activity feeds" stay refused, and the lines below are where
+    this would become either.)*
+
+    The requester: *"no place to collect good feedback (summary, evidence
+    screenshot or other, who are saying this)"*; then, on what would make people
+    use it: *"call it Wins, team can add their own, the wins can be a milestone
+    the team achieved, or something we get recognised by the others, it must
+    give some examples for the people so they start sharing it"*.
+
+    **A win is one of two things**: something the team achieved, or recognition
+    from somebody else. It has:
+
+    - a **summary**, required, at most 500 characters;
+    - **who said it**, free text: a name, a team, a customer. Filled in for
+      recognition and empty for the team's own. Usually somebody outside the
+      directory, so a string and never a foreign key, as `project.owner` is
+      (amendment 10). **There is no stored "kind"**: whether somebody is named is
+      what tells the two apart, so the two cannot disagree;
+    - the **day**, today unless changed;
+    - **something to show for it**, optional: one link, and up to three images
+      (PNG, JPEG, GIF or WebP, 2 MB each);
+    - the **project** it is about, or none, for the team as a whole.
+
+    **Examples are part of the feature, not decoration.** An empty page shows
+    what a win looks like, of both sorts, small ones included; the form offers
+    ways to begin a sentence. An example is always marked as one, is never
+    stored, and never counts as an entry.
+
+    **Where.** One Wins page listing every entry, newest first, filtered by
+    project; and the same entries on the project they are about, where one is
+    added with the project already filled in. A project that is deleted leaves
+    its wins behind, about no project.
+
+    **Images live in the database**, so one file is still the whole dataset
+    (Data model). They travel in `/api/export` with the rest, because an export
+    that dropped them would not restore what was wiped. A large picture is made
+    smaller in the browser before it is sent.
+
+    **The lines:**
+
+    - **It is about the work, not a teammate.** There is no "who is this praise
+      for" field, and nothing is counted, grouped or ranked by speaker or by
+      owner. Whoever writes the entry may put a teammate's name, or "the team",
+      in the summary: that is text, and nothing reads it. *(Asked whether an
+      entry should credit a teammate, the requester chose this: "keep feedback
+      about the work only, as i can add in the alias".)*
+    - **Nothing derives from it.** No rule, stage, date, warning, chart or
+      review figure reads an entry, and the AI box is not sent one. A reached
+      checkpoint does not become a win by itself: somebody shares it. The message
+      that a checkpoint was reached may offer to, once, with the sentence begun.
+    - **Not a conversation.** No reply, reaction, rating, status or
+      notification; no "new since you last looked".
+    - **Not an inbox for requests.** A complaint or a feature request belongs
+      in the issue tracker; this has no "open" or "resolved".
+
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
 

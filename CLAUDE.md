@@ -397,6 +397,16 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    - **"Works on" is read from the sprint files each time**, and never
      stored.
 
+   **Added 2026-12-24 — Wins.** What the team achieved, or what somebody else said
+   about the work: a summary, who said it (free text, never a foreign key; empty
+   for the team's own), the day, a link and up to three images, kept in the
+   database and carried by `/api/export`. PROMPT.md amendment 22. The lines: **no
+   field for a teammate** (a name typed in the summary is only text), and never
+   counted or grouped by speaker or owner; **nothing derives from it**, the year
+   review and its AI box included; **an example is marked as one and never
+   stored**; and **no reply, rating, status or "new"**, which is where it becomes
+   comments or an inbox.
+
    **A readout is not a notification, and the difference is memory.** The overdue
    bell (`GET /api/late`) counts what is past its date, derived on read from the
    rows and today. Everyone sees the same list and nothing about it is stored, so
@@ -454,6 +464,11 @@ and argument are in `PROMPT.md`, `feature_request.md` and `git log`.
    PROMPT.md amendment 20)*: each task table under its own heading, projects as
    parents inside it, subtasks as further lines of the task cell. A heading is
    never read for meaning, and a subtask is counted nowhere.
+
+   **A sprint row is written first and linked after** *(2026-12-24, PROMPT.md
+   amendment 21)*: Add row asks nothing, and the link is picked on the row's own
+   tag, by project. It replaces amendment 19's "a row links first". A table's
+   marked Total row is drawn on the page.
 
 ## How a change lands
 
