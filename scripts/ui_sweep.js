@@ -1600,7 +1600,7 @@ c('LV10', 'the strip says who is here and where; pressing it goes to the field t
   await until(async () => /on this page/.test(await textOf(a, '#lvstrip')), 'does not say they are here');
 });
 c('LV11', 'signed out is told once: one refusal, no second knock', async page => {
-  let knocks = 0; await page.routeWebSocket(/\/ws$/, ws => { knocks++; ws.close({code: 1008}); });
+  let knocks = 0; await page.routeWebSocket(/\/ws(\?|$)/, ws => { knocks++; ws.close({code: 1008}); });
   await page.route('**/auth/signin*', r => r.fulfill({contentType: 'text/html', body: '<h1>Sign in</h1>'}));
   await page.goto(`${BASE}/static/calm/index.html#/project/${P().search}`); await page.waitForURL(/\/auth\/signin\?next=.*project/); await page.waitForTimeout(1500); eq(knocks, 1, 'knocks');
 });
@@ -1622,11 +1622,27 @@ c('LV14', 'a blank sprint row being typed outlives a change landing, and is writ
   });
 });
 c('LV12', 'a lost connection says so, comes back by itself, and shows what was missed', async page => {
-  let live, up = true; await page.routeWebSocket(/\/ws$/, ws => { if (!up) { ws.close({code: 1011}); return; } live = ws; ws.connectToServer(); });
+  let live, up = true; await page.routeWebSocket(/\/ws(\?|$)/, ws => { if (!up) { ws.close({code: 1011}); return; } live = ws; ws.connectToServer(); });
   await page.go(`#/project/${P().search}`); ok(!(await page.$('.lvdown')), 'says it is down while it is up');
   up = false; await live.close({code: 1011}); await page.waitForSelector('.lvdown:visible'); await api('PUT', `/api/projects/${P().search}`, {owner: 'riley'});
   await page.waitForTimeout(300); ok(!/riley/.test(await textOf(page, '[data-act="pkowner"]')), 'not down at all'); up = true;
   await until(async () => /riley/.test(await textOf(page, '[data-act="pkowner"]')) && !(await page.$('.lvdown')), 'did not come back', 12000);
+});
+
+c('LV15', 'a box somebody only looked into shows what changed meanwhile, once they leave it', async page => {
+  const p = P().search, q = Q().index, sel = `[data-pf="effort_points"][data-q="${q}"]`, was = (await phaseRow(p, q)).effort_points, reads = v => until(async () => await page.inputValue(sel) === String(v), 'the box does not read ' + v);
+  await page.go(`#/project/${p}?phase=${q}`); await api('PUT', `/api/phases/${q}`, {effort_points: was + 13}); await reads(was + 13);
+  await page.click(sel); await api('PUT', `/api/phases/${q}`, {effort_points: was}); await page.waitForTimeout(700); await page.click('.crumb');
+  await reads(was); eq((await phaseRow(p, q)).effort_points, was, 'leaving it wrote something');
+});
+c('LV16', 'a page whose network dropped takes its own box back, and typing goes on in it', async page => {
+  /* The page's side closes and the server's stays open: a network that went without saying so. */
+  let mine; await page.routeWebSocket(/\/ws(\?|$)/, ws => { mine = ws; const s = ws.connectToServer(); ws.onClose(() => {}); s.onMessage(m => { try { ws.send(m); } catch (e) {} }); ws.onMessage(m => s.send(m)); });
+  const N = 'textarea.notes', first = 'one two ', all = 'one two three four';
+  await page.go(`#/project/${P().search}`); await page.fill(N, ''); await page.click('.crumb'); await page.waitForTimeout(400); await page.click(N); await page.keyboard.type(first); await page.waitForTimeout(300);
+  await mine.close({code: 1011}); await page.waitForSelector('.lvdown:visible'); await until(async () => !(await page.$('.lvdown')), 'did not come back', 12000); await page.waitForTimeout(500);
+  await page.keyboard.type(all.slice(first.length)); eq([await page.inputValue(N), await page.$eval(N, e => e.readOnly)], [all, false], 'locked out of its own box'); ok(await page.$eval('#lvstrip', e => e.hidden), 'drawn as somebody else');
+  await page.click('.crumb'); await until(async () => (await proj(P().search)).project.notes === all, 'not saved');
 });
 
 /* ---------- evidence screenshots ---------- */

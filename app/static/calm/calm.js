@@ -281,15 +281,15 @@ async function loadPeople() { if (!S.people.length) { try { S.people = await api
 const WS_SIGN_IN_REQUIRED = 1008;   // main.py: the gate is armed and this page has no session
 const HOLD_IDLE_MS = 30000;         // main.py's HOLD_IDLE_SECONDS decides; this only shows the button
 const PING_MS = 5000;
-const live = {me: 0, name: '', users: [], heard: 0, down: false, said: '', holding: '', btn: '', fresh: '', want: null, pinged: 0, sig: '', tick: 0, rev: 0, remote: false, drag: false};
+const live = {me: 0, name: '', resume: '', users: [], heard: 0, down: false, said: '', holding: '', btn: '', fresh: '', want: null, pinged: 0, sig: '', tick: 0, rev: 0, remote: false, drag: false};
 let sock = null, sockTries = 0, sockTimer = 0, sockRetry = 0;
 function connect() {
   clearTimeout(sockRetry);
-  try { sock = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws'); } catch (e) { return; }
+  try { sock = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws' + (live.resume ? '?was=' + encodeURIComponent(live.resume) : '')); } catch (e) { return; }
   sock.onopen = () => { if (sockTries) refresh(); sockTries = 0; live.down = false; live.said = ''; sendHere(); drawLive(); };
   sock.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch (x) { return; }
-    if (m.type === 'welcome') { live.me = m.id; live.name = m.name; live.said = ''; sendHere(); }
+    if (m.type === 'welcome') { live.me = m.id; live.name = m.name; live.resume = m.resume || ''; live.said = ''; sendHere(); }
     else if (m.type === 'presence') { live.users = m.users || []; live.heard = Date.now(); onRoll(); }
     else if (m.type === 'changed' && concerns(m)) { clearTimeout(sockTimer); sockTimer = setTimeout(() => { live.remote = live.remote || revision === live.rev; live.rev = revision; refresh(); }, 120); }
   };
@@ -604,7 +604,9 @@ function patch(a, b) {
 /* Only a box this page had to wait for, and has not typed in since, takes the text that was being waited for. */
 function patchCaret(a, b) {
   patchAttrs(a, b, ['value', 'data-was', 'style']);
-  if (!live.fresh || live.fresh !== liveField() || typedIn(a) || wasOf(a) === wasOf(b)) return true;
+  if (wasOf(a) === wasOf(b)) return true;
+  /* Left as it is under the caret, and still owed: false draws it once the caret has gone. */
+  if (!live.fresh || live.fresh !== liveField() || typedIn(a)) return false;
   const at = a.selectionStart, end = at === a.value?.length;
   if (b.dataset.was !== undefined) a.dataset.was = b.dataset.was;
   if (a.isContentEditable) a.textContent = b.textContent;

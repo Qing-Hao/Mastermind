@@ -11,6 +11,7 @@ import binascii
 import json
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import tempfile
@@ -232,11 +233,16 @@ class LiveClient:
     last typed into it. Both live beside the socket for the same reason `place`
     does: a hold that outlived the tab holding it would be a lease, and this is
     not one.
+
+    `resume` is told to this page alone. A page whose network dropped reconnects
+    before the server has noticed the old socket is dead, and shows it to be told
+    that apart from a stranger -- see `resume_page`.
     """
 
     def __init__(self, name):
         self.queue: asyncio.Queue = asyncio.Queue(maxsize=LIVE_QUEUE_LIMIT)
         self.name = name
+        self.resume = secrets.token_urlsafe(16)
         self.place = {"view": "", "key": None, "field": ""}
         self.holding = ""
         self.active_at = time.monotonic()
@@ -344,6 +350,20 @@ def field_holder(field):
         if client.holding == field:
             return connection_id
     return None
+
+
+def resume_page(client, token):
+    """Take over from this page's own earlier socket, if `token` names one.
+
+    A dead socket is only noticed when a ping goes unanswered, up to forty
+    seconds later. Until then it would go on holding the field its page is still
+    typing in, against that very page. The place and the hold move across and the
+    old entry goes, so nobody is drawn twice either.
+    """
+    for old_id, old in list(live_clients.items()):
+        if token and old is not client and secrets.compare_digest(old.resume.encode(), token.encode()):
+            client.place, client.holding, client.active_at = old.place, old.holding, old.active_at
+            del live_clients[old_id]
 
 
 def move_hold(client, field):
@@ -494,9 +514,12 @@ async def live_updates(socket: WebSocket):
     connection_id = next_connection_id
     client = LiveClient(name)
     live_clients[connection_id] = client
+    # Before the first roll goes out, or that roll would say somebody else has it.
+    resume_page(client, socket.query_params.get("was", ""))
     # Tell this page who it is, so a badge can say "you" rather than drawing you
     # as a stranger in your own other window.
-    await socket.send_json({"type": "welcome", "id": connection_id, "name": client.name})
+    await socket.send_json({"type": "welcome", "id": connection_id, "name": client.name,
+                            "resume": client.resume})
     announce_presence()
 
     async def pump():
