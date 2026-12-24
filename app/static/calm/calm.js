@@ -145,7 +145,7 @@ function render(force) {
   const v = $('#view');
   v.innerHTML = !S.loaded ? `<div class="page"><p class="lede">${S.error ? esc(S.error) : 'Loading…'}</p></div>` : VIEWS[st.view]();
   after[st.view] && S.loaded && after[st.view]();
-  mentionClose(); drawMentions();
+  mentionClose(); drawMentions(); $$('#view textarea.grow').forEach(grow);
   drawBlame();
   if (key) { const back = $(`[data-k="${CSS.escape(key)}"]`); if (back && !back.matches(EDITABLE)) back.focus({preventScroll: true}); }
   return true;
@@ -797,6 +797,81 @@ document.addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation();
 }, true);
 
+/* ---------- the goal, drawn from the team's template (amendment 13) ----------
+ * Each `## ` heading of the template is a box and the text under it is the
+ * box's hint. The goal stays one stored string: the boxes are written back into
+ * it as `## Heading` sections, so history, export and the 409 work on one field.
+ * The same reading as `goalBoxes` / `composeGoal` in app.js, so a goal written
+ * in either view reads the same in the other. Nothing is moved or renamed on
+ * anybody's behalf: text under no heading, or one the template lacks, keeps a
+ * box of its own until someone empties it. */
+const GOAL_HEAD = /^##(?!#)[ \t]+(.+?)[ \t]*$/;
+function goalSplit(text) {
+  const top = [], parts = [];
+  String(text || '').split(/\r?\n/).forEach(l => { const m = GOAL_HEAD.exec(l); if (m) parts.push({label: m[1], lines: []}); else (parts.length ? parts[parts.length - 1].lines : top).push(l); });
+  return {top: top.join('\n').trim(), parts: parts.map(x => ({label: x.label, body: x.lines.join('\n').trim()}))};
+}
+function goalBoxes(goal) {
+  const tpl = goalSplit((S.settings || {}).project_template).parts, one = goalSplit(goal), left = one.parts.slice(), low = x => x.trim().toLowerCase(), keys = new Set(), flat = x => x.replace(/\s+/g, ' ').trim();
+  if (!tpl.length) return [{key: 'text', plain: true, label: '', hint: 'What does done look like?', body: String(goal || '')}];
+  const key = l => { const k = low(l).replace(/[^\p{L}\p{N}]+/gu, '-') || 'part'; let one = k; for (let n = 2; keys.has(one); n++) one = `${k}-${n}`; keys.add(one); return one; };
+  return [...(one.top ? [{key: key('earlier'), top: true, extra: true, label: 'Earlier goal', body: one.top}] : []),
+    /* A project made in this view before the boxes was stored with the template's own hints as its goal: those are not an answer. */
+    ...tpl.map(t => { const at = left.findIndex(x => low(x.label) === low(t.label)), had = at < 0 ? null : left.splice(at, 1)[0], hint = flat(t.body);
+      return {key: key(t.label), label: t.label, head: had ? had.label : t.label, hint, body: had && flat(had.body) !== hint ? had.body : ''}; }),
+    ...left.map(x => ({key: key(x.label), label: x.label, head: x.label, extra: true, kept: !x.body, body: x.body}))];
+}
+const goalText = boxes => boxes[0].plain ? boxes[0].body : boxes.map(b => b.kept ? `## ${b.label}` : !b.body.trim() ? '' : b.top ? b.body.trim() : `## ${b.head}\n${b.body.trim()}`).filter(Boolean).join('\n\n');
+/* What a refused save held, one per box: saving another box leaves it alone. */
+const goalHeld = pid => { const all = S.goalHeld = S.goalHeld || {}; return all[pid] = all[pid] || {}; };
+function goalView(p) {
+  const boxes = goalBoxes(p.goal).filter(b => !b.kept), held = goalHeld(p.id);
+  /* It keeps its place even when the box it was typed in is gone. */
+  Object.entries(held).forEach(([key, one]) => { if (!boxes.some(b => b.key === key)) boxes.push({key, label: one.label, extra: true, gone: true, body: ''}); });
+  if (st.shot) return `<div class="goalbox" data-pgoal="${p.id}">${boxes.filter(b => b.body).map(b => `<div class="gb">${b.label ? `<span class="gl">${esc(b.label)}</span>` : ''}<div class="gt">${esc(b.body)}</div></div>`).join('')}</div>`;
+  return `<div class="goalbox" role="group" aria-label="Goal" data-pgoal="${p.id}" ${blameAt('project', p.id, 'goal')}>${boxes.map(b => { const mine = held[b.key], k = esc(b.key);
+    return `<div class="gb ${b.extra ? 'x' : ''}">${b.label ? `<label class="gl" for="gb-${k}">${esc(b.label)}${b.extra ? '<span class="muted" data-tip="The team\'s goal template has no box for this. It stays until someone moves or empties it."> · not in the template</span>' : ''}</label>` : ''}
+      <textarea class="gt grow" id="gb-${k}" rows="1" data-goalbox="${k}" data-k="p-goal-${k}" data-was="${esc(b.body)}" placeholder="${esc(b.hint || '')}" aria-label="${esc(b.label || 'Goal')}">${esc(mine ? mine.value : b.body)}</textarea>
+      ${mine ? `<div class="gnote" role="alert"><span>${b.gone ? 'Not saved: this box was taken away while you typed.' : 'Not saved: somebody changed the goal first.'}${b.body ? ` Theirs reads “${esc(b.body)}”.` : ''}</span><button type="button" class="linkb" data-act="goalmine" data-key="${k}">${b.gone ? 'Save it under its old heading' : 'Save mine over it'}</button><button type="button" class="linkb" data-act="goaltheirs" data-key="${k}">${b.gone ? 'Drop it' : 'Keep theirs'}</button></div>` : ''}
+      ${b.extra && b.body && !mine ? `<div class="gmove"><span>Move into</span>${boxes.filter(t => !t.extra).map(t => `<button type="button" class="linkb" data-act="goalmove" data-from="${k}" data-to="${esc(t.key)}">${esc(t.label)}</button>`).join('')}</div>` : ''}</div>`; }).join('')}</div>`;
+}
+/* One box changed; the whole goal is written, expecting the goal the page was
+   drawn from. Saves take turns, so tabbing through the boxes is several saves
+   that each know what the one before it left. */
+let goalQueue = Promise.resolve();
+const saveGoal = (key, value, was, label) => writeGoal(boxes => { const b = boxes.find(x => x.key === key);
+  /* The box as this page drew it, not as a refresh held back by the caret has it since: theirs is not written over unseen. */
+  if (was !== undefined && (b ? b.body : '').trim() !== was.trim()) throw new ApiError(409, {fields: ['goal']});
+  if (b) { b.body = value; return; }
+  if (!value.trim()) return;
+  /* The template lost this box while it was typed in: said, and kept, never dropped. */
+  if (was !== undefined) throw new ApiError(409, {fields: ['goal']});
+  if (boxes[0].plain) boxes[0].body = [boxes[0].body.trim(), `## ${label}\n${value.trim()}`].filter(Boolean).join('\n\n');
+  else boxes.push({label, head: label, body: value}); }, {key, value, label});
+const moveGoal = (from, to) => writeGoal(boxes => { const a = boxes.find(x => x.key === from), b = boxes.find(x => x.key === to); if (a && b) { b.body = [b.body.trim(), a.body.trim()].filter(Boolean).join('\n\n'); a.body = ''; } });
+function writeGoal(edit, typed) {
+  const p = S.plan.project, was0 = p.goal || '', held = goalHeld(p.id), letGo = () => { if (typed) delete held[typed.key]; };
+  return goalQueue = goalQueue.then(async () => {
+    const was = p.goalNow ?? was0, boxes = goalBoxes(was), before = goalText(boxes), path = `/api/projects/${p.id}`;
+    try {
+      edit(boxes); const goal = goalText(boxes);
+      if (goal === before) { if (typed && held[typed.key]) { letGo(); render(); } return; }
+      await api(path, {method: 'PUT', body: {goal, expect: {goal: was}}});
+      p.goalNow = goal; letGo();
+      toast('Goal saved.', () => api(path, {method: 'PUT', body: {goal: was, expect: {goal}}}));
+    } catch (e) {
+      if (e.status !== 409 || !typed) { fail(e); return; }
+      held[typed.key] = {label: typed.label || 'Goal', value: typed.value};
+      toast(boxes.some(b => b.key === typed.key) ? 'Somebody else changed the goal first. Yours is kept in its box, not saved.' : 'That box was taken away while you typed. What you typed is kept, not saved.', null, 'bad');
+    }
+    await load(); render();
+  });
+}
+/* A box as tall as what is in it, so nothing written is hidden. */
+function grow(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
+document.addEventListener('input', e => { if (e.target.matches('textarea.grow')) grow(e.target); });
+window.addEventListener('resize', () => $$('#view textarea.grow').forEach(grow));
+
 function project() {
   const plan = S.plan, p = plan.project, stg = stageOf(p);
   try { localStorage.setItem('mm-calm-recent', p.id); } catch (e) {}
@@ -867,7 +942,7 @@ function project() {
     ${stg === 'ready' && !st.shot ? `<div class="promo finish">${ic('check', 20, 2)}<span style="flex:1;min-width:240px"><b>Every checkpoint is reached.</b> Confirm the work is done, then mark it finished with a line on what was delivered.</span><button type="button" class="btn" data-act="finish" data-k="finish">Mark finished</button></div>` : ''}
     ${finished ? `<div class="finban">${ic('check', 20, 2)}<span><b>Finished</b><small>${esc(p.end_note || '')}</small></span></div>` : ''}
     ${closed ? `<div class="closedban">${ic('flag', 20)}<span><b>Closed without finishing${p.end_cause ? ' · ' + esc(p.end_cause) : ''}</b><small>${p.end_note ? `“${esc(p.end_note)}”` : ''}</small></span></div>` : ''}
-    <div class="goal" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Goal" data-pgoal="${p.id}" data-k="p-goal" data-was="${esc(p.goal || '')}" data-ph="What does done look like?" ${blameAt('project', p.id, 'goal')}>${esc(p.goal || '')}</div>
+    ${goalView(p)}
     ${warns.length && !st.shot ? `<details class="attn"><summary>${ic('warn', 18)}${plural(warns.length, 'thing')} to look at<span class="chev">${ic('chev', 16)}</span></summary><ul>${warns.map(w => `<li><code>${esc(w.rule)}</code>${esc(w.message)}</li>`).join('')}</ul></details>` : ''}
     ${stg === 'idea' ? `<div class="promo">${ic('idea', 20)}<span style="flex:1;min-width:240px"><b>This is still an idea.</b> Dates move freely until it is promoted; from then on, a moved date asks why.</span><button type="button" class="btn" data-act="promote" data-k="promote" ${mss.length ? '' : 'disabled aria-disabled="true" data-tip="Add a checkpoint first"'}>Promote to the roadmap</button></div>` : ''}
     <section class="sec"><div class="sec-h"><h2>Plan</h2><button type="button" class="qbtn" data-act="anatomy" aria-label="How to read the plan" data-tip="Blue planned, green in progress, grey done. A red outline is late; the stripes are the days over.">?</button><span class="aside">${A.weeks ? 'In weeks, one after another, until a phase is dated' : `${mss.filter(m => m.achieved).length} of ${plural(mss.length, 'checkpoint')} reached`}</span>
@@ -1269,7 +1344,7 @@ async function settingsSheet(focusTracks) {
     <h3>Team</h3><label class="srow2"><span><b>Department</b><small>The centre of the map</small></span><span><input class="wide" data-set="department_name" data-k="set-dept" value="${esc(s.department_name || '')}"></span></label>
     <h3>Sprints</h3>${num('default_velocity_points_per_sprint', 'Default velocity', s.default_velocity_points_per_sprint, 'SP', 'A project can override it in its own settings')}${num('sprint_length_days', 'Sprint length', s.sprint_length_days, 'days')}
     <h3>Rules</h3>${num('v1_tolerance_pct', 'V1 tolerance', s.v1_tolerance_pct, '%', 'How far phase points may drift from the weeks before V1 speaks', 'any')}${'repeat_cause_threshold' in s ? num('repeat_cause_threshold', 'Highlight a project after', s.repeat_cause_threshold, 'moves', 'for the same cause') : ''}
-    <h3>New projects</h3><label class="srow2"><span><b>Goal template</b><small>Written into a new project's goal</small></span><span></span><textarea data-set="project_template" data-k="set-tpl" data-was="${esc(s.project_template || '')}">${esc(s.project_template || '')}</textarea></label>
+    <h3>Projects</h3><label class="srow2"><span><b>Goal template</b><small>Each “## ” heading is a box on every project's goal; the line under it is its hint</small></span><span></span><textarea data-set="project_template" data-k="set-tpl" data-was="${esc(s.project_template || '')}">${esc(s.project_template || '')}</textarea></label>
     <h3>Year review</h3>${num('review_big_points', 'Big project at', s.review_big_points, 'SP')}${num('review_credit', 'Review credit', s.review_credit, '', 'Weight of a reviewed row against an owned one', 'any')}
     <h3>Tracks <button type="button" class="qbtn" aria-label="About tracks" data-tip="A track nests on “/”. Insert a level above one to group it; remove a level and what was under it rises one. No project is deleted.">?</button></h3><div id="tracked">${trackEditorHTML()}</div>
     <h3>Connections</h3><div class="sbtns"><a class="btn soft" href="/#/issues">Issues…</a><a class="btn soft" href="/auth/settings">Sign-in…</a></div>
@@ -1358,7 +1433,7 @@ async function newProject(stage = 'idea') {
     {k: 'name', label: 'Name', req: 1, full: 1, ph: 'e.g. Audit log export'},
     {k: 'track', label: 'Track', type: 'select', opts: trackOpts(), value: '', free: 1, show: v => v || 'No track'},
     {k: 'owner', label: 'Owner', type: 'select', opts: S.people.map(x => ({v: x.handle, label: x.handle, html: who(x.handle)})), value: '', free: 1, show: v => v ? '@' + v : 'Nobody yet'}],
-    onOk: async v => { const p = await api('/api/projects', {method: 'POST', body: {name: v.name.trim(), track: v.track, owner: v.owner, stage, goal: (S.settings && S.settings.project_template) || ''}});
+    onOk: async v => { const p = await api('/api/projects', {method: 'POST', body: {name: v.name.trim(), track: v.track, owner: v.owner, stage}});
       toast('Project created as an idea.'); location.hash = '#/project/' + p.id; } });
 }
 function addPhase() {
@@ -1390,7 +1465,6 @@ function linkMenu(btn) {
 const ENT_PATH = {project: 'projects', phase: 'phases', milestone: 'milestones', deliverable: 'deliverables'};
 const TEXT_SAVE = [
   ['[data-pname]', el => ({kind: 'project', id: +el.dataset.pname, field: 'name', value: el.textContent.replace(/\s+/g, ' ').trim()})],
-  ['[data-pgoal]', el => ({kind: 'project', id: +el.dataset.pgoal, field: 'goal', value: el.innerText.replace(/\s+$/, '')})],
   ['[data-pnotes]', el => ({kind: 'project', id: +el.dataset.pnotes, field: 'notes', value: el.value})],
   ['[data-pf="name"], [data-pf="challenge"]', el => ({kind: 'phase', id: +el.dataset.q, field: el.dataset.pf, value: el.value.trim()})],
   ['[data-mf]', el => ({kind: 'milestone', id: +el.dataset.m, field: 'name', value: el.value.trim()})],
@@ -1965,6 +2039,7 @@ const ACT = {
     try { const x = await api('/api/dependencies', {method: 'POST', body: {predecessor_project_id: to, successor_project_id: p.id}}); toast(`${p.name} now waits on ${(projectById(to) || {}).name}.`, () => api(`/api/dependencies/${x.id}`, {method: 'DELETE'})); } catch (e) { fail(e); } refresh(); },
   unlink: async b => { const x = (S.plan.dependencies || []).find(z => z.id === +b.dataset.dep); if (!x) return;
     try { await api(`/api/dependencies/${x.id}`, {method: 'DELETE'}); toast(`${x.successor_name} no longer waits on ${x.predecessor_name}.`, () => api('/api/dependencies', {method: 'POST', body: {predecessor_project_id: x.predecessor_project_id, successor_project_id: x.successor_project_id}})); } catch (e) { fail(e); } refresh(); },
+  goalmine: b => { const el = $(`[data-goalbox="${CSS.escape(b.dataset.key)}"]`); saveGoal(b.dataset.key, el.value, undefined, el.getAttribute('aria-label')); }, goaltheirs: b => { delete goalHeld(S.plan.project.id)[b.dataset.key]; render(true); }, goalmove: b => moveGoal(b.dataset.from, b.dataset.to),
   finish: () => finishDlg(S.plan.project), slips: () => slipsPop(), rebaseline: () => rebaselineDlg(S.plan.project),
   shot: () => { st.shot = !st.shot; render(true); },
   export: async () => { try { const data = await api('/api/export'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'})); a.download = `roadmap-${iso(TODAY)}.json`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); } catch (e) { fail(e); } },
@@ -1996,6 +2071,7 @@ document.addEventListener('change', async e => {
   if (el.matches('[data-sc]')) return writeSprintCell(el);
   if (el.matches('[data-sub]')) return writeSub(el);
   if (el.matches('[data-subtick]')) return tickSub(el);
+  if (el.matches('[data-goalbox]')) { const was = el.dataset.was; el.dataset.was = el.value; return saveGoal(el.dataset.goalbox, el.value, was, el.getAttribute('aria-label')); }
   if (await saveText(el)) return;
   if (el.matches('[data-pf="duration_weeks"], [data-pf="effort_points"]')) {
     const q = phaseOf(+el.dataset.q), f = el.dataset.pf, v = +el.value;
@@ -2016,8 +2092,8 @@ document.addEventListener('change', async e => {
   }
 });
 /* A contenteditable fires no change: save it when focus leaves. */
-document.addEventListener('focusout', e => { const el = e.target; if (el.isContentEditable && el.matches('[data-pname], [data-pgoal]')) saveText(el); });
-document.addEventListener('focusin', e => { const el = e.target; if (el.matches && el.matches('#view [data-pname], #view [data-pgoal], #view [data-pf], #view [data-mf], #view [data-dlname], #view [data-pnotes]')) {
+document.addEventListener('focusout', e => { const el = e.target; if (el.isContentEditable && el.matches('[data-pname]')) saveText(el); });
+document.addEventListener('focusin', e => { const el = e.target; if (el.matches && el.matches('#view [data-pname], #view [data-goalbox], #view [data-pf], #view [data-mf], #view [data-dlname], #view [data-pnotes]')) {
   try { if (sock && sock.readyState === 1) sock.send(JSON.stringify({type: 'here', view: 'project', key: st.pid, field: ''})); } catch (x) {} } });
 
 document.addEventListener('keydown', async e => {
@@ -2027,7 +2103,7 @@ document.addEventListener('keydown', async e => {
     if ($('#pk') && $('#pk').innerHTML) { pkClose(); return; }
     const dlg = $('#layer > :not(.veil)');
     if (dlg) { e.preventDefault(); const c = $('#layer [data-cancel]:not(.veil)') || $('#layer [data-cancel]'); if (c) c.click(); else close(); return; }
-    if (t.matches && t.matches('[data-pname], [data-pgoal]')) { t.textContent = t.dataset.was ?? ''; t.blur(); return; }
+    if (t.matches && t.matches('[data-pname]')) { t.textContent = t.dataset.was ?? ''; t.blur(); return; }
     if (t.matches && t.matches('#view input, #view textarea') && t.dataset.was !== undefined) { t.value = t.dataset.was; t.blur(); return; }
     return;
   }
@@ -2042,7 +2118,7 @@ document.addEventListener('keydown', async e => {
   }
   if (t.id === 'new-idea' && e.key === 'Enter') {
     e.preventDefault(); const name = t.value.trim(); if (!name) return; t.value = '';
-    try { const p = await api('/api/projects', {method: 'POST', body: {name, stage: 'idea', goal: (S.settings && S.settings.project_template) || ''}}); toast(`${p.name} added as an idea.`, () => api(`/api/projects/${p.id}`, {method: 'DELETE'})); } catch (x) { fail(x); }
+    try { const p = await api('/api/projects', {method: 'POST', body: {name, stage: 'idea'}}); toast(`${p.name} added as an idea.`, () => api(`/api/projects/${p.id}`, {method: 'DELETE'})); } catch (x) { fail(x); }
     await load(); render(true); $('#new-idea')?.focus(); return;
   }
   if (t.matches && t.matches('[data-goal]') && e.key === 'Enter') {
