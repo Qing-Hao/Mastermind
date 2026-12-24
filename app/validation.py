@@ -2938,6 +2938,41 @@ def subtasks(cell):
     return found
 
 
+def total_label_row(rows):
+    """Index of a last row whose first cell says Total, bold or not, or None.
+
+    Bold is a sum (`markdown.total_row`); plain is what the editor's "Remove
+    Total format" leaves behind. Neither is work, so neither is read as a task,
+    and a new row lands above both.
+    """
+    if rows and rows[-1] and str(rows[-1][0] or "").strip().strip("*").strip().lower() == "total":
+        return len(rows) - 1
+    return None
+
+
+def blank_row(row, positions):
+    """Whether a task row is a prompt nobody filled in.
+
+    No task, PIC or SP, and a status nobody has moved on. `positions` names the
+    columns (-1 where the table has none). The rest of the row -- the template's
+    `HIGH / MEDIUM / LOW` -- does not count.
+    """
+    return (all(not _cell(row, positions.get(key, -1)) for key in ("task", "pic", "sp"))
+            and normalised_status(_cell(row, positions.get("status", -1))) in NOT_STARTED_WORDS)
+
+
+def next_row(rows, positions):
+    """Where a new row of a task table goes: `{"row": index, "blank": bool}`.
+
+    The first blank row after the last filled one, so rows read in the order they
+    were added; failing that a row inserted at the end, above the Total.
+    """
+    total = total_label_row(rows)
+    end = len(rows) if total is None else total
+    after = max((at for at in range(end) if not blank_row(rows[at], positions)), default=-1) + 1
+    return {"row": after, "blank": after < end}
+
+
 def sprint_rows(tables):
     """Every task row of one sprint file, read for the Sprint page.
 
@@ -2947,7 +2982,9 @@ def sprint_rows(tables):
     out), `refs` (each row's deliverable ids, reading order) and optionally
     `subtasks` (each row's, see `subtasks`). A task table is one with a PIC
     column, the year review's rule, so the capacity and carry-over tables stay
-    out. A row whose task cell is empty is a prompt nobody filled in.
+    out. A row with no task, PIC, SP or started status is a prompt nobody filled in
+    (`blank_row`); one with any of them is a row, named or not, so nothing the
+    Total adds up is out of sight.
 
     **Linked** is a row naming a deliverable anywhere in it; every other row is
     **extra**, in whichever table it sits.
@@ -2964,8 +3001,9 @@ def sprint_rows(tables):
         points_at = _column(head, SPRINT_POINTS_COLUMNS)
         status_at = _column(head, ("status",))
         priority_at = _column(head, SPRINT_PRIORITY_COLUMNS)
+        positions = {"task": task_at, "pic": pic_at, "sp": points_at, "status": status_at}
         for number, row in enumerate(table["rows"]):
-            if number == table.get("total") or not _cell(row, task_at):
+            if number == table.get("total") or blank_row(row, positions):
                 continue
             refs = list(table["refs"][number]) if number < len(table["refs"]) else []
             label = table["labels"][number] if number < len(table["labels"]) else _cell(row, task_at)
@@ -3218,7 +3256,7 @@ def sprint_capacity(tables, rows):
                 continue
             found.append({
                 "person": person, "available": _cell(row, days_at), "leave": _cell(row, leave_at),
-                "open": [one["task"] for one in rows
+                "open": [one["task"] or "Unnamed task" for one in rows
                          if one["state"] != TASK_DONE and names_person(one["pic"], person)],
             })
     return found
@@ -3302,23 +3340,15 @@ def rows_into_table(table, positions, new_rows):
     """`table` with `new_rows` written into it: blank rows first, then above the Total.
 
     `positions` names the columns: `task`, `pic`, `sp`, `priority`, `status`
-    (-1 where the table has none). A blank row is one whose task, PIC and SP
-    cells are all empty -- the template's prompts -- and it keeps whatever else
+    (-1 where the table has none). A blank row (`blank_row`) keeps whatever else
     it says, except that an empty value never overwrites a placeholder. Returns
     a new table; the one passed in is not changed.
     """
     head = list(table.get("head", []))
     rows = [list(row) for row in table.get("rows", [])]
     width = max([len(head)] + [len(row) for row in rows])
-    total = None
-    if rows and rows[-1] and str(rows[-1][0]).strip().strip("*").strip().lower() == "total":
-        total = len(rows) - 1
-
-    def blank(row):
-        return all(not _cell(row, positions.get(key, -1))
-                   for key in ("task", "pic", "sp") if positions.get(key, -1) >= 0)
-
-    free = [at for at, row in enumerate(rows) if at != total and blank(row)]
+    total = total_label_row(rows)
+    free = [at for at, row in enumerate(rows) if at != total and blank_row(row, positions)]
     for one in new_rows:
         if free:
             at = free.pop(0)

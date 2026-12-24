@@ -2489,6 +2489,7 @@ from app.validation import (  # noqa: E402
     deliverable_groups,
     due_soon,
     link_split,
+    next_row,
     names_person,
     rows_into_table,
     sprint_capacity,
@@ -2551,6 +2552,24 @@ def test_sprint_rows_skip_prompts_totals_and_tables_with_no_pic():
     rows = sprint_rows([table, capacity])
     assert [row["task"] for row in rows] == ["Real"]
     assert rows[0]["not_started"] and rows[0]["state"] == "open"
+
+
+def test_a_row_with_anything_filled_in_is_a_row_named_or_not():
+    # Its points are in the table's Total, so it cannot be out of sight.
+    rows = sprint_rows([task_table([["", "", "", "5", "", "Not Started"], ["", "@sam", "", "", "", ""],
+                                    ["", "", "", "", "", "Blocked"], ["", "", "", "", "LOW", "To Do"]])])
+    assert [(row["row"], row["task"], row["sp"]) for row in rows] == [(0, "", 5), (1, "", None), (2, "", None)]
+
+
+def test_a_new_row_goes_after_the_last_filled_one_and_never_below_the_total():
+    at = {"task": 0, "pic": 1, "sp": 2, "status": 3}
+    blank, filled = ["", "", "", "Not Started"], ["Real", "", "", ""]
+    assert next_row([filled, blank, blank, ["**Total**", "", "0", ""]], at) == {"row": 1, "blank": True}
+    assert next_row([blank, filled, ["**Total**", "", "0", ""]], at) == {"row": 2, "blank": False}
+    assert next_row([filled, ["Total", "", "3", ""]], at) == {"row": 1, "blank": False}
+    # A status somebody moved on makes the row theirs, not a blank to write over.
+    assert next_row([["", "", "", "Blocked"]], at) == {"row": 1, "blank": False}
+    assert next_row([], at) == {"row": 0, "blank": False}
 
 
 def test_choices_list_open_deliverables_by_their_phase_end_soonest_first():

@@ -28,10 +28,12 @@ from pydantic import BaseModel, Field, model_validator
 from app import ai, auth, config, db, issues
 from app.markdown import (
     SpliceRefused,
+    column_total,
     diff_lines,
     diff_tally,
     document_blocks,
     find_table,
+    is_number,
     serialise_table,
     total_row,
     splice_blocks,
@@ -132,6 +134,7 @@ from app.validation import (
     deliverable_groups,
     due_soon,
     link_split,
+    next_row,
     phase_due,
     planning_accuracy,
     promised_items,
@@ -143,6 +146,7 @@ from app.validation import (
     sprint_rows,
     sprint_sections,
     subtasks,
+    total_label_row,
     touched_phases,
     SPRINT_PIC_COLUMNS,
     SPRINT_POINTS_COLUMNS,
@@ -3956,9 +3960,30 @@ def sprint_page_tables(text):
             in_task.append(any(_ref_key(found)[0] == "D" for found in DELIVERABLE_REF.finditer(cell)))
         tables.append({"block": one["block"], "head": one["head"], "head_raw": list(table["head"]),
                        "section": one["section"],
-                       "rows": table["rows"], "total": one["total"], "refs": refs,
+                       "table_total": table_total(table),
+                       "rows": table["rows"], "total": total_label_row(table["rows"]), "refs": refs,
                        "labels": labels, "subtasks": under, "ref_in_task": in_task})
     return tables
+
+
+def table_total(table):
+    """A table's Total row for the page: each column after the first, or None.
+
+    Which columns are summed is the file's say (`markdown.total_row`, PROMPT.md
+    amendment 11), and so is the sum. `on` is False for a row left labelled plain
+    `Total`, which sums nothing until its label is bold again.
+    """
+    at = total_label_row(table["rows"])
+    if at is None:
+        return None
+    on, row = total_row(table) is not None, table["rows"][at]
+    columns = []
+    for column in range(1, len(table["head"])):
+        text = row[column].strip() if column < len(row) else ""
+        total, skipped = column_total(table, column) if on and is_number(text) else (None, 0)
+        columns.append({"c": column, "name": table["head"][column], "text": text,
+                        "sum": total, "skipped": skipped})
+    return {"row": at, "on": on, "columns": columns}
 
 
 def planned_deliverables():
@@ -4067,6 +4092,9 @@ def read_sprint_page(number: int):
     window = sprint_window_from_heading(text.partition("\n")[0])
     tables = sprint_page_tables(text)
     rows = sprint_rows(tables)
+    handles = [person["handle"] for person in directory_handles()]
+    for row in rows:
+        row["pic_problem"] = pic_split(row["pic"], named_handles(row["pic"], handles))["problem"]
     first = first_task_table(text)
 
     projects = {one["id"]: one for one in db.list_projects()}
@@ -4101,7 +4129,8 @@ def read_sprint_page(number: int):
         "goal": sprint_goal([block["raw"] for block in split_blocks(text)]),
         "tables": [{"block": one["block"], "head": one["head_raw"], "heading": one["section"],
                     "work": task_positions(one["head"])["pic"] >= 0,
-                    "positions": task_positions(one["head"])} for one in tables],
+                    "positions": task_positions(one["head"]), "total": one["table_total"],
+                    "next": next_row(one["rows"], task_positions(one["head"]))} for one in tables],
         "task_table": first[0]["block"] if first else None,
         "rows": rows,
         "split": link_split(rows),
