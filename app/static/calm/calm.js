@@ -262,13 +262,15 @@ function connect() {
 function sendHere() { try { if (sock && sock.readyState === 1) sock.send(JSON.stringify({type: 'here', view: st.view === 'project' ? 'project' : st.view, key: st.view === 'project' ? st.pid : null, field: ''})); } catch (e) {} }
 
 /* ---------- toast, tip, dialogs ---------- */
-function toast(msg, undo, kind = '') {
+/* `offer`, [label, what it does], is for the one thing worth doing next. It goes with the message: nothing is asked twice. */
+function toast(msg, undo, kind = '', offer = null) {
   $$('.toast').forEach(t => t.remove());
   const el = document.createElement('div'); el.className = 'toast ' + kind; el.setAttribute('role', 'status');
-  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Undo</button>' : ''}`;
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Undo</button>' : ''}${offer ? `<button type="button" class="offer">${esc(offer[0])}</button>` : ''}`;
   document.body.appendChild(el);
+  if (offer) el.querySelector('.offer').onclick = () => { el.remove(); offer[1](); };
   if (undo) el.querySelector('button').onclick = async () => { el.remove(); try { await undo(); } catch (e) { fail(e); } refresh(); };
-  setTimeout(() => el.remove(), undo ? UNDO_MS : 4500);
+  setTimeout(() => el.remove(), offer ? 12000 : undo ? UNDO_MS : 4500);
 }
 function fail(e) {
   if (!e) return;
@@ -1097,13 +1099,13 @@ async function moveFlow(spec) {
 /* One field, one call, with Undo. `expect` guards text a person typed. */
 /* A tick carries no expectation, here as in app.js: two people ticking one box agree. */
 const TICKS = ['done', 'achieved'];
-async function writeField(kind, id, field, value, old, {msg, undo = true} = {}) {
+async function writeField(kind, id, field, value, old, {msg, undo = true, offer = null} = {}) {
   const path = `/api/${ENT_PATH[kind]}/${id}`, tick = TICKS.includes(field);
   try {
     const saved = await api(path, {method: 'PUT', body: {[field]: value, ...(tick ? {} : {expect: {[field]: old}})}});
     /* The server may tidy what it stores, so Undo expects what came back, not what was sent. */
     const now = saved && field in saved ? saved[field] : value;
-    toast(msg || 'Saved.', undo ? () => api(path, {method: 'PUT', body: {[field]: old, ...(tick ? {} : {expect: {[field]: now}})}}) : null);
+    toast(msg || 'Saved.', undo ? () => api(path, {method: 'PUT', body: {[field]: old, ...(tick ? {} : {expect: {[field]: now}})}}) : null, '', offer);
   } catch (e) { fail(e); }
   refresh();
 }
@@ -2161,7 +2163,9 @@ const ACT = {
     if (v === (m.target_date || '')) return;
     if (!v || !m.target_date) return writeField('milestone', m.id, 'target_date', v, m.target_date || '', {msg: v ? `${m.name} set for ${fmt(d(v))}.` : `${m.name} has no date now.`});
     moveFlow({p, kind: 'milestone', row: m, field: 'target_date', value: v, old: m.target_date, from: d(m.target_date), to: d(v), name: m.name, slip: (m.variance && m.variance.slip) || 0}); }}); },
-  reach: b => { const m = msOf(+b.dataset.m); writeField('milestone', m.id, 'achieved', !m.achieved, !!m.achieved, {msg: m.achieved ? `${m.name} not reached.` : `${m.name} reached.`}); },
+  /* The moment there is something to say. An offer only: a reached checkpoint is never a win by itself (amendment 22). */
+  reach: b => { const m = msOf(+b.dataset.m); writeField('milestone', m.id, 'achieved', !m.achieved, !!m.achieved, m.achieved ? {msg: `${m.name} not reached.`}
+    : {msg: `${m.name} reached.`, offer: ['Share it as a win', () => winDlg(null, 'ours', '', {project_id: m.project_id, summary: `We reached our milestone: ${m.name}.`})]}); },
   msopen: b => { const id = +b.dataset.m; st.msOpen.has(id) ? st.msOpen.delete(id) : st.msOpen.add(id); render(true); },
   rmdl: b => { const id = +b.dataset.d, z = S.plan.phases.flatMap(q => q.deliverables).find(x => x.id === id); if (z) removeLater('deliverable', z); },
   rmms: b => { const m = msOf(+b.dataset.m); if (m) removeLater('milestone', m); },
@@ -2344,8 +2348,8 @@ async function shrink(file) {
   const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
   return {name: file.name || 'screenshot', url, data: url.slice(url.indexOf(',') + 1)};
 }
-function winDlg(x = null, kind = '', idea = '') {
-  const was = x || {summary: '', said_by: '', won_on: iso(TODAY), link: '', project_id: st.view === 'project' ? st.pid : st.wnp || null, images: []};
+function winDlg(x = null, kind = '', idea = '', begun = {}) {
+  const was = x || {summary: '', said_by: '', won_on: iso(TODAY), link: '', project_id: st.view === 'project' ? st.pid : st.wnp || null, images: [], ...begun};
   let theirs = x ? !!x.said_by : kind === 'theirs', kept = was.images.slice(), added = [], busy = 0, expect = x && {summary: x.summary, said_by: x.said_by, won_on: x.won_on, link: x.link, project_id: x.project_id};
   const projName = v => v ? (projectById(+v) || {}).name || was.project_name : 'The whole team';
   form({title: x ? 'Edit the win' : 'Share a win', ok: x ? 'Save' : 'Share it', fields: [
@@ -2382,7 +2386,7 @@ function winDlg(x = null, kind = '', idea = '') {
     ideas.innerHTML = `<span>Not sure how to begin?</span>${WIN_IDEAS[theirs ? 'theirs' : 'ours'].map(([a, b], i) => `<button type="button" data-i="${i}"><b>${esc(a)}</b> ${esc(b)}</button>`).join('')}`; dim(); };
   $('.wnseg', fm).onclick = e => { const b = e.target.closest('[data-w]'); if (!b) return; if (fresh()) ta.value = ''; theirs = b.dataset.w === 'theirs'; sort(); ta.focus(); };
   ideas.onclick = e => { const b = e.target.closest('[data-i]'); if (b) begin(+b.dataset.i); }; ta.addEventListener('input', dim);
-  sort(); if (idea !== '' && idea !== undefined) begin(+idea);
+  sort(); if (idea !== '' && idea !== undefined) begin(+idea); else if (begun.summary) ta.setSelectionRange(ta.value.length, ta.value.length);
   $('.fgrid', fm).insertAdjacentHTML('beforeend', `<div class="full"><div class="lbl">Something to show for it</div><div class="wndrop" id="wndrop"></div></div>`);
   const box = $('#wndrop'), draw = () => { const n = kept.length + added.length;
     box.innerHTML = [...kept.map((i, at) => [`/api/wins/images/${i.id}`, i.name, `k${at}`]), ...added.map((i, at) => [i.url, i.name, `a${at}`])].map(([src, name, at]) => `<span class="wnth"><img src="${esc(src)}" alt="${esc(name)}"><button type="button" class="rx" data-drop="${at}" aria-label="Remove ${esc(name)}">${ic('x', 13, 2.2)}</button></span>`).join('')
