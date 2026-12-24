@@ -15,6 +15,10 @@
         {
           "title": "A place for good feedback",
           "text": "When a user says something good about the work, keep it on the new Feedback page or on the project: what they said, who said it, when, a link, and up to three screenshots. Paste a screenshot straight into the box."
+        },
+        {
+          "title": "Issues, in the new view",
+          "text": "Every open issue from your repositories, newest first, with search, a chip per repository and a link to each one on its host. Open issues also fold out under a sprint."
         }
       ]
     },
