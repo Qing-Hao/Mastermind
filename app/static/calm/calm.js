@@ -773,55 +773,81 @@ function mentionsIn(text) {
   }
   return out;
 }
-function drawMentions() {
-  const el = $('#view textarea.notes'), m = el && el.parentNode.querySelector('.nmirror'); if (!m) return;
-  let at = 0, html = ''; const t = el.value;
+/* The copy behind a box: the same text, its names marked. */
+function marked(t) {
+  let at = 0, html = '';
   mentionsIn(t).forEach(([a, b]) => { html += esc(t.slice(at, a)) + `<mark>${esc(t.slice(a, b))}</mark>`; at = b; });
-  m.innerHTML = html + esc(t.slice(at)) + '\u200b';
+  return html + esc(t.slice(at)) + '\u200b';
+}
+const mirrorOf = el => el.parentNode.querySelector('.nmirror');
+const redrawBox = el => { const m = mirrorOf(el); if (m) m.innerHTML = marked(el.value); };
+function drawMentions() {
+  $$('#view textarea.scell').forEach(redrawBox);
+  const el = $('#view textarea.notes'), m = el && mirrorOf(el); if (!m) return;
+  m.innerHTML = marked(el.value);
   m.style.width = el.clientWidth + 'px'; m.style.height = el.clientHeight + 'px'; m.scrollTop = el.scrollTop;
 }
+/* The Sprint page's boxes take a name the same way (textarea.scell). A PIC cell
+   holds nothing but names and their shares, so there a name is offered without
+   the `@`, and an empty one offers everybody: that offer is only a suggestion
+   (`sel` -1), and Enter, Tab and the arrow up still mean what they mean in a cell. */
+const MENTION_IN = 'textarea.notes, #view textarea.scell', PIC_BOX = 'textarea.scell[data-sc$=":pic"]';
 const mention = {el: null, from: 0, hits: [], sel: 0};
 function mentionClose() { if (!mention.el) return; mention.el = null; $('#mention')?.remove(); }
-function mentionAsk(el) {
-  const caret = el.selectionStart, found = el.selectionEnd === caret && /(?:^|[\s(,;:/])@([^\n@]{0,40})$/.exec(el.value.slice(0, caret));
-  const q = found ? found[1].toLowerCase() : '', hits = found ? S.people.filter(p => (p.handle + ' ' + (p.display_name || '')).toLowerCase().includes(q)).sort((a, b) => b.handle.toLowerCase().startsWith(q) - a.handle.toLowerCase().startsWith(q)).slice(0, 8) : [];
+function mentionFind(el, open) {
+  const caret = el.selectionStart; if (el.selectionEnd !== caret) return null;
+  const pic = el.matches(PIC_BOX), named = pic ? mentionsIn(el.value) : [], taken = named.map(([a, b]) => el.value.slice(a + 1, b).toLowerCase());
+  const before = el.value.slice(Math.max(0, ...named.map(x => x[1]).filter(x => x < caret)), caret);   // past the names already there, and so past their shares
+  const found = /(?:^|[\s(,;:/])@([^\n@]{0,40})$/.exec(before);
+  if (found) return {q: found[1].toLowerCase(), from: caret - found[1].length - 1, taken};
+  const word = pic && /(?:^|[\s,;:/&+%])(\p{L}[^\n@,;:/&+%]{0,40})$/u.exec(before);
+  if (!word && !(pic && (open || !el.value.trim()))) return null;
+  return {q: word ? word[1].toLowerCase() : '', from: word ? caret - word[1].length : caret, soft: !word, bare: true, taken};
+}
+function mentionAsk(el, open) {
+  const at = mentionFind(el, open), q = at ? at.q : '';
+  /* With no `@` it may be any word, so only the start of a name will do. */
+  const fits = p => { const t = (p.handle + ' ' + (p.display_name || '')).toLowerCase(); return at.bare ? (' ' + t).includes(' ' + q) : t.includes(q); };
+  const hits = at ? S.people.filter(p => fits(p) && !(at.taken.includes(p.handle.toLowerCase()) && q !== p.handle.toLowerCase())).sort((a, b) => b.handle.toLowerCase().startsWith(q) - a.handle.toLowerCase().startsWith(q)).slice(0, 8) : [];
   if (!hits.length) return mentionClose();
-  const from = caret - found[1].length - 1;
-  mention.sel = mention.el && mention.from === from ? Math.min(mention.sel, hits.length - 1) : 0;
-  Object.assign(mention, {el, from, hits}); mentionDraw();
+  mention.sel = at.soft ? -1 : mention.el === el && mention.from === at.from ? Math.max(0, Math.min(mention.sel, hits.length - 1)) : 0;
+  Object.assign(mention, {el, from: at.from, hits}); mentionDraw();
 }
 function mentionDraw() {
   const {el, from, hits, sel} = mention; let box = $('#mention');
   if (!box) { box = document.createElement('div'); box.id = 'mention'; box.className = 'dd'; box.setAttribute('role', 'listbox'); box.setAttribute('aria-label', 'Name someone'); document.body.appendChild(box);
     box.onmousedown = e => { e.preventDefault(); const b = e.target.closest('[data-i]'); if (b) mentionPick(+b.dataset.i); }; }
   box.innerHTML = `<div class="ddl">${hits.map((p, i) => `<button type="button" tabindex="-1" role="option" data-i="${i}" aria-selected="${i === sel}">${who(p.handle)}${p.display_name ? `<small>${esc(p.display_name)}</small>` : ''}</button>`).join('')}</div>`;
-  /* Under the `@` itself: measured on the copy behind the box, which wraps as the box does. */
-  const m = el.parentNode.querySelector('.nmirror'), w = document.createTreeWalker(m, NodeFilter.SHOW_TEXT); let n, left = from;
+  const at = charRect(el, from); place({getBoundingClientRect: () => at}, box);
+}
+/* Where one character of a box is: measured on the copy behind it, which wraps as the box does. */
+function charRect(el, i) {
+  const w = document.createTreeWalker(mirrorOf(el), NodeFilter.SHOW_TEXT); let n, left = i;
   while ((n = w.nextNode()) && left >= n.length) left -= n.length;
   const r = document.createRange(); if (n) { r.setStart(n, left); r.setEnd(n, left + 1); }
-  const at = r.getBoundingClientRect(); place({getBoundingClientRect: () => at}, box);
+  return r.getBoundingClientRect();
 }
 function mentionPick(i) {
   const {el, from, hits} = mention, p = hits[i]; if (!p) return;
-  const after = el.value.slice(el.selectionStart);
+  const after = el.value.slice(el.selectionStart), glued = /[\p{L}\p{N}_%]/u.test(el.value[from - 1] || '');
   el.focus(); el.setSelectionRange(from, el.selectionStart);
-  document.execCommand('insertText', false, '@' + p.handle + (/^\s/.test(after) ? '' : ' '));   // typed, so Ctrl+Z and the save on leaving both work
+  document.execCommand('insertText', false, (glued ? ' @' : '@') + p.handle + (/^\s/.test(after) ? '' : ' '));   // typed, so Ctrl+Z and the save on leaving both work
   mentionClose(); drawMentions();
 }
-document.addEventListener('input', e => { if (e.target.matches('textarea.notes')) { drawMentions(); mentionAsk(e.target); } });
-document.addEventListener('scroll', e => { if (e.target.matches && e.target.matches('textarea.notes')) { drawMentions(); mentionClose(); } }, true);
-document.addEventListener('focusout', e => { if (e.target.matches('textarea.notes')) { mentionClose(); setTimeout(drawMentions, 0); } });
-document.addEventListener('click', e => { if (mention.el && e.target === mention.el) mentionAsk(mention.el); });
+document.addEventListener('input', e => { const el = e.target; if (!el.matches(MENTION_IN)) return; el.matches('.notes') ? drawMentions() : redrawBox(el); mentionAsk(el); });
+document.addEventListener('scroll', e => { if (e.target.matches && e.target.matches('textarea.notes')) { drawMentions(); mentionClose(); } else if (mention.el && mention.el.matches('.scell') && !(e.target.closest && e.target.closest('#mention'))) mentionDraw(); }, true);
+document.addEventListener('focusout', e => { if (e.target.matches(MENTION_IN)) { mentionClose(); setTimeout(drawMentions, 0); } });
+document.addEventListener('click', e => { if (mention.el ? e.target === mention.el : e.target.matches && e.target.matches(PIC_BOX)) mentionAsk(e.target, true); });
 window.addEventListener('resize', () => { mentionClose(); drawMentions(); });
 /* Before the page's own keys: while the list is open, Enter picks and Escape shuts the list, not the edit. */
 document.addEventListener('keydown', e => {
   if (!mention.el || e.target !== mention.el || e.isComposing) return;
-  const k = e.key;
+  const k = e.key; if (mention.sel < 0 && ['Enter', 'Tab', 'ArrowUp'].includes(k)) return mentionClose();
   if (k === 'ArrowDown' || k === 'ArrowUp') { mention.sel = (mention.sel + (k === 'ArrowDown' ? 1 : -1) + mention.hits.length) % mention.hits.length; mentionDraw(); }
   else if (k === 'Enter' || k === 'Tab') mentionPick(mention.sel);
   else if (k === 'Escape') mentionClose();
   else { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(k)) mentionClose(); return; }
-  e.preventDefault(); e.stopPropagation();
+  e.preventDefault(); e.stopImmediatePropagation();
 }, true);
 
 /* ---------- the goal, drawn from the team's template (amendment 13) ----------
