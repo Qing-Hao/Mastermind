@@ -1367,7 +1367,13 @@ the text above, **the amendment wins** — the code follows the amendments.
     non-negotiable 5). `project.live_on` is the day it went live.
 
     - Mark finished asks "Is it live now?". It can also be pressed at any time
-      before, because people do use a thing before the last piece is built.
+      before, because people do use a thing before the last piece is built; and
+      on a project finished long ago, out of Archive too. It offers today and
+      takes any past day.
+    - **Nothing is moved or removed.** It is the same project, with its goal,
+      phases, deliverables, checkpoints, moved dates, history, wins and notes. On
+      a finished live project's page they stand together under **How it was
+      built**, below what is happening now, folded until somebody opens them.
     - "No longer in use" sets `project.retired_on`. The project leaves the Live
       tab and goes the way of any finished one. Nothing it held is removed.
     - **It is not a stage and not a `kind`.** Where the plan stands, and whether
@@ -1392,7 +1398,9 @@ the text above, **the amendment wins** — the code follows the amendments.
     has. The live project's page lists those rows under **What came up**, read
     from the sprint files each time and never stored: the day, the task, its
     purpose, the time, who did it and which sprint. It says how many there are and
-    the hours they took, and how many had no time it could read.
+    the hours they took, and how many had no time it could read. A row written
+    before this names no project, and none is guessed: somebody can open that
+    sprint and pick one, a past sprint's row included.
 
     **An enhancement is a project of its own.** It may say which project it
     enhances (`project.enhances`), or not, and either can change at any time.
