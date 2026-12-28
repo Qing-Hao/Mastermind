@@ -1563,6 +1563,8 @@ c('RV7', 'review and issues at 1000 and 1360: nothing is cut off', async (page, 
    server frees a quiet hold after one second (`--hold-idle`), and the page's own
    half minute is passed on its clock, so nothing waits it out. */
 const heldBy = (page, sel) => page.waitForSelector(`${sel}.held`), freed = (page, sel) => page.waitForSelector(`${sel}:not(.held)`);
+/* Everybody at the top right, as each badge is read out. */
+const whoHere = page => page.$$eval('#online .lvu', x => x.map(e => (e.classList.contains('away') ? 'pale: ' : '') + e.getAttribute('aria-label')).join(' | '));
 const classic = async (page, hash, sel) => { await page.goto(`${BASE}/${hash}`); await page.waitForSelector(sel); await page.waitForTimeout(300); };
 const sprintFile = n => GET(`/api/sprints/${n}`);
 const rowAt = async (n, task) => (await spPage(n)).rows.find(r => r.task === task);
@@ -1572,8 +1574,8 @@ c('LV1', 'a field somebody is in is drawn held, with who, and takes no typing; i
   const b = await extra(); await a.go(`#/project/${P().search}`); await b.go(`#/project/${P().search}`);
   for (const [sel, leave] of [['textarea.notes', '.crumb'], ['[data-goalbox="earlier"]', '.crumb'], ['h1.title', '.crumb']]) {
     await b.click(sel); await heldBy(a, sel);
-    const who = (await a.$$eval('#lvstrip .lvu b', x => x.map(y => y.textContent)))[0];
-    ok(/^guest-\d+$/.test(who) && (await textOf(a, '.lvp b')) === who, `badge says "${await textOf(a, '.lvp b')}", the strip "${who}"`);
+    const who = (await whoHere(a)).split(',')[0];
+    ok(/^guest-\d+$/.test(who) && (await textOf(a, '.lvp b')) === who, `badge says "${await textOf(a, '.lvp b')}", the top right "${who}"`);
     const was = await textOf(a, sel) + await a.$eval(sel, e => e.value || '');
     await a.click(sel, {force: true}); await a.keyboard.type('zzz'); await a.keyboard.press('Backspace'); await a.keyboard.press('Enter');
     eq(await textOf(a, sel) + await a.$eval(sel, e => e.value || ''), was, `${sel} took typing while held`);
@@ -1583,7 +1585,7 @@ c('LV1', 'a field somebody is in is drawn held, with who, and takes no typing; i
   await until(async () => (await proj(P().search)).project.notes === 'Free again.', 'a freed field did not save');
   /* Closing the page frees what it held. */
   await b.click('textarea.notes'); await heldBy(a, 'textarea.notes'); await b.ctx.close(); await freed(a, 'textarea.notes');
-  ok(await a.$eval('#lvstrip', e => e.hidden), 'nobody is here and the strip is still drawn');
+  ok(await a.$eval('#online', e => e.hidden && !e.children.length), 'nobody is here and somebody is still drawn');
 });
 c('LV2', 'a picker somebody has open is refused with who has it; ticks never are', async (a, extra) => {
   const b = await extra(), h = `#/project/${P().search}?phase=${Q().index}`; await a.go(h); await b.go(h);
@@ -1598,7 +1600,7 @@ c('LV3', 'calm and classic see and hold each other: project fields, phase fields
   const b = await extra(), n = IDS.next_sprint, on = (kind, id, f) => `[data-presence="${kind}:${id}:${f}"]`;
   await a.go(`#/project/${P().search}?phase=${Q().index}`); await classic(b, `#/project/${P().search}`, '#project-notes');
   await b.click('#project-notes'); await heldBy(a, 'textarea.notes');
-  ok(/Search revamp|on this page/.test(await textOf(a, '#lvstrip')), 'strip: ' + await textOf(a, '#lvstrip'));
+  ok(/Search revamp|on this page/.test(await whoHere(a)), 'top right: ' + await whoHere(a));
   await b.click('#project-goal-parts textarea'); await heldBy(a, '[data-goalbox="earlier"]'); await freed(a, 'textarea.notes');
   for (const [sel, name] of [['textarea.notes', on('project', P().search, 'notes')], [`[data-pf="duration_weeks"][data-q="${Q().index}"]`, on('phase', Q().index, 'duration_weeks')], [`[data-pf="name"][data-q="${Q().index}"]`, on('phase', Q().index, 'name')]]) {
     await a.click(sel); await b.waitForSelector(`${name}.presence-locked`, {state: 'attached'});
@@ -1705,13 +1707,36 @@ c('LV9', 'your own save coming back moves nothing: the next box keeps the caret 
   ok(await page.evaluate(() => document.activeElement === window.kept && window.kept.value === '34'), 'the caret or the text went'); await page.click('.crumb');
   await until(async () => (await phaseRow(P().search, Q().index)).effort_points === 34, 'not saved');
 });
-c('LV10', 'the strip says who is here and where; pressing it goes to the field they are in', async (a, extra) => {
+c('LV10', 'the top right says who is here and where; pressing it goes to the field they are in', async (a, extra) => {
   const b = await extra(), k = await extra(); await a.go('#/home'); await b.go(`#/project/${P().search}?phase=${Q().index}`); await classic(k, '#/portfolio', '#portfolio-view');
-  await until(async () => /Search revamp/.test(await textOf(a, '#lvstrip')) && /Plan/.test(await textOf(a, '#lvstrip')), 'strip: ' + await textOf(a, '#lvstrip'));
-  await b.click(`[data-dlname="${D().backfill}"]`); await a.waitForTimeout(300); await a.click('#lvstrip .lvu:has-text("Search revamp")');
+  await until(async () => /pale: guest-\d+, on Search revamp/.test(await whoHere(a)) && /pale: guest-\d+, on Plan/.test(await whoHere(a)), 'top right: ' + await whoHere(a));
+  await b.click(`[data-dlname="${D().backfill}"]`); await a.waitForTimeout(300); await a.click('#online .lvu[aria-label*="Search revamp"]');
   await heldBy(a, `[data-dlname="${D().backfill}"]`); ok(await a.evaluate(id => location.hash === '#/project/' + id, P().search), 'not their page');
-  await until(async () => /on this page/.test(await textOf(a, '#lvstrip')), 'does not say they are here');
+  await until(async () => /^guest-\d+, on this page \| pale: /.test(await whoHere(a)), 'whoever is on this page is not first, in full colour: ' + await whoHere(a));
 });
+c('LV18', 'the badge on a held task never covers its words, however long they are', async (a, extra) => {
+  const n = IDS.next_sprint, words = 'Agree the golden query set with the three pilot teams and publish it before the freeze so nobody has to reopen it', cuts = [18, 27, 33, 40, 48, 57, 66, 90, words.length].map(k => words.slice(0, k).trim());
+  await keepFile(n, async () => {
+    await editFile(n, t => t.replace('| **Total** |', cuts.map(x => bare(x)).join('') + '| **Total** |'));
+    const b = await extra(); await a.go(`#/sprint/${n}`, '.spt.rows'); await b.go(`#/sprint/${n}`, '.spt.rows');
+    for (const x of cuts) { const box = `[data-sc$=":task"][data-was="${x}"]`; await b.click(box); await heldBy(a, box);
+      for (const width of [1000, 1360]) { await a.setViewportSize({width, height: 960}); await a.waitForTimeout(150);
+        /* A corner may touch the tip of a letter, and no more. */
+        eq(await a.evaluate(sel => { const p = document.querySelector('.lvp').getBoundingClientRect(), r = document.createRange(); r.selectNodeContents(document.querySelector(sel).closest('.cw').querySelector('.nmirror'));
+          return [...r.getClientRects()].map(t => [Math.min(t.right, p.right) - Math.max(t.left, p.left), Math.min(t.bottom, p.bottom) - Math.max(t.top, p.top)]).filter(([w, h]) => w > 2 && h > 9).map(z => z.map(Math.round)); }, box), [], `words under the badge at ${width}: ${x}`); } }
+  });
+});
+c('LV17', 'five people online: on every page they stand clear of what is there, and nothing moves when they come', async (a, extra) => {
+  const at = page => page.$eval('#view h1', e => Math.round(e.getBoundingClientRect().top)), pages = ['#/home', '#/plan', `#/project/${P().search}`, `#/sprint/${IDS.next_sprint}`, '#/wins', '#/review'], alone = {};
+  const sizes = [1000, 1200, 1360, 1600]; for (const w of sizes) { await a.setViewportSize({width: w, height: 900}); for (const h of pages) { await a.go(h); alone[w + h] = await at(a); } }
+  for (let i = 0; i < 5; i++) await (await extra()).go(i < 2 ? '#/home' : '#/plan');
+  for (const w of sizes) { await a.setViewportSize({width: w, height: 900}); for (const h of pages) {
+    await a.go(h); await until(async () => (await a.$$('#online .lvu')).length === 5, 'not all five'); eq(await at(a), alone[w + h], `${h} moved at ${w}`);
+    eq(await a.evaluate(() => { const b = document.querySelector('#online').getBoundingClientRect(), over = r => r.width && r.height && r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top, found = [];
+      for (const e of document.querySelectorAll('#view button, #view a, #view input, #view textarea')) if (over(e.getBoundingClientRect())) found.push(e.className || e.tagName);
+      const walk = document.createTreeWalker(document.querySelector('#view'), 4), r = document.createRange(); while (walk.nextNode()) if (walk.currentNode.data.trim()) { r.selectNodeContents(walk.currentNode); if ([...r.getClientRects()].some(over)) found.push(walk.currentNode.data.trim().slice(0, 30)); }
+      if (b.right > innerWidth) found.push('off the page'); return found; }), [], `covers something on ${h} at ${w}`); } }
+}, {late: true});
 c('LV11', 'signed out is told once: one refusal, no second knock', async page => {
   let knocks = 0; await page.routeWebSocket(/\/ws(\?|$)/, ws => { knocks++; ws.close({code: 1008}); });
   await page.route('**/auth/signin*', r => r.fulfill({contentType: 'text/html', body: '<h1>Sign in</h1>'}));
@@ -1754,7 +1779,7 @@ c('LV16', 'a page whose network dropped takes its own box back, and typing goes 
   const N = 'textarea.notes', first = 'one two ', all = 'one two three four';
   await page.go(`#/project/${P().search}`); await page.fill(N, ''); await page.click('.crumb'); await page.waitForTimeout(400); await page.click(N); await page.keyboard.type(first); await page.waitForTimeout(300);
   await mine.close({code: 1011}); await page.waitForSelector('.lvdown:visible'); await until(async () => !(await page.$('.lvdown')), 'did not come back', 12000); await page.waitForTimeout(500);
-  await page.keyboard.type(all.slice(first.length)); eq([await page.inputValue(N), await page.$eval(N, e => e.readOnly)], [all, false], 'locked out of its own box'); ok(await page.$eval('#lvstrip', e => e.hidden), 'drawn as somebody else');
+  await page.keyboard.type(all.slice(first.length)); eq([await page.inputValue(N), await page.$eval(N, e => e.readOnly)], [all, false], 'locked out of its own box'); ok(await page.$eval('#online', e => e.hidden), 'drawn as somebody else');
   await page.click('.crumb'); await until(async () => (await proj(P().search)).project.notes === all, 'not saved');
 });
 

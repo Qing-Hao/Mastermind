@@ -11,6 +11,8 @@
 <body>
 <div class="app">
   <aside class="side" id="side" aria-label="Main"></aside>
+  <!-- Who else is here. Outside #view, so a redraw of the page never takes it away. -->
+  <div class="online" id="online" role="group" aria-label="Also here" hidden></div>
   <main id="view" tabindex="-1"><div class="page"><p class="lede">Loading…</p></div></main>
 </div>
 <div id="layer"></div>

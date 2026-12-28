@@ -43,6 +43,10 @@
         {
           "title": "See each other, live",
           "text": "In the new view, you see who else is here and which box they are in. A box somebody is typing in is held until they leave it, or until you press Take after half a minute of silence. Everybody's changes appear as they happen, even while you are typing."
+        },
+        {
+          "title": "Who is online is back at the top right",
+          "text": "In the new view, everybody who is here is at the top right of every page, as in the classic one: in full colour on the page you are on, pale when they are elsewhere. Point at one for the name, press to go to where they are."
         }
       ]
     },
