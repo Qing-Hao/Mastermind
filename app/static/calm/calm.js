@@ -2489,6 +2489,56 @@ async function asText(path, title, sub) {
     try { const was = f.text, r = await api(path, {method: 'PUT', body: {text: box.value, mtime: f.mtime}}); close(); toast('Saved.', () => api(path, {method: 'PUT', body: {text: was, mtime: r.mtime}})); refresh(); }
     catch (x) { if (x.status === 409) { err.textContent = 'Somebody changed the file while you had it open, so nothing was saved. Copy what you need from here, then read it again.'; again.hidden = false; } else err.textContent = x.message; } };
 }
+/* ---------- earlier versions, in words (amendment 25) ----------
+ * One entry is what its saves changed: the copy taken before them against the
+ * next one. It names who saved, never who wrote which cell. */
+const histTime = at => { const w = new Date(at); return `${String(w.getHours()).padStart(2, '0')}:${String(w.getMinutes()).padStart(2, '0')}`; };
+const histDay = at => { const w = new Date(at), t = when(at); return /ago$/.test(t) ? fmtY(new Date(w.getFullYear(), w.getMonth(), w.getDate())) : t[0].toUpperCase() + t.slice(1); };
+const histWho = a => { const n = a.map(x => x || 'Somebody'); return n.length < 3 ? n.join(' and ') : `${n[0]}, ${n[1]} and ${plural(n.length - 2, 'other')}`; };
+function histSays(v) {
+  if (!v.snapshot || !v.counts) return 'The copy is no longer kept';
+  const c = v.counts, tasks = [[c.changed, 'changed'], [c.added, 'added'], [c.removed, 'removed']].filter(x => x[0]).map(([k, w], i) => i ? `${k} ${w}` : `${plural(k, 'task')} ${w}`);
+  return [...tasks, ...(c.other ? [tasks.length ? 'and more in the file' : 'Something besides the tasks'] : [])].join(', ') || 'Nothing that shows';
+}
+const histCell = v => esc(inLines(v).replace(/\[#([DMP]-\d+)\]/g, '$1')) || '<i>empty</i>';
+const histMove = (k, was, now) => `<div class="hc"><span>${esc(k)}</span><span>${was || now ? `<del>${histCell(was)}</del><b aria-hidden="true">→</b><ins>${histCell(now)}</ins>` : ''}</span></div>`;
+const histWord = {added: 'Added', removed: 'Removed'};
+function histRow(x, i) {
+  const back = x.back, said = x.cells.filter(c => c.was || c.now), gone = x.kind !== 'changed';
+  const body = gone ? `<div class="hc"><span class="tag ${x.kind === 'added' ? 'ok' : 'late'}">${histWord[x.kind]}</span><span class="muted">${said.slice(1).map(c => histCell(c.now || c.was)).filter(v => !/^high \/ medium/i.test(v)).join(' · ')}</span></div>` : said.map(c => histMove(c.column.replace(/\*/g, ''), c.was, c.now)).join('');
+  /* Changed again since: said before it is written over. */
+  const moved = back && back.can && back.now ? x.cells.filter(c => back.now[c.c] !== c.now) : [];
+  return `<div class="hx"><div class="hn"><b>${esc(x.name) || 'Unnamed task'}</b>${x.task ? '' : `<span class="muted">${esc(sectionName(x.section))}</span>`}${back && back.can ? `<button type="button" class="linkb" data-hback="${i}">${x.kind === 'removed' ? 'Put this task back' : 'Put these back'}</button>` : ''}</div>${body}
+    ${moved.map(c => `<p class="hnote">${esc(c.column)} was changed again since: it reads “${histCell(back.now[c.c])}” now.</p>`).join('')}${back && !back.can ? `<p class="hnote">${esc(back.why)}</p>` : ''}</div>`;
+}
+async function historyDlg() {
+  const n = S.spage.number, path = `/api/sprints/${n}/history`; let list;
+  try { list = (await api(path + '?words=true')).versions; } catch (e) { return fail(e); }
+  const day = v => histDay(v.at), kept = list.filter(v => v.snapshot && v.counts);
+  $('#layer').innerHTML = `<div class="veil" data-close></div><div class="rdlg hist" role="dialog" aria-modal="true" aria-label="Earlier versions of Sprint ${n}"><button type="button" class="x" data-close aria-label="Close">${ic('x', 18)}</button>
+    <h2>Earlier versions of Sprint ${n}</h2><p class="sub">Who saved and what changed, newest first. Nothing changes until you put something back.</p>
+    ${list.length ? `<div class="hcols"><div class="hl" role="group" aria-label="Versions">${list.map((v, i) => `${i && day(list[i - 1]) === day(v) ? '' : `<p>${esc(day(v))}</p>`}<button type="button" data-hv="${i}" ${v.snapshot && v.counts ? '' : 'disabled'}><b>${esc(histWho(v.authors))}</b><span class="t">${histTime(v.at)}</span><small>${esc(histSays(v))}</small></button>`).join('')}</div><div class="hr" id="histbody" aria-live="polite"></div></div>` : '<p class="muted" style="margin-top:16px">No save recorded yet. The next one starts it.</p>'}
+    <div class="foot"><span class="err" id="ferr" role="alert"></span><button type="button" class="ghost" data-close>Close</button><button type="button" class="btn soft" id="histall" hidden>Put the whole sprint back to before this</button></div></div>`;
+  let read = null, cur = null, asked = 0, sure = false; const body = $('#histbody'), all = $('#histall'), err = $('#ferr');
+  const open = async v => {
+    const seq = ++asked; let r; try { r = await api(`${path}/${v.snapshot}`); } catch (e) { if (seq === asked) body.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+    if (seq !== asked) return; read = r; cur = v; sure = false; err.textContent = ''; all.hidden = false; all.textContent = 'Put the whole sprint back to before this';
+    $$('#layer [data-hv]').forEach(b => b.setAttribute('aria-pressed', list[+b.dataset.hv] === v));
+    const w = r.words, lines = r.change.map(l => l.kind === 'skip' ? `<span class="sk">… ${plural(l.hidden, 'line')} the same</span>` : `<span class="${l.kind}">${l.kind === 'add' ? '+' : l.kind === 'drop' ? '−' : ' '} ${esc(l.text) || ' '}</span>`).join('');
+    body.innerHTML = `<p class="muted">${esc(histWho(v.authors))}, ${esc(when(v.at))} at ${histTime(v.at)}${v.saves > 1 ? ` · ${v.saves} saves` : ''}</p>${w.rows.map((x, i) => histRow(x, i)).join('')}${w.answers.map(a => `<div class="hx"><div class="hn"><b>${esc(a.label)}</b></div>${histMove('', a.was, a.now)}</div>`).join('')}
+      ${w.other ? '<p class="hnote top">Something else in the file changed too: its lines are below.</p>' : ''}${!w.rows.length && !w.answers.length && !w.other ? '<p class="muted">These saves left the file as it was.</p>' : ''}<details class="hraw"><summary>Show the file’s own lines</summary><div>${lines}</div></details>`;
+    body.scrollTop = 0;
+    body.querySelectorAll('[data-hback]').forEach(b => b.onclick = async () => { const x = w.rows[+b.dataset.hback]; b.disabled = true;
+      try { await api(`${path}/${v.snapshot}/row`, {method: 'POST', body: {table: x.table, row: x.row, columns: x.back.columns, expect: x.back.now}}); close(); toast(`“${x.name}” is as it was before ${histTime(v.first_at)}. The history can undo this too.`); refresh(); }
+      catch (e) { if (e.status === 409) { await open(v); err.textContent = 'That task changed while you were reading, so nothing was put back. It is read again now.'; } else { b.disabled = false; err.textContent = e.message; } } });
+  };
+  /* The whole file takes everybody's later work with it, so it says so and asks once more. */
+  all.onclick = async () => { const later = list.indexOf(cur);
+    if (!sure) { sure = true; err.textContent = later ? `This also drops ${plural(later, 'later version')} of everybody's work. Press again to do it.` : 'Press again to put the whole file back.'; all.textContent = 'Yes, put it back'; return; }
+    all.disabled = true; try { await api(`/api/sprints/${n}/restore`, {method: 'POST', body: {name: cur.snapshot, mtime: read.mtime}}); close(); toast(`Sprint ${n} is as it was before ${histTime(cur.first_at)}. The history can undo this too.`); refresh(); } catch (e) { err.textContent = e.message; all.disabled = false; if (e.status === 409) { const v = cur; await open(v); err.textContent = 'The sprint changed while you were reading. Nothing was put back.'; } } };
+  $$('#layer [data-hv]').forEach(b => b.onclick = () => open(list[+b.dataset.hv]));
+  if (kept[0]) open(kept[0]); $('#layer [data-hv]:not([disabled])')?.focus();
+}
 function sprintMenu(btn) {
   menu(btn, [['Edit the file as text…', 'srtext'], ['Edit the template…', 'srtemplate']]);
 }
@@ -2501,6 +2551,7 @@ function sprintView() {
     <div class="sphead"><div><h1 class="title"><button type="button" class="sppick" data-act="sppick" data-k="sppick" aria-haspopup="listbox" aria-label="Sprint ${P.number}, choose another sprint">Sprint ${P.number}${ic('chev', 24, 2.2)}</button></h1><p class="dates">${esc(spDates(P))}</p></div>
       <div class="sptools">
         <a class="ghost" href="/#/sprint/${P.number}" data-k="speditor" data-tip="The whole file, as markdown, in the classic Sprint tab">Open in editor ↗</a>
+        <button type="button" class="ghost" data-act="srhist" data-k="srhist" data-tip="Who changed what in this sprint, and a way back">History</button>
         <button type="button" class="ghost" data-act="srmenu" data-k="srmenu" aria-haspopup="menu" aria-label="More for this sprint">${ic('more', 18)}</button>
         <button type="button" class="btn" data-act="srnew" data-k="srnew">${ic('plus', 16, 2)}New sprint</button></div></div>
     <div class="seg spmode" role="group" aria-label="Mode"><button type="button" data-smode="planning" aria-pressed="${mode === 'planning'}">Planning</button><button type="button" data-smode="during" aria-pressed="${mode === 'during'}">During the sprint</button></div>
@@ -2877,7 +2928,7 @@ const ACT = {
   search, mode: () => { st.mode = st.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mm-calm-mode', st.mode); } catch (e) {} render(true); },
   settings: () => settingsSheet(), newproj: () => newProject(), newlive: () => newProject('active', {inUse: true}), ptab: b => { setTab(b.dataset.to); render(true); }, pickme: b => pickMe(b),
   sradd: b => openNewRow(+b.dataset.block), srforget: b => { st.unsaved.splice(+b.dataset.i, 1); render(true); },
-  srretry: b => { const [g] = st.unsaved.splice(+b.dataset.i, 1); if (g) { putRow(+b.dataset.block, g.text); render(true); } }, srnewto: b => newRowTo(b.dataset.to), srdate: b => dayPick(b), srmenu: b => sprintMenu(b), closing: b => { st.closing[b.dataset.h] = b.getAttribute('aria-expanded') !== 'true'; render(true); }, capadd: b => addPersonRow(b), caprm: b => dropPersonRow(b),
+  srretry: b => { const [g] = st.unsaved.splice(+b.dataset.i, 1); if (g) { putRow(+b.dataset.block, g.text); render(true); } }, srnewto: b => newRowTo(b.dataset.to), srdate: b => dayPick(b), srmenu: b => sprintMenu(b), srhist: () => historyDlg(), closing: b => { st.closing[b.dataset.h] = b.getAttribute('aria-expanded') !== 'true'; render(true); }, capadd: b => addPersonRow(b), caprm: b => dropPersonRow(b),
   srtext: () => asText(`/api/sprints/${S.spage.number}`, `Sprint ${S.spage.number} as text`, 'The whole file, as it is kept. The first line carries the dates.'), srtemplate: () => asText('/api/template', 'The sprint template', 'What the next new sprint starts from. Sprints that exist already are not changed.'),
   gridadd: async b => { const block = +b.dataset.block, t = S.spage.closing.flatMap(g => g.items).find(z => z.block === block && z.kind === 'table'), said = t.rows.reduce((a, r, i) => r.some(c => c.trim()) ? i : a, -1);
     if (said === t.rows.length - 1) { try { await reshape(S.spage.number, block, (rows, width) => [...rows, Array(width).fill('')]); await load(); } catch (e) { return fail(e); } }

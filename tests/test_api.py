@@ -8612,3 +8612,114 @@ def test_the_capacity_table_says_where_each_cell_is(client, sprints):
     assert first["block"] == table["block"]
     assert [table["head"][first[key]] for key in ("person_at", "available_at", "leave_at", "notes_at")] == [
         "Person", "Available Days", "Leave / Holiday", "Notes"]
+
+
+# --- history in words (amendment 25) ------------------------------------------------
+
+
+def saved_by(monkeypatch, who):
+    monkeypatch.setattr(main, "SPRINT_COALESCE_SECONDS", 0)
+    monkeypatch.setattr(main, "signed_in_name", lambda request: who)
+
+
+def sprint_text(client, number):
+    return client.get(f"/api/sprints/{number}").json()
+
+
+def change_file(client, number, *swaps):
+    found = sprint_text(client, number)
+    text = found["text"]
+    for old, new in swaps:
+        assert old in text, old
+        text = text.replace(old, new, 1)
+    assert client.put(f"/api/sprints/{number}", json={"text": text, "mtime": found["mtime"]}).status_code == 200
+
+
+def newest(client, number):
+    one = client.get(f"/api/sprints/{number}/history", params={"words": True}).json()["versions"][0]
+    return one, client.get(f"/api/sprints/{number}/history/{one['snapshot']}").json()
+
+
+@pytest.fixture
+def three_tasks(client, sprints, monkeypatch):
+    saved_by(monkeypatch, "sam")
+    number = start_sprint(client)["number"]
+    write_rows(client, number, ["| Backfill | @sam | | 3 | HIGH | Development | | |",
+                                "| Verify | @riley | | 2 | LOW | Not Started | | |",
+                                "| Report | @avery | | 1 | LOW | Not Started | | |"])
+    return number
+
+
+def test_history_says_what_changed_in_words(client, three_tasks):
+    change_file(client, three_tasks, ("| Development", "| Blocked"), ("| Report", "| Write the report"),
+                ("**Sprint Goal:**", "**Sprint Goal:** Ship"), ("| Work | Reason | New Plan |\n|---|---|---|\n|  |  |  |", "| Work | Reason | New Plan |\n|---|---|---|\n| One | Late |  |"),
+                ("Work that directly", "Work which directly"))
+    version, read = newest(client, three_tasks)
+    assert version["counts"] == {"added": 0, "removed": 0, "changed": 2, "other": 3}
+    words = read["words"]
+    assert [(one["kind"], one["name"], [(cell["column"], cell["was"], cell["now"]) for cell in one["cells"]])
+            for one in words["rows"] if one["task"]] == [
+        ("changed", "Backfill", [("Status", "Development", "Blocked")]),
+        ("changed", "Write the report", [("Task", "Report", "Write the report")])]
+    assert words["answers"] == [{"label": "Sprint Goal", "was": "", "now": "Ship"}]
+    assert words["other"] is True
+
+
+def put_task_back(client, number, name, change):
+    return client.post(f"/api/sprints/{number}/history/{name}/row", json={
+        "table": change["table"], "row": change["row"], "columns": change["back"]["columns"],
+        "expect": change["back"]["now"]})
+
+
+def test_one_task_is_put_back_and_everybody_elses_work_stays(client, three_tasks, monkeypatch):
+    change_file(client, three_tasks, ("| 3 | HIGH", "| 8 | LOW"))
+    version, _ = newest(client, three_tasks)
+    # Later, somebody else moves the row, changes another cell of it, and works on another task.
+    saved_by(monkeypatch, "riley")
+    change_file(client, three_tasks, ("| Backfill", "| First | @jo | | 1 | LOW | Done | | |\n| Backfill"),
+                ("| Development", "| Testing"), ("| Report", "| Report it"))
+    read = client.get(f"/api/sprints/{three_tasks}/history/{version['snapshot']}").json()
+    change, = read["words"]["rows"]
+    assert change["back"]["can"]
+    assert put_task_back(client, three_tasks, version["snapshot"], change).status_code == 200
+    now = {row["task"]: (row["sp_raw"], row["priority"], row["status"])
+           for row in client.get(f"/api/sprints/{three_tasks}/page").json()["rows"]}
+    assert now == {"Backfill": ("3", "HIGH", "Testing"), "First": ("1", "LOW", "Done"),
+                   "Verify": ("2", "LOW", "Not Started"), "Report it": ("1", "LOW", "Not Started")}
+    latest = client.get(f"/api/sprints/{three_tasks}/history").json()["versions"][0]
+    assert (latest["authors"], latest["summary"]) == (["riley"], "put back “Backfill”")
+    # Said twice, the second changes nothing: the row no longer reads as it did.
+    assert put_task_back(client, three_tasks, version["snapshot"], change).status_code == 409
+
+
+def test_a_removed_task_goes_back_in_and_is_not_offered_once_it_is_there(client, three_tasks):
+    found = sprint_text(client, three_tasks)
+    line = next(one for one in found["text"].splitlines() if one.startswith("| Verify"))
+    change_file(client, three_tasks, (line + "\n", ""))
+    version, read = newest(client, three_tasks)
+    change, = read["words"]["rows"]
+    assert (change["kind"], change["name"], change["back"]) == ("removed", "Verify", {"can": True, "columns": [], "now": None})
+    assert put_task_back(client, three_tasks, version["snapshot"], change).status_code == 200
+    row = next(one for one in client.get(f"/api/sprints/{three_tasks}/page").json()["rows"] if one["task"] == "Verify")
+    assert (row["pic"], row["sp_raw"], row["status"]) == ("@riley", "2", "Not Started")
+    again = client.get(f"/api/sprints/{three_tasks}/history/{version['snapshot']}").json()["words"]["rows"][0]
+    assert again["back"] == {"can": False, "why": "It is in the sprint now."}
+
+
+def test_a_task_that_cannot_be_told_from_another_is_shown_and_not_offered(client, three_tasks):
+    change_file(client, three_tasks, ("| Report", "| Verify"))
+    change_file(client, three_tasks, ("| Verify | @riley | | 2", "| Verify | @riley | | 5"))
+    version, read = newest(client, three_tasks)
+    assert [one["back"]["can"] for one in read["words"]["rows"] if one["back"]] == [False]
+
+
+def test_the_whole_file_is_not_put_back_over_a_change_nobody_saw(client, three_tasks):
+    change_file(client, three_tasks, ("| Report", "| Report it"))
+    version, read = newest(client, three_tasks)
+    change_file(client, three_tasks, ("| Verify", "| Verify it"))
+    body = {"name": version["snapshot"], "mtime": read["mtime"]}
+    assert client.post(f"/api/sprints/{three_tasks}/restore", json=body).status_code == 409
+    assert "Verify it" in sprint_text(client, three_tasks)["text"]
+    body["mtime"] = sprint_text(client, three_tasks)["mtime"]
+    assert client.post(f"/api/sprints/{three_tasks}/restore", json=body).status_code == 200
+    assert "Verify it" not in sprint_text(client, three_tasks)["text"]

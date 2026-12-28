@@ -59,7 +59,10 @@ from app.validation import (
     completion_fraction,
     deliverable_progress,
     find_dependency_cycle,
+    blank_row,
     came_up,
+    put_back,
+    table_changes,
     is_capacity,
     SPRINT_GOAL_LABEL,
     sprint_labels,
@@ -1295,6 +1298,18 @@ class SprintRestore(BaseModel):
     # The name of one of this file's own kept copies. Checked against the listing
     # rather than joined onto a directory -- see `found_snapshot`.
     name: str
+    # The file this page was looking at, when it says so: one that moved on since
+    # is a 409 rather than somebody's work put aside unseen.
+    mtime: float | None = None
+
+
+class RowRestore(BaseModel):
+    # One task as an older copy has it: which table and row *of that copy*, the
+    # columns to put back, and what its row says now (None: it is not there).
+    table: int
+    row: int
+    columns: list[int] = []
+    expect: list[str] | None = None
 
 
 class SprintMarks(BaseModel):
@@ -5560,13 +5575,124 @@ def grouped_saves(rows):
     return list(versions.values())
 
 
+# What an older copy says, in words (amendment 25). A copy is parsed when somebody
+# opens it and for nothing else.
+
+
+def history_tables(text):
+    """Every table of a file as rows `match_rows` can tell apart. Empty rows and the Total stay out."""
+    tables = []
+    for one in sprint_page_tables(text):
+        positions = task_positions(one["head"])
+        task = positions["pic"] >= 0
+        width = len(one["head"])
+        rows = []
+        for at, row in enumerate(one["rows"]):
+            cells = [cell.strip() for cell in [*row, *[""] * (width - len(row))][:width]]
+            if at == one["total"] or (blank_row(row, positions) if task else not any(cells)):
+                continue
+            name = one["labels"][at] if task else next((cell for cell in cells if cell), "")
+            who = (cells[positions["pic"]], cells[positions["sp"]] if positions["sp"] >= 0 else "") if task else None
+            rows.append({"at": at, "cells": cells, "name": without_refs(name),
+                         "refs": [*one["refs"][at], *filter(None, [one["project_refs"].get(at)])] if task else [],
+                         "who": who if who and any(who) else None})
+        tables.append({"block": one["block"], "section": one["section"], "head": one["head"],
+                       "head_raw": one["head_raw"], "task": task, "rows": rows})
+    return tables
+
+
+def same_table(wanted, tables):
+    """The table of `tables` that is `wanted`: its heading and its columns, or its columns alone."""
+    alike = [one for one in tables if one["head"] == wanted["head"]]
+    under = [one for one in alike if one["section"] == wanted["section"]]
+    found = under or alike
+    return found[0] if len(found) == 1 else None
+
+
+def rest_of_file(text):
+    """What a file says outside its tables and its answers: enough to say that it changed."""
+    blocks = split_blocks(text)
+    answered = {at for group in label_groups(blocks) for item in group["items"] if item["kind"] == "label"
+                for at in range(item["block"], item["last"] + 1)}
+    return [block["raw"] for at, block in enumerate(blocks)
+            if block["type"] != "table" and at not in answered]
+
+
+def changes_between(was, after):
+    """What a file's saves changed, as tasks, table rows and answers rather than lines."""
+    old, new = history_tables(was), history_tables(after)
+    found = []
+    for index, table in enumerate(old):
+        other = same_table(table, new)
+        for change in table_changes(table, other or {"rows": []}):
+            found.append({**change, "table": index if change["row"] is not None else None,
+                          "section": table["section"], "task": table["task"],
+                          "cells": [{"c": c, "column": table["head_raw"][c], "was": a, "now": b}
+                                    for c, a, b in change["cells"]]})
+    for table in new:
+        if same_table(table, old) is None:
+            found += [{**change, "table": None, "section": table["section"], "task": table["task"],
+                       "cells": [{"c": c, "column": table["head_raw"][c], "was": a, "now": b}
+                                 for c, a, b in change["cells"]]}
+                      for change in table_changes({"rows": []}, table)]
+
+    def answers(text):
+        return {(group["heading"], item["label"], item["nth"]): item["value"]
+                for group in label_groups(split_blocks(text)) for item in group["items"]
+                if item["kind"] == "label"}
+
+    before, now = answers(was), answers(after)
+    said = [{"label": key[1], "was": before.get(key, ""), "now": now.get(key, "")}
+            for key in [*before, *[key for key in now if key not in before]]
+            if before.get(key, "") != now.get(key, "")]
+    return {"rows": found, "answers": said, "other": rest_of_file(was) != rest_of_file(after)}
+
+
+def change_counts(words):
+    """How many tasks came, went and changed, for one line in a list."""
+    tasks = [one for one in words["rows"] if one["task"]]
+    return {**{kind: sum(1 for one in tasks if one["kind"] == kind) for kind in ("added", "removed", "changed")},
+            "other": len(words["answers"]) + sum(1 for one in words["rows"] if not one["task"]) + bool(words["other"])}
+
+
 @app.get("/api/sprints/{number}/history")
-def read_sprint_history(number: int):
-    """This file's earlier versions, newest first, with who made each and when."""
+def read_sprint_history(number: int, words: bool = False):
+    """This file's earlier versions, newest first, with who made each and when.
+
+    `words` adds how many tasks each one's saves added, removed and changed.
+    """
     path = found_sprint(number)
     rows = db.list_sprint_edits(os.path.basename(path))
-    return {"number": number, "file": os.path.basename(path),
-            "versions": grouped_saves(rows)}
+    versions = grouped_saves(rows)
+    if words:
+        kept = snapshots_of(os.path.dirname(path), path)
+        texts = {name: read_sprint_file(found_snapshot(path, name)) for name in kept}
+        after = dict(zip(kept, [*(texts[name] for name in kept[1:]), read_sprint_file(path)]))
+        for one in versions:
+            name = one["snapshot"]
+            one["counts"] = change_counts(changes_between(texts[name], after[name])) if name in texts else None
+    return {"number": number, "file": os.path.basename(path), "versions": versions}
+
+
+def way_back(change, was_tables, now_tables):
+    """What putting one task back would do now, or why it is not offered."""
+    if not change["task"] or change["table"] is None:
+        return None
+    table = was_tables[change["table"]]
+    now = same_table(table, now_tables)
+    if now is None:
+        return {"can": False, "why": "Its table is not in the file any more."}
+    place, how = put_back(table, now, change["row"])
+    if how == "unsure":
+        return {"can": False, "why": "It cannot be told for certain which task this is now."}
+    columns = [cell["c"] for cell in change["cells"]]
+    if place is None:
+        return {"can": True, "columns": [], "now": None}
+    cells = now["rows"][place]["cells"]
+    if all(cells[cell["c"]] == cell["was"] for cell in change["cells"]):
+        return {"can": False, "why": "It reads like that now." if change["kind"] == "changed"
+                else "It is in the sprint now."}
+    return {"can": True, "columns": columns, "now": cells}
 
 
 def next_snapshot(path, name):
@@ -5619,7 +5745,66 @@ def read_sprint_snapshot(number: int, name: str):
     return {"number": number, "name": name, "text": was,
             "diff": rows, "tally": diff_tally(rows),
             "change": change, "change_tally": diff_tally(change),
+            "words": history_words(was, after, now), "mtime": os.path.getmtime(path),
             "next": after_name}
+
+
+def history_words(was, after, now):
+    """`changes_between` with, on each task, whether it can be put back into the file now."""
+    words = changes_between(was, after)
+    was_tables, now_tables = history_tables(was), history_tables(now)
+    for change in words["rows"]:
+        change["back"] = way_back(change, was_tables, now_tables)
+    return words
+
+
+@app.post("/api/sprints/{number}/history/{name}/row")
+def restore_sprint_row(request: Request, number: int, name: str, body: RowRestore):
+    """Put one task back as an older copy has it. A save like any other (amendment 25).
+
+    Found by its words and its links, and refused if its row no longer reads as
+    the page said it did. The file is copied aside first, so this can be undone
+    from the same list.
+    """
+    path = found_sprint(number)
+    was_tables = history_tables(read_sprint_file(found_snapshot(path, name)))
+    text = read_sprint_file(path)
+    if not 0 <= body.table < len(was_tables):
+        raise HTTPException(status_code=404, detail="No such task in that copy.")
+    table = was_tables[body.table]
+    row = next((one for one in table["rows"] if one["at"] == body.row), None)
+    now = same_table(table, history_tables(text))
+    if row is None or now is None or not table["task"]:
+        raise HTTPException(status_code=404, detail="No such task in that copy.")
+    place, how = put_back(table, now, body.row)
+    reads = now["rows"][place]["cells"] if place is not None else None
+    if how == "unsure" or reads != body.expect:
+        raise splice_conflict(path, text, "That task changed since this was read. Nothing was put back.")
+    blocks = split_blocks(text)
+    grid = blocks[now["block"]]["table"]
+    rows = [list(one) for one in grid["rows"]]
+    width = len(grid["head"])
+    if place is not None:
+        target = [*rows[now["rows"][place]["at"]], *[""] * width][:width]
+        for column in body.columns:
+            if 0 <= column < width:
+                target[column] = row["cells"][column]
+        rows[now["rows"][place]["at"]] = target
+    else:
+        positions = task_positions(now["head"])
+        spot = next_row(rows, positions)
+        rows[spot["row"]:spot["row"] + spot["blank"]] = [row["cells"]]
+    written, _ = splice_blocks(text, now["block"], [blocks[now["block"]]["raw"]], [
+        {"raw": serialise_table({**grid, "rows": rows}), "gap": blocks[now["block"]]["gap"]}])
+    author = signed_in_name(request)
+    snapshot = snapshot_sprint_file(path, author, force=True)
+    if read_sprint_file(path) != text:
+        raise splice_conflict(path, read_sprint_file(path), "That file changed just now. Nothing was put back.")
+    write_sprint_file(path, written)
+    db.log_sprint_edit(os.path.basename(path), author, f"put back “{row['name']}”", snapshot)
+    mtime = os.path.getmtime(path)
+    announce_sprint(number, mtime)
+    return {"mtime": mtime}
 
 
 @app.post("/api/sprints/{number}/restore")
@@ -5633,6 +5818,9 @@ def restore_sprint(request: Request, number: int, body: SprintRestore):
     """
     path = found_sprint(number)
     text = read_sprint_file(found_snapshot(path, body.name))
+    if body.mtime is not None and body.mtime != os.path.getmtime(path):
+        raise splice_conflict(path, read_sprint_file(path),
+                              "The file changed since this was read. Nothing was put back.")
     author = signed_in_name(request)
     snapshot = snapshot_sprint_file(path, author, force=True)
     write_sprint_file(path, text)
