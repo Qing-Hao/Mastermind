@@ -3381,6 +3381,90 @@ def sprint_capacity(tables, rows):
     return found
 
 
+def match_rows(old, new):
+    """Which row of `new` each row of `old` is: `{old index: (new index, how)}`.
+
+    Rows carry `cells`, `name` and `refs`. **By what they say, never by where they
+    stand** (amendment 25): the same row, then the only one of its name, then the
+    only one with its links, and last a lone row left on each side with the same
+    PIC and SP, which is a rename. `how` is `same`, `name`, `link` or `guess`; a
+    row that could be two is in neither, and nothing is put back on a guess.
+    """
+    pairs, left, right = {}, list(range(len(old))), list(range(len(new)))
+
+    def pair(i, j, how):
+        pairs[i] = (j, how)
+        left.remove(i)
+        right.remove(j)
+
+    for i in list(left):
+        j = next((j for j in right if new[j]["cells"] == old[i]["cells"]), None)
+        if j is not None:
+            pair(i, j, "same")
+    for how, key in (("name", lambda row: row["name"].strip().lower()),
+                     ("link", lambda row: tuple(row["refs"]))):
+        # Unique in the whole of each side: a name used twice names neither.
+        def only(rows, wanted):
+            return [at for at, row in enumerate(rows) if key(row) == wanted]
+        for i in list(left):
+            wanted = key(old[i])
+            there = only(new, wanted) if wanted else []
+            if len(there) == 1 and there[0] in right and len(only(old, wanted)) == 1:
+                pair(i, there[0], how)
+    if len(left) == 1 and len(right) == 1:
+        one, other = old[left[0]], new[right[0]]
+        if one.get("who") and one.get("who") == other.get("who"):
+            pair(left[0], right[0], "guess")
+    return pairs
+
+
+def table_changes(old, new):
+    """What came, went and changed between two readings of one table, in reading order.
+
+    Each is `{"kind", "name", "row", "cells"}`: `row` is its place in `old` for a
+    changed or removed one, and `cells` are `[column, was, now]` for each cell
+    that moved.
+    """
+    pairs = match_rows(old["rows"], new["rows"])
+    found = []
+    for i, row in enumerate(old["rows"]):
+        if i not in pairs:
+            found.append({"kind": "removed", "name": row["name"], "row": row["at"],
+                          "cells": [[c, text, ""] for c, text in enumerate(row["cells"]) if text]})
+            continue
+        now = new["rows"][pairs[i][0]]
+        moved = [[c, was, text] for c, (was, text) in enumerate(zip(row["cells"], now["cells"])) if was != text]
+        if moved:
+            found.append({"kind": "changed", "name": now["name"], "row": row["at"], "cells": moved})
+    taken = {j for j, _ in pairs.values()}
+    found += [{"kind": "added", "name": row["name"], "row": None,
+               "cells": [[c, "", text] for c, text in enumerate(row["cells"]) if text]}
+              for j, row in enumerate(new["rows"]) if j not in taken]
+    return found
+
+
+def put_back(old, now, at):
+    """What putting row `at` of an older table back into the table `now` means.
+
+    `(place in now, how)`: a place to write over, or `(None, "gone")` when the row
+    is nowhere there and can go in as a new one, or `(None, "unsure")` when it
+    might still be there under other words.
+    """
+    index = next((i for i, row in enumerate(old["rows"]) if row["at"] == at), None)
+    if index is None:
+        return None, "unsure"
+    pairs = match_rows(old["rows"], now["rows"])
+    if index in pairs:
+        place, how = pairs[index]
+        return (None, "unsure") if how == "guess" else (place, how)
+    row, taken = old["rows"][index], {j for j, _ in pairs.values()}
+    alike = any((other["name"].strip().lower() == row["name"].strip().lower() and row["name"].strip())
+                or (row["refs"] and other["refs"] == row["refs"])
+                for j, other in enumerate(now["rows"]) if j not in taken)
+    twice = sum(1 for other in old["rows"] if other["cells"] == row["cells"]) > 1
+    return None, "unsure" if alike or twice or not row["name"].strip() else "gone"
+
+
 def sprint_labels(groups, work_blocks, capacity_blocks):
     """The labels the Sprint page asks for: the goal's own, and what closes the file.
 

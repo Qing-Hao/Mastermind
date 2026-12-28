@@ -1152,6 +1152,22 @@ c('SPR32', 'the file and the template as text: saved whole, never over somebody 
     try { await open('srtemplate'); await page.fill('#astextbox', tpl.text + '\nOne more line.\n'); await page.click('#astext [type=submit]'); await until(async () => /One more line/.test((await GET('/api/template')).text), 'template'); } finally { const now = await GET('/api/template'); await api('PUT', '/api/template', {text: tpl.text, mtime: now.mtime}); }
   });
 }, {allow: [/409/]});
+c('SPR33', 'history in words: a change, a removal and an answer, one task put back without touching the rest, then the whole sprint', async page => {
+  const n = IDS.sprint, cell = async (task, k, text) => { const r = await find(task), P = await spPage(n); await api('PATCH', `/api/sprints/${n}/cells`, {at: r.block, head: P.tables.find(t => t.block === r.block).head, cells: [{r: r.row, c: r[k + '_at'], expect: r[k === 'points' ? 'sp_raw' : k], text}]}); }, find = async t => (await spPage(n)).rows.find(r => r.task === t);
+  await keepFile(n, async () => {
+    /* Each step is a version of its own: a whole-file put back always takes a copy. */
+    const step = async () => { const v = (await GET(`/api/sprints/${n}/history`)).versions.find(x => x.snapshot); const f = await GET(`/api/sprints/${n}`); await api('POST', `/api/sprints/${n}/restore`, {name: v.snapshot}); await api('PUT', `/api/sprints/${n}`, {text: f.text, mtime: (await GET(`/api/sprints/${n}`)).mtime}); };
+    await cell('Golden query set', 'points', '3'); await step(); await cell('Golden query set', 'points', '8'); await cell('Golden query set', 'status', 'Blocked'); await api('PATCH', `/api/sprints/${n}/label`, {heading: '1. Sprint Goal', label: 'Sprint Goal', expect: '', text: 'Ship it'});
+    await page.go(`#/sprint/${n}`, '.spt.rows'); await page.click('[data-act="srhist"]'); await page.waitForSelector('#histbody .hx'); const says = await textOf(page, '#histbody'); ok(/Golden query set/.test(says) && /SP\s*3→8/.test(says) && /Status\s*Not Started→Blocked/.test(says) && /Sprint Goal\s*empty→Ship it/.test(says), says); ok(/1 task changed, and more in the file/.test(await textOf(page, '[data-hv="0"]')), await textOf(page, '[data-hv="0"]'));
+    /* Work done since, on the same task and another, stays. */
+    await cell('Golden query set', 'reviewer', '@riley'); await cell('Backfill job', 'points', '6'); await page.click('[data-hback="0"]'); await until(async () => /nothing was put back/.test(await textOf(page, '#ferr')) || !(await page.$('.hist')), 'nothing happened');
+    if (await page.$('.hist')) { await until(async () => /Backfill job/.test(await textOf(page, '#histbody')), 'not read again'); await page.click('.hx:has-text("Golden query set") [data-hback]'); }
+    await until(async () => { const r = await find('Golden query set'); return r.sp_raw === '3' && r.status === 'Not Started' && r.reviewer !== undefined; }, 'not put back: ' + JSON.stringify(await find('Golden query set'))); eq((await find('Backfill job')).sp_raw, '6', 'another task was changed'); eq((await spPage(n)).goal, 'Ship it', 'the goal went');
+    /* The whole sprint, which asks twice. */
+    await page.click('[data-act="srhist"]'); await page.waitForSelector('#histbody .hx'); const text = (await GET(`/api/sprints/${n}`)).text; await page.click('#histall'); await until(async () => /Press again/.test(await textOf(page, '#ferr')), 'done at one press'); eq((await GET(`/api/sprints/${n}`)).text, text, 'done at one press'); await page.click('#histall'); await until(async () => (await find('Golden query set')).sp_raw === '8', 'the whole file was not put back');
+    for (const width of [820, 1360]) { await page.setViewportSize({width, height: 900}); await page.click('[data-act="srhist"]'); await page.waitForSelector('#histbody .hx'); ok(await page.evaluate(() => { const d = document.querySelector('.hist').getBoundingClientRect(); return d.left >= 0 && d.right <= innerWidth && d.bottom <= innerHeight; }), `the window does not fit at ${width}`); await page.keyboard.press('Escape'); await until(async () => !(await page.$('.hist')), 'Escape'); }
+  });
+}, {allow: [/409/]});
 /* ---------- live projects (amendment 24) ---------- */
 const project1 = async id => (await proj(id)).project, liveOf = async id => (await proj(id)).live;
 c('LP1', 'finished and live in one go: it moves to the Live tab, its plan stays on the page, and Undo takes both back', async page => {
