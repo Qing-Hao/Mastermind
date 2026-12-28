@@ -1036,7 +1036,8 @@ the text above, **the amendment wins** — the code follows the amendments.
     with the cause and sentence. A plain **"Done"** for anything that reached
     `done` before this amendment, with no words asked for.
 
-    **The project list archives by itself.** A project ended more than two
+    **The project list archives by itself.** *(A live project does not: amendment
+    24.)* A project ended more than two
     weeks ago (14 days after `end_on`) moves from "Completed" to "Archive" in
     the project list. It is grouping in a list, not a stage: nothing is
     written, and it opens as before. A project done before this amendment has
@@ -1341,6 +1342,86 @@ the text above, **the amendment wins** — the code follows the amendments.
     judgement stops a feature that is reasonable alone and one too many
     together. If that starts to show, the answer is to say no to a feature,
     not to bring the list back.
+
+24. **A project can be live: people are using it, wherever its plan stands.**
+    *(Added 2026-12-28. Narrows amendment 18's "The project list archives by
+    itself": a live project stays in the list. Narrows "nothing sums across
+    files" (amendments 11, 19, 21) for one readout, the hours of one live
+    project. Adds a third thing a sprint row can name. No non-negotiable is
+    touched, and no write-time refusal is added.)*
+
+    The requester: *"projects that is on live, which is on the operations, it is
+    still projects, i want it to be recorded because during conversation, we
+    might get new info, but there is no place to record it, and it always lie to
+    interrupted work only"*. On small requests: *"sprint row that will link back
+    to the live projects, telling there is this incident"*. On enhancements:
+    *"separate out as another entry, then connecting ... if its not, it still can
+    live on its own"*.
+
+    **What was wrong.** To the app, finishing is the end: two weeks later a
+    project is in Archive, and no sprint row can name it. To the team it is often
+    the start. Questions and incidents then landed in Unplanned Work with no
+    project, and what was learned in a conversation landed nowhere.
+
+    **Live is a switch, and a write** (the footing of promotion and finishing,
+    non-negotiable 5). `project.live_on` is the day it went live.
+
+    - Mark finished asks "Is it live now?". It can also be pressed at any time
+      before, because people do use a thing before the last piece is built.
+    - "No longer in use" sets `project.retired_on`. The project leaves the Live
+      tab and goes the way of any finished one. Nothing it held is removed.
+    - **It is not a stage and not a `kind`.** Where the plan stands, and whether
+      it is finished, read exactly as before. `kind` says what sort of work it
+      is; live says that people use it.
+    - A system that was never planned here can be added straight to Live. With no
+      phase and no checkpoint there is no plan to judge: it reads "Live", stays
+      out of the Plan, and is asked for nothing.
+
+    **The sidebar has two tabs, Plan and Live.** Live is every project that is
+    live and still in use. Plan is every other project, and also a live one whose
+    planned work is not finished: it is in both, on purpose. Ideas, Completed and
+    Archive stay under Plan. Which tab is open is the browser's own memory.
+
+    **A live project has a log**: a day, one line of at most 300 characters, and
+    a link if there is one. It is for what is worth remembering: "Finance runs
+    this on the last day of the month". It does not replace Notes, which is the
+    one page to read first; the log is what was learned, and when.
+
+    **A sprint row can name a live project**, picked on the row's own tag below
+    the deliverables. The file holds `[#P-12]`, the spelling `[#D-42]` already
+    has. The live project's page lists those rows under **What came up**, read
+    from the sprint files each time and never stored: the day, the task, its
+    purpose, the time, who did it and which sprint. It says how many there are and
+    the hours they took, and how many had no time it could read.
+
+    **An enhancement is a project of its own.** It may say which project it
+    enhances (`project.enhances`), or not, and either can change at any time.
+    Each page then names the other. Work with no dates and no checkpoint of its
+    own is a sprint row instead: as a project it would read "Planning" until
+    somebody closed it.
+
+    **The lines:**
+
+    - **Nothing derives from live.** No rule, stage, date or warning reads it.
+      "Delivered" in the year review still means finished, and the AI box is not
+      sent a log line.
+    - **The log is not a tracker.** No status, reply, assignee, due day or
+      reminder, and no "new since you last looked". A request somebody should act
+      on goes into a sprint or the issue tracker.
+    - **Hours are per project, never per person**, and only on that project's page.
+      They are time already spent, looked back on: no plan, forecast, capacity or
+      warning reads them, and no two projects are compared by them. Points are
+      still summed across nothing (non-negotiable 8).
+    - **A row naming a live project is still extra.** The sprint bar compares
+      planned work with the rest, and an incident was not planned.
+    - **An enhancement link is not a dependency.** It moves nothing and warns
+      about nothing. Deleting one project leaves the other as it was.
+    - **No "incident" status.** The row's own Purpose says what it was.
+
+    The log, `live_on`, `retired_on` and `enhances` are planning data and travel
+    in `/api/export`; the code PR claims the version. Changes to them are logged
+    in `item_version` like any other field, so who wrote a log line is a hover,
+    not a column.
 
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
