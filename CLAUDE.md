@@ -129,7 +129,8 @@ numbering, and decisions-first. A new `*_check.js` joins it by existing.
 | `app/ai.py` | The year review's AI suggestions: the digest of the page's figures, the prompt, one OpenAI-compatible call over `httpx` behind an `http_client` seam, an in-memory reuse. The `issues.py` genre. Off without `OPENAI_API_KEY`. |
 | `app/config.py` | Reads `.env` into `os.environ` at import of `app.main`, via `python-dotenv` with `override=False`. Environment beats file; does nothing under pytest, because the real `.env` holds the client secret and often `MASTERMIND_SSO=off`. |
 | `app/main.py` | FastAPI routes. Thin — assembly and HTTP only, no business logic. |
-| `app/static/index.html` | The shell. Deleting an element here is a migration — see Working style. |
+| `app/static/calm/` | **The view the team uses**: `index.html`, `calm.js`, `calm.css`, one file each and no build step. Its test is `scripts/ui_sweep.js`. The rows below it are the classic view. |
+| `app/static/index.html` | The classic view's shell. Deleting an element here is a migration — see Working style. |
 | `app/static/signin.html`, `sso.html` | The gate's own two documents: the sign-in page and the Sign-in configuration page. Separate from the shell **so they work when the shell cannot** — no project, gate never armed, or gate armed and broken. |
 | `app/static/app.js` | Frontend: shell, the views (Project / Portfolio / Map / Sprint / Issues, and the hidden Year review), all charts. ~15,700 lines. |
 | `app/static/editor.js` | The Sprint tab's block editor. Its own file because `app.js` is already large; it reads `state`, `api`, `$` and `element` from there. **Knows nothing about sprints as a concept** — see the gate below. |
@@ -149,6 +150,7 @@ numbering, and decisions-first. A new `*_check.js` joins it by existing.
 | `scripts/sprint_review.py` | Post-sprint LLM review. Optional dep, lazy import, CLI only. |
 | `scripts/review_dry_run.py` | Runs the year review over **copies** of a database and a sprint folder, and lists what the page would miscount: status spellings, skipped tables, unknown `@names`, bad splits, unmatched owners. Writes nothing it reads. |
 | `scripts/map_sweep.js` | The map's collision sweep and tree dump. Node, no deps — loads the real `app.js` behind a stub DOM. **The map has no test suite; this is its verification.** It drives the real filters rather than reimplementing them. |
+| `scripts/ui_sweep.js`, `scripts/ui_server.py` | The new view driven through a real browser against a seeded server in a temporary folder: acts on the page, then reads the API back. Needs Playwright, so it is not in CI: run it before a change to `calm/` is merged. |
 | `scripts/wire_check.js` | Runs `bindEvents()` behind a stub DOM and names every id the frontend asks for that `index.html` does not define, and every id the code fires `change` on that no handler listens to (the hidden `#project-goal` the Goal boxes write). Node, no deps. |
 | `scripts/css_check.js` | The `[hidden]`-versus-`display` trap, a `var()` with neither definition nor fallback, a rule for an id nothing creates, brace balance. Node, no deps. |
 | `scripts/lock_check.js` | Two people in one sprint file: which node a hold names, what a locked one refuses, what a save owes as cells rather than blocks, a remote cell write merging into a grid being typed in, which edits `Ctrl+Z` can take back without writing over somebody else's, what a Total row refuses, and a templated goal writing back what it read without losing what is being typed. Loads both frontend files in one scope behind a stub DOM. Node, no deps. |
@@ -260,14 +262,15 @@ amendment can change it. Read the amendment before touching the feature.
 | Roles | 4, 6, 23 | There are none: number 7. |
 | Issues | 7 | Read through, never stored; no issue linked to a deliverable; nothing derived from one. `issues_audit` logs connection settings only, with no person and no token value. |
 | Who changed what (`item_version`) | 8, 15, 17 | No rule, stage or date reads it. `author` is a copy of the name. Out of the export, cleared by an import. A failed log never fails a write. |
-| Sprint file history | 9 | Snapshots are files in `sprints/.history/`, never rows. No blame per block: a block's index moves. |
+| Sprint file history | 9, 25 | Snapshots are files in `sprints/.history/`, never rows. No blame per block: a block's index moves. A task is put back by its words and link, never its place. |
 | Owner, challenge | 10 | Text only, and nothing derives from either. No owner on a phase, no challenge on a deliverable. |
 | Totals in a sprint file | 11, 19, 21 | One file only, never per person, and no reader. |
 | Live projects | 24 | A switch, never a stage or a `kind`, and nothing derives from it. The log has no status or reply. Hours are per project, on its own page only, never per person. A row naming one is still extra. An enhancement link is not a dependency. |
 | Moved dates: reason, cause, baseline | 15, 17 | A baseline changes only by a reasoned reset. Causes are never counted per person. |
 | Year review | 16, 17, 18 | Hidden, nothing stored, and nothing outside the page reads its figures. It does not rank, and causes are not counted per person here either. |
 | Finishing, the person filter | 18 | Finishing reads no deliverable tick. The person is in the link only. |
-| Sprint page | 19, 20, 21 | A heading is never read for meaning. The ended sprint is never written to. |
+| Sprint page | 19, 20, 21, 25 | A heading is never read for meaning. Carrying never writes to the ended sprint. Labels are answered in the file; nothing fills one in. |
+| The two views | 25 | The new one opens at `/`, classic at `/classic`. New features go in the new one only. |
 | Wins | 22 | About the work: no field for a teammate, and a name typed in the summary is only text. An example is marked as one and never stored. No reply, rating or status. |
 
 ### Secrets

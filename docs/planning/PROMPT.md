@@ -500,7 +500,8 @@ the text above, **the amendment wins** — the code follows the amendments.
      is the activity feed **Non-goals** still refuses; you ask a file about
      itself, the way you ask a field about itself.
    - **Nothing derives from it.** No rule, no date, no warning reads a snapshot or
-     an edit row, and no sprint content is parsed out of one.
+     an edit row, and no sprint content is parsed out of one *(except to show it
+     and put it back, amendment 25)*.
    - **Out of `/api/export`**, like `item_version` and for the same reason — and
      the snapshots are not in it either, because sprint files never were.
 
@@ -1126,7 +1127,8 @@ the text above, **the amendment wins** — the code follows the amendments.
 
     **Carrying unfinished work.** "New sprint" lists the previous sprint's rows
     that are not done, all ticked. Unticked rows are left behind; ticked ones
-    are copied into the new file with their PIC, SP and reference. **The
+    are copied into the new file with their PIC, SP and reference *(and more
+    since amendment 25)*. **The
     ended sprint is not written to**: what slipped stays as it was recorded,
     and a row done later is counted once, in the sprint where it is done.
 
@@ -1430,6 +1432,56 @@ the text above, **the amendment wins** — the code follows the amendments.
     in `/api/export`; the code PR claims the version. Changes to them are logged
     in `item_version` like any other field, so who wrote a log line is a hover,
     not a column.
+
+25. **The new view does the whole sprint, and is the one that opens.** *(Added
+    2026-12-28. Widens amendment 19, whose Sprint page read the goal and the
+    available days and could not write them, and its list of what a carried row
+    brings. Narrows amendment 9's "no sprint content is parsed out of" a
+    snapshot, for showing and putting back only. No non-negotiable is touched,
+    and no write-time refusal is added.)*
+
+    The requester, on moving over: *"if considered fully filled, then we can
+    migrate directly"*, and on the steps left: *"repeat the steps until it
+    finished ... so i can test it all at once"*.
+
+    **The page writes what the file already asks.** A sprint file asks questions
+    as bold labels (`**Sprint Goal:**`, `- **Product Work Completed:**`). The page
+    draws the ones that stand under the same heading as the sprint goal at the
+    top, and those under a heading with labels and no task or capacity table (the
+    summary, in the shipped template) at the end. An answer goes back into the
+    file at its label and nowhere else. **A heading is still never read for
+    meaning**: which labels are drawn follows from what stands beside them, so a
+    renamed heading changes nothing. Available days, leave and notes are cells
+    like any other. **Nothing is worked out for anybody**: no planned or
+    completed points are filled in, no days are added up, and no warning compares
+    them (non-negotiables 3 and 8).
+
+    **The rest of the file, and the template,** can be opened as text on the page
+    and saved whole, refused if it changed meanwhile, as in the classic view.
+
+    **A carried row** brings its task, link, PIC, SP, priority, reviewer and
+    remarks. The status starts again, and the actual stays with the sprint it
+    was for.
+
+    **History says what changed in words, and can put one task back.** An entry
+    lists the tasks its saves added, removed and changed, cell by cell, and what
+    else in the file moved. Two things can be put back: one task as it was, or
+    the whole file as before, for a morning that went wrong.
+
+    - **A task is found by its words and its link, never by its place**, for
+      amendment 9's reason: places move. One that cannot be told for certain is
+      shown and not offered, and the whole file still is.
+    - **Putting back is a save like any other**: guarded by what the row says now,
+      logged under whoever pressed it, and it can be undone the same way.
+    - **Still no blame per line.** An entry names everybody who saved into it, not
+      who wrote which cell.
+    - A copy is parsed when somebody opens it, to show it. Nothing else reads one:
+      no rule, no count, no page beside the history itself.
+
+    **The new view opens at `/`.** The classic one stays at `/classic`, with
+    everything it does, for as long as the team wants it to fall back on, and
+    gets no new features. Both read and write the same data, so going back is a
+    link and nothing is converted. Removing it is a decision of its own.
 
 Deliverables inside a phase are treated as **sequential**, so durations sum. Work
 that genuinely runs in parallel belongs in separate phases.
