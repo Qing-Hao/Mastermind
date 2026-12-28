@@ -85,7 +85,7 @@ const st = {
 const S = {
   me: '', armed: false, people: [], projects: [], late: {groups: [], ready: []}, portfolio: null, graph: null,
   plan: null, planId: 0, blame: {}, versions: {}, mine: null, sprint: null, sprints: [],
-  personRows: {}, settings: null, causesFromServer: null, loaded: false, error: '',
+  releases: [], personRows: {}, settings: null, causesFromServer: null, loaded: false, error: '',
   wins: null, spage: undefined,   // not read yet; `spage` null is a team with no sprint file
   statuses: null, issues: null, issuesAt: 0
 };
@@ -512,7 +512,7 @@ function hrefOf(u) {
   if (u.view === 'sprint') return +u.key ? `#/sprint/${u.key}` : '#/sprint';
   if (u.view === 'map') return '#/plan?view=map';
   if (u.view === 'portfolio') return '#/plan';
-  return VIEWS[u.view] ? `#/${u.view}` : u.view ? `/#/${u.view}` : '#/home';   // a page only classic has yet
+  return VIEWS[u.view] ? `#/${u.view}` : u.view ? `/classic#/${u.view}` : '#/home';   // a page only classic has yet
 }
 function drawStrip(all) {
   const put = (el, html) => { if (!el) return; if (el.lvHtml !== html) { el.innerHTML = html; el.lvHtml = html; } el.hidden = !html; };
@@ -1003,8 +1003,24 @@ function side() {
     <div class="bottom">
       <button type="button" class="item" data-act="mode" data-k="side-mode">${ic(st.mode === 'dark' ? 'sun' : 'moon', 16)}${st.mode === 'dark' ? 'Light' : 'Dark'}</button>
       <button type="button" class="item" data-act="settings" data-k="side-settings">${ic('gear', 16)}Settings</button>
-      <a class="item" href="/" data-tip="The current app, unchanged">${ic('old', 16)}Classic view</a>
+      <a class="item" href="/classic" data-tip="The view from before this one, with the same data">${ic('old', 16)}Classic view</a>
+      ${S.releases.length ? `<button type="button" class="item ver" data-act="notes" data-k="side-notes" aria-label="What's new, version ${esc(S.releases[0].version)}">${ic('idea', 16)}What's new<span class="n">${notesSeen() ? '' : '<i class="newdot" data-tip="Updated since you last read this, on this browser"></i>'}${esc(S.releases[0].version)}</span></button>` : ''}
     </div>`);
+}
+/* ---------- what's new: the newest entry of releases.json is the version ----------
+ * Which one was read stays in this browser, under the classic view's own key:
+ * the server never learns who read what (non-negotiable 7). */
+const NOTES_KEY = 'roadmap.release-seen';
+const notesSeen = () => { try { return JSON.parse(localStorage.getItem(NOTES_KEY) || '""') === S.releases[0].version; } catch (e) { return true; } };
+async function loadReleases() {
+  try { S.releases = (await (await fetch('/static/releases.json', {cache: 'no-cache'})).json()).releases || []; } catch (e) { S.releases = []; }
+  if (S.loaded) side();
+}
+function notesDlg() {
+  const now = S.releases[0].version; try { localStorage.setItem(NOTES_KEY, JSON.stringify(now)); } catch (e) {} side();
+  $('#layer').innerHTML = `<div class="veil" data-close></div><div class="rdlg notesdlg" role="dialog" aria-modal="true" aria-label="What's new"><button type="button" class="x" data-close aria-label="Close">${ic('x', 18)}</button><h2>What's new</h2><p class="sub">You are on version ${esc(now)}.</p>
+    <div class="nl" tabindex="0">${S.releases.map(r => `<section><h3>${esc(r.version)}${r.date ? `<span>${fmtY(d(r.date))}</span>` : ''}</h3>${(r.changes || []).map(c => `<p><b>${esc(c.title)}</b>${esc(c.text)}</p>`).join('')}</section>`).join('')}</div></div>`;
+  $('#layer .nl').focus();
 }
 function projectHref() { let r = 0; try { r = +localStorage.getItem('mm-calm-recent'); } catch (e) {} const p = projectById(r) || S.projects.find(x => !['idea', 'done'].includes(stageOf(x))) || S.projects[0]; return p ? `#/project/${p.id}` : '#/plan'; }
 
@@ -2352,7 +2368,7 @@ const PLAIN = /^-?\d+(?:\.\d+)?$/;
 /* The file's own sections, projects as parents inside each (amendment 20). An
    empty one is drawn too, so there is always somewhere to put unplanned work. */
 function spSections(P) {
-  if (!P.sections.length) return `<p class="empty1">No task table in this file. <a class="linkb" href="/#/sprint/${P.number}">Open it in the editor</a></p>`;
+  if (!P.sections.length) return `<p class="empty1">No task table in this file. <a class="linkb" href="/classic#/sprint/${P.number}">Open it in the editor</a></p>`;
   return `<p class="keys"><span><kbd>Enter</kbd> subtask</span><span><kbd>Shift</kbd> <kbd>Enter</kbd> next task</span><span><kbd>@</kbd> name someone</span><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Backspace</kbd> removes an empty one</span></p>` + P.sections.map(s => {
     const t = P.tables.find(x => x.block === s.block), at = t.positions, g = newRowIn(s.block), total = t.total && t.total.on, cols = 3 + (at.sp >= 0) + (at.status >= 0) + (at.date >= 0) + (at.time >= 0), n = s.extra.length + s.projects.reduce((a, g) => a + g.rows.length, 0);
     const draw = ats => ats.map(i => spRow(P, P.rows[i], i)).join('');
@@ -2550,7 +2566,7 @@ function sprintView() {
     <div class="crumb">Sprint</div>
     <div class="sphead"><div><h1 class="title"><button type="button" class="sppick" data-act="sppick" data-k="sppick" aria-haspopup="listbox" aria-label="Sprint ${P.number}, choose another sprint">Sprint ${P.number}${ic('chev', 24, 2.2)}</button></h1><p class="dates">${esc(spDates(P))}</p></div>
       <div class="sptools">
-        <a class="ghost" href="/#/sprint/${P.number}" data-k="speditor" data-tip="The whole file, as markdown, in the classic Sprint tab">Open in editor ↗</a>
+        <a class="ghost" href="/classic#/sprint/${P.number}" data-k="speditor" data-tip="The same file in the classic Sprint tab">Open in classic ↗</a>
         <button type="button" class="ghost" data-act="srhist" data-k="srhist" data-tip="Who changed what in this sprint, and a way back">History</button>
         <button type="button" class="ghost" data-act="srmenu" data-k="srmenu" aria-haspopup="menu" aria-label="More for this sprint">${ic('more', 18)}</button>
         <button type="button" class="btn" data-act="srnew" data-k="srnew">${ic('plus', 16, 2)}New sprint</button></div></div>
@@ -2928,7 +2944,7 @@ const ACT = {
   search, mode: () => { st.mode = st.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mm-calm-mode', st.mode); } catch (e) {} render(true); },
   settings: () => settingsSheet(), newproj: () => newProject(), newlive: () => newProject('active', {inUse: true}), ptab: b => { setTab(b.dataset.to); render(true); }, pickme: b => pickMe(b),
   sradd: b => openNewRow(+b.dataset.block), srforget: b => { st.unsaved.splice(+b.dataset.i, 1); render(true); },
-  srretry: b => { const [g] = st.unsaved.splice(+b.dataset.i, 1); if (g) { putRow(+b.dataset.block, g.text); render(true); } }, srnewto: b => newRowTo(b.dataset.to), srdate: b => dayPick(b), srmenu: b => sprintMenu(b), srhist: () => historyDlg(), closing: b => { st.closing[b.dataset.h] = b.getAttribute('aria-expanded') !== 'true'; render(true); }, capadd: b => addPersonRow(b), caprm: b => dropPersonRow(b),
+  srretry: b => { const [g] = st.unsaved.splice(+b.dataset.i, 1); if (g) { putRow(+b.dataset.block, g.text); render(true); } }, srnewto: b => newRowTo(b.dataset.to), srdate: b => dayPick(b), srmenu: b => sprintMenu(b), notes: notesDlg, srhist: () => historyDlg(), closing: b => { st.closing[b.dataset.h] = b.getAttribute('aria-expanded') !== 'true'; render(true); }, capadd: b => addPersonRow(b), caprm: b => dropPersonRow(b),
   srtext: () => asText(`/api/sprints/${S.spage.number}`, `Sprint ${S.spage.number} as text`, 'The whole file, as it is kept. The first line carries the dates.'), srtemplate: () => asText('/api/template', 'The sprint template', 'What the next new sprint starts from. Sprints that exist already are not changed.'),
   gridadd: async b => { const block = +b.dataset.block, t = S.spage.closing.flatMap(g => g.items).find(z => z.block === block && z.kind === 'table'), said = t.rows.reduce((a, r, i) => r.some(c => c.trim()) ? i : a, -1);
     if (said === t.rows.length - 1) { try { await reshape(S.spage.number, block, (rows, width) => [...rows, Array(width).fill('')]); await load(); } catch (e) { return fail(e); } }
@@ -3568,7 +3584,10 @@ const after = {
   plan: () => { if (st.pmode !== 'map') return; drawMap(); if (!mapObs && window.ResizeObserver) { mapObs = new ResizeObserver(() => drawMap()); } const m = $('#map'); if (m && mapObs) { mapObs.disconnect(); mapObs.observe(m); } },
   project: () => { const ph = new URLSearchParams(location.hash.split('?')[1] || '').get('phase'); if (ph && !st._phaseShown) { st._phaseShown = ph; st.open.add(+ph); setTimeout(() => { const r = $(`[data-row="phase:${ph}"]`); r && r.scrollIntoView({block: 'center'}); }, 0); } }
 };
+/* Addresses the classic view used to have here, from a bookmark or a message. */
+const OLD_WAYS = {'#/portfolio': '#/plan', '#/map': '#/plan?view=map', '#/sprint/template': '#/sprint', '#/project': '#/plan'};
 async function route() {
+  if (OLD_WAYS[location.hash]) { history.replaceState(null, '', OLD_WAYS[location.hash]); }
   const h = location.hash || '#/home', [path, qs] = h.slice(1).split('?'), parts = path.split('/').filter(Boolean);
   const was = st.view + ':' + st.pid + ':' + st.spn;
   st.view = Object.hasOwn(VIEWS, parts[0]) ? parts[0] : 'home';
@@ -3588,7 +3607,7 @@ window.addEventListener('hashchange', route);
 
 /* ---------- boot ---------- */
 (async function boot() {
-  document.documentElement.dataset.mode = st.mode;
+  document.documentElement.dataset.mode = st.mode; loadReleases();
   try { const a = await api('/auth/status'); S.me = (a && (a.handle || a.name)) || ''; S.armed = !!(a && a.armed); } catch (e) {}
   await route();
   connect();
