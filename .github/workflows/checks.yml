@@ -75,10 +75,32 @@ jobs:
         run: |
           changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
           if echo "$changed" | grep -qx 'docs/planning/PROMPT.md' \
-             && echo "$changed" | grep -qE '^(app|tests|scripts)/'; then
+             && echo "$changed" | grep -vx 'app/static/releases.json' \
+                | grep -qE '^(app|tests|scripts)/'; then
             echo "::error::This PR changes PROMPT.md and code together. Land the decision"
             echo "::error::(PROMPT.md, plus CLAUDE.md lines) as its own PR first, then the code."
             echo "$changed"
             exit 1
           fi
           echo "decision and code are separate"
+
+      - name: Every PR raises the version (the newest entry in releases.json)
+        if: github.event_name == 'pull_request'
+        run: |
+          git show "origin/${{ github.base_ref }}:app/static/releases.json" > /tmp/base-releases.json
+          python - /tmp/base-releases.json app/static/releases.json <<'PY'
+          import json, sys
+          before, after = ([one["version"] for one in json.load(open(path, encoding="utf-8"))["releases"]]
+                           for path in sys.argv[1:])
+          number = lambda version: tuple(int(part) for part in version.split("."))
+          problem = ""
+          if number(after[0]) <= number(before[0]):
+              problem = f"the version is still {after[0]}, and the base is at {before[0]}"
+          elif len(set(after)) != len(after) or sorted(after, key=number, reverse=True) != after:
+              problem = "the versions are not newest first, each once"
+          if problem:
+              print(f"::error file=app/static/releases.json::{problem}. Add a new entry at the top, "
+                    "with its own number.")
+              sys.exit(1)
+          print(f"{before[0]} -> {after[0]}")
+          PY

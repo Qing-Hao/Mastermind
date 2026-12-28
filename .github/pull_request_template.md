@@ -49,6 +49,7 @@ The numbers are the order to merge in.
 ## Numbers this PR claims
 
 <!-- Re-check each against main just before merging; another branch may have taken it. -->
+- Release version: <!-- the new top entry in releases.json; every PR has one -->
 - PROMPT.md amendment: none
 - Export version: unchanged
 - FR numbers: none
