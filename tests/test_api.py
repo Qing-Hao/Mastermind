@@ -8538,3 +8538,22 @@ def test_a_file_from_before_live_projects_gains_the_columns_and_keeps_its_rows(t
         assert db.create_live_note(made["id"], "2026-10-01", "One")["text"] == "One"
     finally:
         db.set_db_path(db.DEFAULT_DB_PATH)
+
+
+def test_a_carried_row_brings_its_reviewer_and_remarks_and_leaves_the_actual(client, sprints):
+    old = start_sprint(client, "2026-08-03")
+    write_rows(client, old["number"], [
+        "| Backfill | @sam | @riley | 3 | HIGH | Blocked | Waiting for the<br>vendor's key | 5 |"])
+    before = (sprints / old["name"]).read_bytes()
+    row = client.get(f"/api/sprints/{old['number']}/page").json()["carry"][0]
+    carry = {"start": "2026-08-17", "carry_from": old["number"], "carry": [
+        {"block": row["block"], "row": row["row"], "task": row["task"]}]}
+    number = client.post("/api/sprints", json=carry).json()["number"]
+    new = client.get(f"/api/sprints/{number}/page").json()["rows"][0]
+    assert (new["reviewer"], new["note"], new["status"], new["actual"]) == (
+        "@riley", "Waiting for the<br>vendor's key", "Not Started", "")
+    assert (sprints / old["name"]).read_bytes() == before
+
+    # A template with no task table: the row makes one, and nothing is lost there either.
+    text = main.carried_into("# Sprint 9\n", old["number"], [main.CarryIn(**carry["carry"][0])])[0]
+    assert "| Backfill | @sam | @riley" in " ".join(text.split()) and "vendor's key" in text

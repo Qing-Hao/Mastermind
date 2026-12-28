@@ -2300,7 +2300,7 @@ function moreOf(r) {
     r.reviewer_at >= 0 && `<span class="rvw ${r.reviewer ? '' : 'none'}">${r.reviewer ? '<i>review</i>' : ''}${box('reviewer', 'Reviewer')}</span>`,
     r.actual_at >= 0 && (r.actual || isDone(r.status)) && `<span class="rvw ${r.actual ? '' : 'none'}">${r.actual ? '<i>actual</i>' : ''}${box('actual', 'Actual')}</span>`,
     r.note_at >= 0 && !noted && `<button type="button" class="addnote" data-act="srnote" data-k="nt-${r.block}:${r.row}" aria-label="Add a remark to ${esc(r.task || 'this row')}" data-tip="Add a remark">${ic('note', 13, 2)}</button>`].filter(Boolean).join('');
-  return `<div class="more">${line}</div>${noted ? `<div class="note ${stuck ? 'stuck' : ''}">${box('note', stuck ? 'What is it waiting for?' : 'Remark', 'Remarks')}</div>` : ''}`;
+  return `<div class="more">${line}</div>${noted ? `<div class="rmk ${stuck ? 'stuck' : ''}">${box('note', stuck ? 'What is it waiting for?' : 'Remark', 'Remarks')}</div>` : ''}`;
 }
 function prioPick(btn) {
   const r0 = rowOf(btn); if (!r0) { rowGone(); return; }
@@ -2755,7 +2755,7 @@ async function newSprint() {
   const note = r => { if (!r.ref) return ''; if (!r.due) return '<span class="m muted">phase not dated</span>'; const due = d(r.due); return `<span class="m ${due < TODAY ? 'late' : 'muted'}">${due < TODAY ? `phase ended ${fmt(due)}` : `ends ${fmt(due)}`}</span>`; };
   $('#layer').innerHTML = `<div class="veil" data-close></div><form class="rdlg wide2" role="dialog" aria-modal="true" aria-label="New sprint" id="nsp" novalidate><button type="button" class="x" data-close aria-label="Close">${ic('x', 18)}</button>
     <h2>New sprint: Sprint ${num}</h2>
-    <p class="sub">${L ? (carry.length ? `Sprint ${L.number} left ${plural(carry.length, 'row')} unfinished. Untick what you're dropping; the rest are copied in with their link. Sprint ${L.number} is not changed.` : `Sprint ${L.number} has nothing unfinished.`) : 'The first sprint, copied from the template.'}</p>
+    <p class="sub">${L ? (carry.length ? `Sprint ${L.number} left ${plural(carry.length, 'row')} unfinished. Untick what you're dropping; the rest are copied in with their link, reviewer and remarks. Sprint ${L.number} is not changed.` : `Sprint ${L.number} has nothing unfinished.`) : 'The first sprint, copied from the template.'}</p>
     <div class="carry">${carry.map((r, i) => `<label class="ck"><input type="checkbox" data-carry="${i}" checked>${r.linked ? dchip(r.ref) : '<span class="xtag">extra</span>'}<span class="t">${esc(r.task || 'Unnamed task')}${r.subtasks.length ? ` <span class="muted">+ ${plural(r.subtasks.length, 'subtask')}</span>` : ''}${r.pic ? ` · ${esc(r.pic)}` : ''}${r.sp_raw ? ` · ${esc(r.sp_raw)} SP` : ''}</span>${note(r)}</label>`).join('')}</div>
     <div class="nsdate"><span class="lbl">Starts</span><button type="button" class="ffb" id="nsstart"><span class="v">${fmtY(d(start))}</span>${ic('sprint', 15)}</button><span class="muted small2">two weeks from there</span></div>
     <p class="err" id="nserr" role="alert"></p>

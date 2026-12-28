@@ -3411,16 +3411,19 @@ def sprint_goal(blocks):
 
 
 def carry_row(row, ref_in_task):
-    """One unfinished row as it is copied in: task, PIC, SP, Priority and its link.
+    """One unfinished row as it is copied in: who, how big, how pressing, why, its link.
 
-    Status is reset to `Not Started`; every other cell starts empty. A reference
+    Status is reset to `Not Started`, and the reviewer and remarks come along: what
+    a task was waiting for is still true the day after. The actual stays behind, as
+    in the classic editor: it is what the ended sprint took. A reference
     written outside the task cell is moved into it, so the copy keeps its link.
     """
     task = row["task_raw"]
     if row.get("ref") is not None and not ref_in_task:
         task = f"{task} [#D-{row['ref']}]"
     return {"task": task, "pic": row["pic"], "sp": row["sp_raw"],
-            "priority": row["priority"], "status": CARRY_STATUS}
+            "priority": row["priority"], "status": CARRY_STATUS,
+            "reviewer": row.get("reviewer", ""), "note": row.get("note", "")}
 
 
 def _section_name(heading):
@@ -3450,10 +3453,10 @@ def carry_table(source, targets):
 def rows_into_table(table, positions, new_rows):
     """`table` with `new_rows` written into it: blank rows first, then above the Total.
 
-    `positions` names the columns: `task`, `pic`, `sp`, `priority`, `status`
-    (-1 where the table has none). A blank row (`blank_row`) keeps whatever else
-    it says, except that an empty value never overwrites a placeholder. Returns
-    a new table; the one passed in is not changed.
+    `positions` names the columns: `task`, `pic`, `sp`, `priority`, `status`,
+    `reviewer`, `note` (-1 where the table has none). A blank row (`blank_row`)
+    keeps whatever else it says, except that an empty value never overwrites a
+    placeholder. Returns a new table; the one passed in is not changed.
     """
     head = list(table.get("head", []))
     rows = [list(row) for row in table.get("rows", [])]
@@ -3467,7 +3470,7 @@ def rows_into_table(table, positions, new_rows):
         else:
             at = None
             target = [""] * width
-        for key in ("task", "pic", "sp", "priority", "status"):
+        for key in ("task", "pic", "sp", "priority", "status", "reviewer", "note"):
             column = positions.get(key, -1)
             if column < 0:
                 continue

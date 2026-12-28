@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "2026.12.12",
+      "date": "2026-12-28",
+      "changes": [
+        {
+          "title": "Unfinished work keeps its reviewer and remarks",
+          "text": "Starting a sprint in the new view copies the reviewer and the remarks of each unfinished task along with it, so a blocked task still says what it is waiting for. The actual stays with the sprint it was for."
+        }
+      ]
+    },
+    {
       "version": "2026.12.11",
       "date": "2026-12-28",
       "changes": [
