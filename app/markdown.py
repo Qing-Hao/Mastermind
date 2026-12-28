@@ -760,6 +760,140 @@ def document_blocks(text):
 DIFF_CONTEXT = 3
 
 
+# --- labels ---------------------------------------------------------------------
+#
+# `**Why now:** because` is a question a document asks and its answer, the way a
+# templated file is filled in. On a line of its own the answer may run on below
+# it; in a list each item asks one thing on one line.
+
+_LABEL = re.compile(r"^(?P<lead>[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)\*\*(?P<label>[^*\n]+?)"
+                    r"(?::\*\*|\*\*:)[ \t]*(?P<value>.*)$")
+_TITLE = re.compile(r"^\*\*(?P<title>[^*\n]*[^*:\s])\*\*$")
+_HARD_BREAK = re.compile(r"[ \t]*<br\s*/?>[ \t]*", re.I)
+# What an answer written under its label may be made of. Anything else ends it.
+_ANSWER_TYPES = ("paragraph", "list", "quote", "code")
+
+
+def label_groups(blocks):
+    """What each heading holds, as far as labels go: one entry per heading, in order.
+
+    `{"heading", "items", "tables"}`: `items` are the labels, the bold titles
+    between them and the tables, in reading order, each with its `kind`; `tables`
+    is the index of every table under the heading. A label carries `label`,
+    `value` (lines as lines), `nth` (which one of that name under this heading),
+    `list` (an item, so its answer is one line) and where it sits. The text under
+    the first heading's level is never interpreted: it is handed back as written.
+    """
+    groups = [{"heading": "", "items": [], "tables": []}]
+    at = 0
+    while at < len(blocks):
+        block = blocks[at]
+        if block["type"] == "heading":
+            groups.append({"heading": block["raw"].splitlines()[0].lstrip("# ").strip(),
+                           "items": [], "tables": []})
+        elif block["type"] == "table":
+            groups[-1]["items"].append({"kind": "table", "block": at})
+            groups[-1]["tables"].append(at)
+        elif block["type"] in ("paragraph", "list"):
+            title = _TITLE.match(block["raw"].strip())
+            if title:
+                groups[-1]["items"].append({"kind": "title", "block": at, "title": title["title"].strip()})
+            else:
+                found, at = _labels_at(blocks, at)
+                for one in found:
+                    one["nth"] = sum(1 for item in groups[-1]["items"]
+                                     if item["kind"] == "label" and item["label"] == one["label"])
+                    groups[-1]["items"].append(one)
+        at += 1
+    return groups
+
+
+def _labels_at(blocks, at):
+    """The labels of block `at`, and the last block their answers reach."""
+    lines = blocks[at]["raw"].splitlines()
+    starts = [(n, match) for n, line in enumerate(lines) if (match := _LABEL.match(line))]
+    found, last = [], at
+    for order, (start, match) in enumerate(starts):
+        end = starts[order + 1][0] if order + 1 < len(starts) else len(lines)
+        value = "\n".join([match["value"].rstrip(), *(line.strip() for line in lines[start + 1:end])])
+        one = {"kind": "label", "label": match["label"].strip(), "block": at, "line": start,
+               "end": end, "last": at, "list": bool(match["lead"].strip()), "lead": match["lead"],
+               "value": _HARD_BREAK.sub("\n", value.strip())}
+        if end == len(lines) and not one["value"] and not one["list"]:
+            stop = at + 1
+            while (stop < len(blocks) and blocks[stop]["type"] in _ANSWER_TYPES
+                   and not any(_LABEL.match(line) or _TITLE.match(line.strip())
+                               for line in blocks[stop]["raw"].splitlines())):
+                stop += 1
+            one["value"] = "".join(b["raw"] + b["gap"] for b in blocks[at + 1:stop]).strip()
+            one["last"] = last = stop - 1
+        found.append(one)
+    return found, last
+
+
+def answer_label(text, heading, label, nth, expect, answer):
+    """`text` with one label answered, and nothing else in it changed.
+
+    Refused if the label is not there any more or no longer reads `expect`. The
+    answer is written in the first shape that reads back as it was typed: beside
+    the label, under it, or on one line with `<br>` between its lines, which
+    holds anything -- so a typed `#` or a pasted table stays words.
+    """
+    blocks = split_blocks(text)
+    one = _find_label(blocks, heading, label, nth)
+    if one is None:
+        raise SpliceRefused("gone", f"“{label}” is not in the file any more.")
+    if one["value"] != _as_lines(expect):
+        raise SpliceRefused("changed", f"“{label}” was changed first.")
+    answer = _as_lines(answer)
+    others = [item for item in _labels_only(blocks) if item != _label_key(one)]
+    bare = f"{one['lead']}**{one['label']}:**"
+    flat = f"{bare} {'<br>'.join(line.strip() for line in answer.splitlines())}".rstrip()
+    shapes = [] if "\n" in answer else [flat]
+    if "\n" in answer and not one["list"]:
+        shapes.append(f"{bare}\n\n{answer}")
+    for shape in [*shapes, flat]:
+        lines = blocks[one["block"]]["raw"].splitlines()
+        raw = "\n".join([*lines[:one["line"]], shape, *lines[one["end"]:]])
+        written = (join_blocks(blocks[:one["block"]]) + raw + blocks[one["last"]]["gap"]
+                   + join_blocks(blocks[one["last"] + 1:]))
+        again = split_blocks(written)
+        kept = _find_label(again, heading, label, nth)
+        if (kept and kept["value"] == answer
+                and [item for item in _labels_only(again) if item != _label_key(kept)] == others):
+            return written
+    return written
+
+
+def add_label(text, label, answer):
+    """`text` with a label it never asked written under its first heading."""
+    blocks = split_blocks(text)
+    line = f"**{label}:** {'<br>'.join(one.strip() for one in _as_lines(answer).splitlines())}".rstrip()
+    first = blocks[:1] if blocks and blocks[0]["type"] == "heading" else []
+    rest = join_blocks(blocks[len(first):])
+    head = first[0]["raw"] + "\n\n" if first else ""
+    return f"{head}{line}\n" + (f"\n{rest}" if rest else "")
+
+
+def _find_label(blocks, heading, label, nth):
+    return next((item for group in label_groups(blocks) if group["heading"] == heading
+                 for item in group["items"]
+                 if item["kind"] == "label" and item["label"] == label and item["nth"] == nth), None)
+
+
+def _label_key(item):
+    return item["label"], item["nth"], item["value"]
+
+
+def _labels_only(blocks):
+    return [_label_key(item) for group in label_groups(blocks) for item in group["items"]
+            if item["kind"] == "label"]
+
+
+def _as_lines(text):
+    return "\n".join(line.rstrip() for line in str(text or "").replace("\r\n", "\n").split("\n")).strip()
+
+
 def diff_lines(old, new, context=DIFF_CONTEXT):
     """Compare two documents line by line. Returns rows, ready to draw.
 

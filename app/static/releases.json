@@ -1,6 +1,20 @@
 {
   "releases": [
     {
+      "version": "2026.12.14",
+      "date": "2026-12-28",
+      "changes": [
+        {
+          "title": "Write the sprint goal, the days and the summary on the page",
+          "text": "On the new Sprint page you can now write the sprint goal, why now and the success criteria, change each person's available days, leave and notes, add or remove a person, and fill in the sprint summary. It all goes into the sprint file, where it always was."
+        },
+        {
+          "title": "The sprint file and the template as text",
+          "text": "The three dots at the top of the new Sprint page open the whole file as text, and the template the next sprint starts from. If somebody else changed it meanwhile, nothing is saved over them."
+        }
+      ]
+    },
+    {
       "version": "2026.12.13",
       "date": "2026-12-28",
       "changes": [

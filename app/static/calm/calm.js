@@ -2368,7 +2368,7 @@ function spBar(P) {
     <p class="lleg">${T ? `<b data-k="sp-total">${T} SP in this sprint</b><span>${L} SP toward projects · ${X} SP extra</span>` : 'No SP written in this file yet'}</p></div>`;
 }
 function spPlanning(P) {
-  const cap = P.capacity.length ? `<section class="sptab"><h2>Capacity</h2><table class="spt cap"><thead><tr><th>Person</th><th>Available days</th><th>Open rows</th></tr></thead><tbody>${P.capacity.map(c => `<tr><td>${esc(c.person)}</td><td>${c.available ? esc(c.available) : '<span class="muted">–</span>'}${c.leave ? ` <span class="muted">(leave ${esc(c.leave)})</span>` : ''}</td><td>${c.open.length ? esc(c.open.join(', ')) : '<span class="muted">none yet</span>'}</td></tr>`).join('')}</tbody></table></section>` : '';
+  const cap = capacityBlock(P);
   return `${spBar(P)}<div class="spwrap"><div>${spSections(P)}${cap}</div>${dueSoonPanel(P)}</div>`;
 }
 function dueSoonPanel(P) {
@@ -2396,6 +2396,102 @@ function spDuring(P) {
     <div class="spwrap"><div>${spSections(P)}</div>
     <aside class="sppanel" id="touches"><h3>Phases this sprint touches</h3><p class="s">Their end dates; nothing here moves a date.</p>${tp || '<p class="m muted">No linked or running phase.</p>'}</aside></div>`;
 }
+/* ---------- what the file asks (amendment 25) ----------
+ * A bold label is a question, and its answer goes back at that label. Which ones
+ * are drawn is the server's say, from what stands beside them; a heading is only
+ * a title here. Nothing is filled in or added up for anybody. */
+st.labHeld = {}; st.closing = {};
+const labKey = (heading, z) => `${S.spage.number}|${heading}|${z.label}|${z.nth}`;
+const labAttrs = (heading, z) => `data-lab="${esc(z.label)}" data-lh="${esc(heading)}" data-ln="${z.nth}" data-k="lab-${esc(heading)}-${esc(z.label)}-${z.nth}" data-live="sprint:${S.spage.number}:${z.block}:cell:${esc(z.label)}:${z.nth}" data-was="${esc(z.value)}" aria-label="${esc(z.label)}"`;
+function labBox(heading, z, hint, cls = '') {
+  const mine = st.labHeld[labKey(heading, z)];
+  return `<textarea class="lab grow ${cls}" rows="1" ${z.list ? 'data-one' : ''} ${labAttrs(heading, z)} placeholder="${esc(hint)}">${esc(mine === undefined ? z.value : mine)}</textarea>
+    ${mine === undefined ? '' : `<div class="gnote" role="alert"><span>Not saved: somebody changed this first. Theirs reads “${esc(z.value) || 'nothing'}”.</span><button type="button" class="linkb" data-act="labmine" data-key="${esc(labKey(heading, z))}">Save mine over it</button><button type="button" class="linkb" data-act="labtheirs" data-key="${esc(labKey(heading, z))}">Keep theirs</button></div>`}`;
+}
+const isGoalLabel = z => z.label.trim().toLowerCase() === 'sprint goal';
+function goalBlock(P, planning) {
+  const G = P.goal_labels;
+  /* Written some other way in the file, or asked nowhere in it. */
+  if (!G) return `<div class="spgoal"><small>Sprint goal</small>${P.goal ? esc(P.goal) : labBox('', {label: 'Sprint Goal', nth: 0, value: '', block: 0}, 'What should this sprint achieve? One sentence.', 'big')}</div>`;
+  const main = G.items.find(isGoalLabel), rest = G.items.filter(z => z !== main && (planning || z.value || st.labHeld[labKey(G.heading, z)] !== undefined));
+  return `<div class="spgoal"><small>Sprint goal</small>${labBox(G.heading, main, 'What should this sprint achieve? One sentence.', 'big')}</div>
+    ${rest.length ? `<div class="spasks">${rest.map(z => `<div><small>${esc(z.label)}</small>${labBox(G.heading, z, '–')}</div>`).join('')}</div>` : ''}`;
+}
+/* A small table of words: the summary's carry over, and the available days. */
+const gridBox = (block, r, c, text, name, hint = '–') => `<textarea class="scell grid grow" rows="1" data-grid="${block}:${r}:${c}" data-k="gr-${block}:${r}:${c}" data-live="${cellName(block, r, c)}" data-was="${esc(inLines(text))}" placeholder="${esc(hint)}" aria-label="${esc(name)}">${esc(inLines(text))}</textarea>`;
+/* Folded while there is nothing in it and the sprint is still on: ten empty lines are not news. */
+const closingOpen = (P, g) => st.closing[g.heading] ?? (P.mode === 'ended' || g.items.some(z => z.kind === 'label' ? z.value || st.labHeld[labKey(g.heading, z)] !== undefined : z.kind === 'table' && z.rows.some(r => r.some(c => c.trim()))));
+function closingBlock(g) {
+  if (!closingOpen(S.spage, g)) return `<section class="sptab closing" data-k="closing-${esc(g.heading)}"><button type="button" class="foldh" data-act="closing" data-h="${esc(g.heading)}" data-k="clfold-${esc(g.heading)}" aria-expanded="false">${ic('chev', 16, 2)}<h2>${esc(sectionName(g.heading))}</h2></button></section>`;
+  const items = g.items.map(z => {
+    if (z.kind === 'title') return `<h3>${esc(z.title)}</h3>`;
+    if (z.kind === 'label') return `<div class="ask"><span>${esc(z.label)}</span><div>${labBox(g.heading, z, '–')}</div></div>`;
+    const said = z.rows.map((r, i) => [r, i]).filter(([r]) => r.some(c => c.trim())), next = z.rows.findIndex((r, i) => !r.some(c => c.trim()) && i > (said.length ? said[said.length - 1][1] : -1)), open = st.gridNew === z.block && next >= 0 ? [...said, [z.rows[next], next]] : said;
+    return `${open.length ? `<table class="spt words"><thead><tr>${z.head.map(h => `<th>${esc(h.replace(/\*/g, ''))}</th>`).join('')}</tr></thead><tbody>${open.map(([r, i]) => `<tr>${z.head.map((h, c) => `<td>${gridBox(z.block, i, c, r[c] || '', h)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}<button type="button" class="linkb addrow" data-act="gridadd" data-block="${z.block}" data-k="gridadd-${z.block}">${ic('plus', 14, 2)}Add row</button>`;
+  }).join('');
+  return `<section class="sptab closing" data-k="closing-${esc(g.heading)}"><button type="button" class="foldh" data-act="closing" data-h="${esc(g.heading)}" data-k="clfold-${esc(g.heading)}" aria-expanded="true">${ic('chev', 16, 2)}<h2>${esc(sectionName(g.heading))}</h2></button>${items}</section>`;
+}
+/* The grid's own row as it was drawn goes along, so a row that moved refuses the write. */
+const gridRow = (P, block, r) => { const t = P.closing.flatMap(g => g.items).find(z => z.kind === 'table' && z.block === block); if (t) return {head: t.head, row: t.rows[r] || [], name: c => t.head[c]};
+  const p = P.capacity.find(c => c.block === block && c.row === r), head = P.capacity_table && P.capacity_table.head; if (!p || !head) return null;
+  const row = []; [['person_at', 'person'], ['available_at', 'available'], ['leave_at', 'leave'], ['notes_at', 'notes']].forEach(([at, k]) => { if (p[at] >= 0) row[p[at]] = p[k]; }); return {head, row, name: c => `${head[c]} of ${p.person}`}; };
+let askQueue = Promise.resolve();
+/* What this page itself wrote, by cell: the next cell of a row was drawn before the last one landed. */
+const gridWrote = new Map();
+const asking = job => askQueue = askQueue.then(job).then(refresh);
+function writeGrid(el) {
+  const [block, r, c] = el.dataset.grid.split(':').map(Number), P = S.spage, n = P.number, g = gridRow(P, block, r), text = el.value.trim().replace(/\s*\n\s*/g, '<br>');
+  if (el.value.trim() === el.dataset.was.trim()) return; if (!g) return rowGone();
+  const was = g.row[c] || '', at = i => `${n}:${block}:${r}:${i}`, known = (i, x) => { const w = gridWrote.get(at(i)); return w && w.from === x ? w.to : x; };
+  const put = async (a, z) => { await api(`/api/sprints/${n}/cells`, {method: 'PATCH', body: {at: block, head: g.head, cells: [{r, c, expect: a, text: z}, ...Object.entries(g.row).filter(([i]) => +i !== c).map(([i, x]) => ({r, c: +i, expect: known(i, x), text: known(i, x)}))]}}); gridWrote.set(at(c), {from: a, to: z}); };
+  el.dataset.was = el.value;
+  return asking(async () => { try { await put(was, text); toast(`${g.name(c)} saved.`, () => put(text, was)); } catch (e) { if (e.status === 409 && text) wordsLeft(n, block, inLines(text), `as ${g.name(c)}`); else fail(e); } });
+}
+const labelPut = (n, body) => api(`/api/sprints/${n}/label`, {method: 'PATCH', body});
+function writeLabel(el, over = null) {
+  const n = S.spage.number, {lab: label, lh: heading, ln, was} = el.dataset, nth = +ln, text = el.value.trim(), expect = over ?? was, key = labKey(heading, {label, nth}), add = !S.spage.goal_labels && isGoalLabel({label});
+  if (text === expect.trim()) { if (st.labHeld[key] !== undefined) { delete st.labHeld[key]; refresh(); } return; }
+  st.labHeld[key] === undefined || (st.labHeld[key] = text); el.dataset.was = text;
+  return asking(async () => { try { await labelPut(n, {heading, label, nth, expect, text, add}); delete st.labHeld[key];
+      toast(`${label} saved.`, add ? null : () => labelPut(n, {heading, label, nth, expect: text, text: expect})); }
+    catch (e) { if (e.status === 409) { st.labHeld[key] = text; toast(`Not saved: somebody changed ${label} first.`, null, 'bad'); } else fail(e); } });
+}
+const labelOf = key => $$('#view [data-lab]').find(x => labKey(x.dataset.lh, {label: x.dataset.lab, nth: +x.dataset.ln}) === key);
+/* The people of the capacity table: one more, or one fewer. The file's first empty line is used first. */
+async function addPersonRow(btn) {
+  await loadPeople(); const t = S.spage.capacity_table, n = S.spage.number, at = t.head.findIndex(h => /^person$/i.test(h.replace(/\*/g, '').trim())), here = new Set(S.spage.capacity.map(c => c.person.replace(/^@/, '').toLowerCase()));
+  pick(btn, {opts: S.people.filter(x => !here.has(x.handle.toLowerCase())).map(x => ({v: x.handle, label: x.handle, html: who(x.handle), sub: x.display_name || ''})), cur: '', free: true, ph: 'Who is in this sprint?', onPick: v => { if (!v) return; const name = '@' + String(v).replace(/^@/, '');
+    asking(async () => { try { const undo = await reshape(n, t.block, (rows, width) => { const free = rows.findIndex(r => !r.some(c => c.trim())), row = Array(width).fill(''); row[at] = name; if (free >= 0) rows[free] = row; else rows.push(row); return rows; }); toast(`${name} added.`, undo); } catch (e) { fail(e); } }); }});
+}
+function dropPersonRow(b) {
+  const p = S.spage.capacity.find(c => c.block === +b.dataset.block && c.row === +b.dataset.row), n = S.spage.number; if (!p) return;
+  asking(async () => { try { const undo = await reshape(n, p.block, rows => { const i = (rows[p.row] || [])[p.person_at]?.trim() === p.person ? p.row : -1; if (i < 0) throw new ApiError(409, 'That table changed since this was drawn. Nothing was removed.'); rows.splice(i, 1); return rows; }); toast(`${p.person} removed from this sprint's days.`, undo); } catch (e) { fail(e); } });
+}
+function capacityBlock(P) {
+  if (!P.capacity_table) return '';
+  const has = k => P.capacity.some(c => c[k + '_at'] >= 0), box = (c, k, hint) => c[k + '_at'] >= 0 ? gridBox(c.block, c.row, c[k + '_at'], c[k], `${hint} of ${c.person}`) : '';
+  return `<section class="sptab" data-k="capacity"><h2>Capacity</h2>${P.capacity.length ? `<table class="spt cap"><thead><tr><th class="pn">Person</th><th class="dy">Available days</th>${has('leave') ? '<th class="lv">Leave</th>' : ''}${has('notes') ? '<th>Notes</th>' : ''}<th>Open rows</th><th class="x"></th></tr></thead><tbody>${P.capacity.map(c => `<tr><td>${esc(c.person)}</td><td>${box(c, 'available', 'Available days')}</td>${has('leave') ? `<td>${box(c, 'leave', 'Leave')}</td>` : ''}${has('notes') ? `<td>${box(c, 'notes', 'Notes')}</td>` : ''}<td class="op">${c.open.length ? esc(c.open.join(', ')) : '<span class="muted">none yet</span>'}</td><td class="rxc"><button type="button" class="rx" tabindex="-1" data-act="caprm" data-block="${c.block}" data-row="${c.row}" aria-label="Remove ${esc(c.person)}" data-tip="Remove from this sprint's days">${ic('x', 15, 2)}</button></td></tr>`).join('')}</tbody></table>` : '<p class="empty1">Nobody here yet.</p>'}
+    <button type="button" class="linkb addrow" data-act="capadd" data-k="capadd">${ic('plus', 14, 2)}Add a person</button></section>`;
+}
+/* The whole file, or the template, as text. Saved whole, and refused if it changed
+   since it was read: what was typed stays in the box until its owner lets it go. */
+async function asText(path, title, sub) {
+  let f; try { f = await api(path); } catch (e) { return fail(e); }
+  $('#layer').innerHTML = `<div class="veil" data-leave></div><form class="rdlg astext" role="dialog" aria-modal="true" aria-label="${esc(title)}" id="astext"><button type="button" class="x" data-leave aria-label="Close">${ic('x', 18)}</button>
+    <h2>${esc(title)}</h2><p class="sub">${sub}</p><textarea id="astextbox" spellcheck="false" aria-label="${esc(title)}"></textarea><p class="err" id="ferr" role="alert"></p>
+    <div class="foot"><button type="button" class="ghost" id="astextagain" hidden>Read it again</button><button type="button" class="ghost" data-leave data-cancel>Cancel</button><button class="btn" type="submit">Save</button></div></form>`;
+  const box = $('#astextbox'), err = $('#ferr'), again = $('#astextagain'); let asked = false; box.value = f.text; box.focus(); box.setSelectionRange(0, 0); box.scrollTop = 0;
+  const base = () => f.text.replace(/\r\n/g, '\n');
+  $$('#astext [data-leave], .veil[data-leave]').forEach(b => b.onclick = () => { if (box.value !== base() && !asked) { asked = true; err.textContent = 'What you changed is not saved. Close again to drop it.'; return; } close(); });
+  box.oninput = () => { asked = false; };
+  again.onclick = async () => { try { f = await api(path); box.value = f.text; err.textContent = ''; again.hidden = true; } catch (e) { err.textContent = e.message; } };
+  $('#astext').onsubmit = async e => { e.preventDefault(); if (box.value === base()) return close();
+    try { const was = f.text, r = await api(path, {method: 'PUT', body: {text: box.value, mtime: f.mtime}}); close(); toast('Saved.', () => api(path, {method: 'PUT', body: {text: was, mtime: r.mtime}})); refresh(); }
+    catch (x) { if (x.status === 409) { err.textContent = 'Somebody changed the file while you had it open, so nothing was saved. Copy what you need from here, then read it again.'; again.hidden = false; } else err.textContent = x.message; } };
+}
+function sprintMenu(btn) {
+  menu(btn, [['Edit the file as text…', 'srtext'], ['Edit the template…', 'srtemplate']]);
+}
 function sprintView() {
   const P = S.spage;
   if (!P) return `<div class="page wide"><div class="crumb">Sprint</div><h1 class="title">No sprint yet</h1><p class="lede">A sprint is a markdown file; the first one starts from the template.</p><p style="margin-top:20px"><button type="button" class="btn" data-act="srnew" data-k="srnew">${ic('plus', 16, 2)}New sprint</button></p></div>`;
@@ -2405,10 +2501,12 @@ function sprintView() {
     <div class="sphead"><div><h1 class="title"><button type="button" class="sppick" data-act="sppick" data-k="sppick" aria-haspopup="listbox" aria-label="Sprint ${P.number}, choose another sprint">Sprint ${P.number}${ic('chev', 24, 2.2)}</button></h1><p class="dates">${esc(spDates(P))}</p></div>
       <div class="sptools">
         <a class="ghost" href="/#/sprint/${P.number}" data-k="speditor" data-tip="The whole file, as markdown, in the classic Sprint tab">Open in editor ↗</a>
+        <button type="button" class="ghost" data-act="srmenu" data-k="srmenu" aria-haspopup="menu" aria-label="More for this sprint">${ic('more', 18)}</button>
         <button type="button" class="btn" data-act="srnew" data-k="srnew">${ic('plus', 16, 2)}New sprint</button></div></div>
     <div class="seg spmode" role="group" aria-label="Mode"><button type="button" data-smode="planning" aria-pressed="${mode === 'planning'}">Planning</button><button type="button" data-smode="during" aria-pressed="${mode === 'during'}">During the sprint</button></div>
-    <div class="spgoal"><small>Sprint goal</small>${P.goal ? esc(P.goal) : '<span class="muted">No goal written in the file yet</span>'}</div>
+    ${goalBlock(P, mode === 'planning')}
     ${mode === 'planning' ? spPlanning(P) : spDuring(P)}
+    ${P.closing.map(closingBlock).join('')}
     ${sprintIssues()}
   </div>`;
 }
@@ -2690,6 +2788,7 @@ function edgeLine(el, down) {
 document.addEventListener('keydown', e => {
   const el = e.target; if (e.isComposing || !el.matches || !el.matches('#view .spt.rows .scell')) return;
   if (e.ctrlKey || e.metaKey || e.altKey) { if (e.key === 'Enter') e.preventDefault(); return; }
+  if (el.matches('[data-grid]')) return;
   const k = e.key, draft = el.matches('[data-draft]'), fresh = el.matches('[data-newrow]'), sub = el.matches('[data-sub]'), task = el.matches('[data-sc$=":task"]');
   const take = () => { e.preventDefault(); e.stopPropagation(); };
   const field = (tr, i) => { const next = [...tr.querySelectorAll('[data-sc$=":pic"], [data-sc$=":sp"], [data-sc$=":time"], [data-act="srstatus"]')][i]; if (next) { next.focus(); next.select && next.select(); } else el.blur(); };
@@ -2778,7 +2877,12 @@ const ACT = {
   search, mode: () => { st.mode = st.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mm-calm-mode', st.mode); } catch (e) {} render(true); },
   settings: () => settingsSheet(), newproj: () => newProject(), newlive: () => newProject('active', {inUse: true}), ptab: b => { setTab(b.dataset.to); render(true); }, pickme: b => pickMe(b),
   sradd: b => openNewRow(+b.dataset.block), srforget: b => { st.unsaved.splice(+b.dataset.i, 1); render(true); },
-  srretry: b => { const [g] = st.unsaved.splice(+b.dataset.i, 1); if (g) { putRow(+b.dataset.block, g.text); render(true); } }, srnewto: b => newRowTo(b.dataset.to), srdate: b => dayPick(b), srprio: b => prioPick(b), srnote: b => { const r = rowOf(b); r ? openNote(r) : rowGone(); }, srtotadd: b => addTotal(+b.dataset.block), srtotrm: b => dropTotal(+b.dataset.block), srtotal: b => totalMenu(b), srsum: b => sumColumn(+b.dataset.block, +b.dataset.c), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srlink: b => linkRow(b), srstatus: b => statusPick(b),
+  srretry: b => { const [g] = st.unsaved.splice(+b.dataset.i, 1); if (g) { putRow(+b.dataset.block, g.text); render(true); } }, srnewto: b => newRowTo(b.dataset.to), srdate: b => dayPick(b), srmenu: b => sprintMenu(b), closing: b => { st.closing[b.dataset.h] = b.getAttribute('aria-expanded') !== 'true'; render(true); }, capadd: b => addPersonRow(b), caprm: b => dropPersonRow(b),
+  srtext: () => asText(`/api/sprints/${S.spage.number}`, `Sprint ${S.spage.number} as text`, 'The whole file, as it is kept. The first line carries the dates.'), srtemplate: () => asText('/api/template', 'The sprint template', 'What the next new sprint starts from. Sprints that exist already are not changed.'),
+  gridadd: async b => { const block = +b.dataset.block, t = S.spage.closing.flatMap(g => g.items).find(z => z.block === block && z.kind === 'table'), said = t.rows.reduce((a, r, i) => r.some(c => c.trim()) ? i : a, -1);
+    if (said === t.rows.length - 1) { try { await reshape(S.spage.number, block, (rows, width) => [...rows, Array(width).fill('')]); await load(); } catch (e) { return fail(e); } }
+    st.gridNew = block; render(true); $$(`[data-grid^="${block}:${said + 1}:"]`)[0]?.focus(); },
+  labmine: b => { const el = labelOf(b.dataset.key); if (el) writeLabel(el, el.dataset.was); }, labtheirs: b => { delete st.labHeld[b.dataset.key]; render(true); }, srprio: b => prioPick(b), srnote: b => { const r = rowOf(b); r ? openNote(r) : rowGone(); }, srtotadd: b => addTotal(+b.dataset.block), srtotrm: b => dropTotal(+b.dataset.block), srtotal: b => totalMenu(b), srsum: b => sumColumn(+b.dataset.block, +b.dataset.c), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srlink: b => linkRow(b), srstatus: b => statusPick(b),
   sraddref: b => { const P = S.spage, c = P.choices.find(x => x.id === +b.dataset.d); if (P.task_table == null) { toast('This file has no task table to add to. Open it in the editor.', null, 'bad'); return; } addLinked(P.task_table, +b.dataset.d, c ? c.name : 'D-' + b.dataset.d); },
   jumpattn: (b, e) => { e.preventDefault(); $('#attn')?.scrollIntoView({behavior: 'smooth'}); $('#attn a')?.focus({preventScroll: true}); },
   arch: () => { st.arch = !st.arch; render(); },
@@ -2857,6 +2961,8 @@ document.addEventListener('click', e => {
 document.addEventListener('change', async e => {
   const el = e.target;
   if (el.matches('[data-sc]')) return writeSprintCell(el);
+  if (el.matches('[data-lab]')) return writeLabel(el);
+  if (el.matches('[data-grid]')) return writeGrid(el);
   if (el.matches('[data-sub]')) return writeSub(el);
   if (el.matches('[data-subtick]')) return tickSub(el);
   if (el.matches('[data-goalbox]')) { const was = el.dataset.was; el.dataset.was = el.value; inflight.add(el); return saveGoal(el.dataset.goalbox, el.value, was, el.getAttribute('aria-label')).finally(() => inflight.delete(el)); }
@@ -2900,6 +3006,7 @@ document.addEventListener('keydown', async e => {
   if (e.key === 'Tab') { trapTab(e); return; }
   if (t.matches && t.matches('[data-pname]') && e.key === 'Enter') { e.preventDefault(); t.blur(); return; }
   if (t.matches && t.matches('#view input:not([type=checkbox])') && e.key === 'Enter' && !t.matches('#new-dl, #new-idea, #new-log, [data-goal]')) { e.preventDefault(); t.blur(); return; }
+  if (t.matches && t.matches('#view [data-one], #view [data-grid]') && e.key === 'Enter' && !e.shiftKey && !e.defaultPrevented) { e.preventDefault(); t.blur(); return; }
   if (t.id === 'new-dl' && e.key === 'Enter') {
     e.preventDefault(); const name = t.value.trim(), qid = +t.dataset.q; if (!name) return;
     t.value = '';

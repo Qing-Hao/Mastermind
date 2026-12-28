@@ -3347,6 +3347,11 @@ def names_person(cell, person):
     return re.search(r"(?<![\w])" + re.escape(name) + r"(?![\w])", _bare_name(cell)) is not None
 
 
+def is_capacity(head):
+    """Whether a table's matched header says who is here and for how many days."""
+    return _column(head, (CAPACITY_PERSON,)) >= 0 and _column(head, (CAPACITY_DAYS,)) >= 0
+
+
 def sprint_capacity(tables, rows):
     """Each person's available days, read from the file, beside their open rows' names.
 
@@ -3361,16 +3366,39 @@ def sprint_capacity(tables, rows):
         if person_at < 0 or days_at < 0:
             continue
         leave_at = _column(head, CAPACITY_LEAVE)
-        for row in table["rows"]:
+        notes_at = _column(head, ("notes", "remarks"))
+        for at, row in enumerate(table["rows"]):
             person = _cell(row, person_at)
             if not person or person.lower() == "total":
                 continue
             found.append({
                 "person": person, "available": _cell(row, days_at), "leave": _cell(row, leave_at),
+                "notes": _cell(row, notes_at), "block": table["block"], "row": at,
+                "person_at": person_at, "available_at": days_at, "leave_at": leave_at, "notes_at": notes_at,
                 "open": [one["task"] or "Unnamed task" for one in rows
                          if one["state"] != TASK_DONE and names_person(one["pic"], person)],
             })
     return found
+
+
+def sprint_labels(groups, work_blocks, capacity_blocks):
+    """The labels the Sprint page asks for: the goal's own, and what closes the file.
+
+    `groups` is `markdown.label_groups`. **No heading is read** (amendment 25): the
+    goal's are the ones that stand with the sprint goal, and the rest are under a
+    heading with labels and neither a task table nor the capacity one. Labels
+    beside either of those are the file's own arithmetic and stay in the file.
+    """
+    goal, closing = None, []
+    for group in groups:
+        labels = [item for item in group["items"] if item["kind"] == "label"]
+        if not labels:
+            continue
+        if goal is None and any(item["label"].strip().lower() == SPRINT_GOAL_LABEL for item in labels):
+            goal = {**group, "items": labels}
+        elif not (set(group["tables"]) & (set(work_blocks) | set(capacity_blocks))) and group["heading"]:
+            closing.append(group)
+    return {"goal": goal, "closing": closing}
 
 
 def _bare_line(line):

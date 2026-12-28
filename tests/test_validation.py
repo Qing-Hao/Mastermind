@@ -2716,11 +2716,11 @@ def test_capacity_lists_open_row_names_beside_each_person_and_sums_nothing():
                 "rows": [["@sam", "6", "3", ""], ["@Song Le", "9", "", ""], ["@avery", "10", "", ""]],
                 "total": None, "refs": [], "labels": []}
     found = sprint_capacity([capacity], rows)
-    assert found == [
-        {"person": "@sam", "available": "6", "leave": "3", "open": ["Backfill", "Pair"]},
-        {"person": "@Song Le", "available": "9", "leave": "", "open": ["Pair"]},
-        {"person": "@avery", "available": "10", "leave": "", "open": []},
-    ]
+    assert [(one["person"], one["available"], one["leave"], one["open"]) for one in found] == [
+        ("@sam", "6", "3", ["Backfill", "Pair"]), ("@Song Le", "9", "", ["Pair"]), ("@avery", "10", "", [])]
+    # Beyond those, only where each cell is: nothing added up for anybody.
+    assert set(found[0]) == {"person", "available", "leave", "notes", "open", "block", "row",
+                             "person_at", "available_at", "leave_at", "notes_at"}
 
 
 def test_names_person_matches_whole_names_only():

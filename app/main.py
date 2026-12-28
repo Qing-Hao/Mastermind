@@ -29,17 +29,20 @@ from pydantic import BaseModel, Field, model_validator
 from app import ai, auth, config, db, issues
 from app.markdown import (
     SpliceRefused,
+    add_label,
+    answer_label,
     column_total,
     diff_lines,
     diff_tally,
     document_blocks,
     find_table,
     is_number,
+    label_groups,
     same_cell,
     serialise_table,
-    total_row,
     splice_blocks,
     split_blocks,
+    total_row,
     write_cells,
 )
 from app.validation import (
@@ -57,6 +60,9 @@ from app.validation import (
     deliverable_progress,
     find_dependency_cycle,
     came_up,
+    is_capacity,
+    SPRINT_GOAL_LABEL,
+    sprint_labels,
     detail_positions,
     is_live,
     live_note_problem,
@@ -1267,6 +1273,18 @@ class SprintSave(BaseModel):
     # file that changed on disk, so a caller must not be able to skip it.
     text: str
     mtime: float
+
+
+class LabelWrite(BaseModel):
+    # One answer in the file: the label, the heading it stands under, which one of
+    # that name, and the answer this write believes it is replacing. `add` is a
+    # goal in a file that never asked for one.
+    heading: str = ""
+    label: str
+    nth: int = 0
+    expect: str = ""
+    text: str = ""
+    add: bool = False
 
 
 class SprintText(BaseModel):
@@ -4058,6 +4076,29 @@ def sprint_page_tables(text):
     return tables
 
 
+def page_labels(text, tables):
+    """The labels a page draws and answers, each table beside them as a grid."""
+    blocks = split_blocks(text)
+    found = sprint_labels(label_groups(blocks),
+                          [one["block"] for one in tables if task_positions(one["head"])["pic"] >= 0],
+                          [one["block"] for one in tables if is_capacity(one["head"])])
+
+    def drawn(group):
+        items = []
+        for item in group["items"]:
+            if item["kind"] == "table":
+                table = blocks[item["block"]]["table"]
+                items.append({"kind": "table", "block": item["block"],
+                              "head": table["head"], "rows": table["rows"]})
+            else:
+                items.append({key: item[key] for key in ("kind", "title", "label", "value", "nth",
+                                                         "list", "block") if key in item})
+        return {"heading": group["heading"], "items": items}
+
+    return {"goal_labels": drawn(found["goal"]) if found["goal"] else None,
+            "closing": [drawn(group) for group in found["closing"]]}
+
+
 def table_total(table, positions):
     """A table's Total row for the page: each column after the first, or None.
 
@@ -4230,6 +4271,10 @@ def read_sprint_page(number: int):
         "rows": rows,
         "split": link_split(rows),
         "capacity": sprint_capacity(tables, rows),
+        # The table itself, for a first name to be added to an empty one.
+        "capacity_table": next(({"block": one["block"], "head": one["head_raw"]}
+                                for one in tables if is_capacity(one["head"])), None),
+        **page_labels(text, tables),
         "choices": deliverable_choices(
             [one for one in deliverables if one["project_id"] in live],
             {pid: one["due"] for pid, one in phases.items()}, planned, today),
@@ -4443,6 +4488,35 @@ def apply_cells(path, body):
     raise splice_conflict(
         path, return_text, f"{os.path.basename(path)} is being written to. Nothing was changed."
     )
+
+
+@app.patch("/api/sprints/{number}/label")
+def answer_sprint_label(request: Request, number: int, body: LabelWrite):
+    """Answer one label of a sprint file. Nothing else in the file changes."""
+    path = found_sprint(number)
+    author = signed_in_name(request)
+    if body.add and body.label.strip().lower() != SPRINT_GOAL_LABEL:
+        raise HTTPException(status_code=422, detail="Only a sprint goal can be added to a file.")
+    snapshot = snapshot_sprint_file(path, author)
+    for _ in range(SPLICE_ATTEMPTS):
+        text = read_sprint_file(path)
+        try:
+            if body.add and not any(item["kind"] == "label" and item["label"].lower() == SPRINT_GOAL_LABEL
+                                    for group in label_groups(split_blocks(text)) for item in group["items"]):
+                written = add_label(text, body.label.strip(), body.text)
+            else:
+                written = answer_label(text, body.heading, body.label, body.nth, body.expect, body.text)
+        except SpliceRefused as refused:
+            raise splice_conflict(path, text, refused.detail)
+        if read_sprint_file(path) != text:
+            continue
+        write_sprint_file(path, written)
+        db.log_sprint_edit(os.path.basename(path), author, f"answered {body.label}", snapshot)
+        mtime = os.path.getmtime(path)
+        announce_sprint(number, mtime)
+        return {"mtime": mtime}
+    raise splice_conflict(path, read_sprint_file(path),
+                          f"{os.path.basename(path)} is being written to. Nothing was changed.")
 
 
 def changed_cells(body):
