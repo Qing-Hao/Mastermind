@@ -2913,6 +2913,12 @@ SPRINT_TIME_COLUMNS = ("actual time", "time", "hours")
 SPRINT_DATE_COLUMNS = ("date", "day")
 SPRINT_PURPOSE_COLUMNS = ("purpose",)
 SPRINT_REMARKS_COLUMNS = ("impact / remarks", "remarks", "impact", "notes")
+# What planned work says besides who, how big and how far. A table that keeps time
+# has its own remarks, so these are read in the others only.
+SPRINT_REVIEWER_COLUMNS = ("reviewer", "reviewers")
+SPRINT_NOTE_COLUMNS = ("dependency / remarks", "dependency/remarks", "remarks", "remark",
+                       "dependency", "dependencies", "notes", "comments")
+SPRINT_ACTUAL_COLUMNS = ("actual", "actual sp", "actual points")
 CAPACITY_PERSON = "person"
 CAPACITY_DAYS = "available days"
 CAPACITY_LEAVE = ("leave / holiday", "leave", "holiday")
@@ -3028,6 +3034,18 @@ def time_positions(head):
         ("remarks", SPRINT_REMARKS_COLUMNS))}}
 
 
+def detail_positions(head):
+    """Where planned work's reviewer, remarks and actual are: -1 where absent.
+
+    Named `note` rather than `remarks`, which is a time table's: `blank_row` reads
+    that one, and a stray remark on a prompt row must not make it a task.
+    """
+    timed = _column(head, SPRINT_TIME_COLUMNS) >= 0
+    return {key: -1 if timed else _column(head, names) for key, names in (
+        ("reviewer", SPRINT_REVIEWER_COLUMNS), ("note", SPRINT_NOTE_COLUMNS),
+        ("actual", SPRINT_ACTUAL_COLUMNS))}
+
+
 def blank_row(row, positions):
     """Whether a task row is a prompt nobody filled in.
 
@@ -3083,6 +3101,7 @@ def sprint_rows(tables):
         status_at = _column(head, ("status",))
         priority_at = _column(head, SPRINT_PRIORITY_COLUMNS)
         timed = time_positions(head)
+        details = detail_positions(head)
         positions = {"task": task_at, "pic": pic_at, "sp": points_at, "status": status_at, **timed}
         for number, row in enumerate(table["rows"]):
             if number == table.get("total") or blank_row(row, positions):
@@ -3110,6 +3129,8 @@ def sprint_rows(tables):
                 "project_ref": (table.get("project_refs") or {}).get(number),
                 **{f"{key}_at": at for key, at in timed.items()},
                 **{key: _cell(row, at) for key, at in timed.items()},
+                **{f"{key}_at": at for key, at in details.items()},
+                **{key: _cell(row, at) for key, at in details.items()},
                 # The year review's own reading, so the page can say so while it
                 # is still easy to put right.
                 "time_problem": "not read as time" if time and parse_hours(time) is None else "",

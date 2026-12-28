@@ -2773,3 +2773,26 @@ def test_touched_phases_are_the_linked_ones_and_the_ones_running_in_the_sprint()
     found = touched_phases(SPRINT_WINDOW, phases, {1})
     assert [(one["name"], one["linked"]) for one in found] == [("Linked", True), ("Running", False)]
     assert found[0]["slip"] == 20
+
+
+# --- planned work's other columns ----------------------------------------------------
+
+
+def test_planned_work_says_who_reviews_it_and_what_was_remarked():
+    head = ["task", "pic", "reviewer", "sp", "priority", "status", "dependency / remarks", "actual"]
+    table = {"block": 1, "head": head, "total": None, "refs": [[]], "labels": ["Ship"],
+             "rows": [["Ship", "@sam", "@riley", "3", "HIGH", "Blocked", "The vendor", "4"]]}
+    row, = sprint_rows([table])
+    assert (row["reviewer"], row["priority"], row["note"], row["actual"]) == ("@riley", "HIGH", "The vendor", "4")
+    assert (row["reviewer_at"], row["note_at"], row["actual_at"]) == (2, 6, 7)
+    # Unplanned work keeps its own remarks, and gains no second name for them.
+    timed = {**table, "head": ["date", "work", "purpose", "pic", "actual time", "impact / remarks"],
+             "rows": [["2026-12-28", "Ship", "Support", "@sam", "2h", "Fixed"]]}
+    row, = sprint_rows([timed])
+    assert (row["note_at"], row["reviewer_at"], row["actual_at"], row["remarks"]) == (-1, -1, -1, "Fixed")
+
+
+def test_a_stray_remark_does_not_turn_a_prompt_row_into_a_task():
+    head = ["task", "pic", "sp", "status", "remarks"]
+    assert sprint_rows([{"block": 1, "head": head, "total": None, "refs": [[]], "labels": [""],
+                         "rows": [["", "", "", "Not Started", "see last sprint"]]}]) == []

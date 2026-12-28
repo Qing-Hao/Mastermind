@@ -1018,3 +1018,14 @@ body:has(.page.shot) .online{display:none}
 .livebox{display:flex;gap:10px;align-items:flex-start;margin-top:14px;padding:12px 14px;border:1px solid var(--hair);border-radius:12px;cursor:pointer}
 .livebox input{margin-top:4px}.livebox b{font-weight:600}.livebox small{display:block;color:var(--muted);font-size:13px}
 .dchip.lv{background:var(--ok-soft);color:var(--ok)}.dchip>span{display:block;max-width:150px;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- planned work's second line: priority, reviewer, and what else it has to say ---------- */
+.more{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;margin-top:3px;position:relative;padding-right:24px;font-size:12.5px;color:var(--muted)}
+.prio{font-size:12.5px;color:var(--faint);padding:0 4px;margin-left:-4px;border-radius:6px;line-height:1.6}.prio:hover,.addnote:hover{background:var(--hover);color:var(--ink)}
+.prio.set{color:var(--muted)}.prio.hi{color:var(--ink);font-weight:650}
+.rvw{display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:100%}.rvw i{font-style:normal;color:var(--faint)}
+.rvw .cw{flex:0 1 auto;min-width:20px;font-size:12.5px;margin:0 -5px}.rvw.none .cw{min-width:66px}.rvw .cw>*{padding:0 5px}.rvw .cw>.scell{width:0;min-width:100%}.rvw .scell,.note .scell{color:var(--muted)}
+.addnote{position:absolute;right:0;top:0;display:grid;place-items:center;width:20px;height:20px;color:var(--faint);border-radius:6px;opacity:0}
+tr:hover .addnote,tr:focus-within .addnote,.addnote:focus-visible{opacity:1}@media (hover:none){.addnote{opacity:1}}
+.note{display:flex;margin-top:4px}.note .cw{font-size:13px}.note.stuck{border-left:2px solid var(--late);padding-left:10px}.note.stuck .scell{color:var(--ink)}
+.more .scell::placeholder,.note .scell::placeholder{color:var(--faint)}
