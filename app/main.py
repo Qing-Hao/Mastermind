@@ -2264,6 +2264,19 @@ def read_sprint_file(path):
         return handle.read()
 
 
+def read_with_mtime(path):
+    """A file's text and the mtime a save of it quotes back, the mtime asked **first**.
+
+    Somebody can save between the two. Asked last, their mtime went out with the
+    text from before it: a page took the message announcing their change for its
+    own echo and never showed it, and a whole-file save passed the stale check
+    and wrote over it. This way round the pair can only be too careful: one read
+    more, or a refusal that names the file.
+    """
+    mtime = os.path.getmtime(path)
+    return read_sprint_file(path), mtime
+
+
 # --- a sprint file's older selves --------------------------------------------
 #
 # Markdown, never rows: no sprint content enters the database, which is the whole
@@ -3926,12 +3939,12 @@ def align_sprint_table(body: SprintTable):
 def read_sprint(number: int):
     """One sprint file: its whole text, its blocks, and the mtime a save quotes back."""
     path = found_sprint(number)
-    text = read_sprint_file(path)
+    text, mtime = read_with_mtime(path)
     return {
         "number": number,
         "name": os.path.basename(path),
         "text": text,
-        "mtime": os.path.getmtime(path),
+        "mtime": mtime,
         "blocks": document_blocks(text),
     }
 
@@ -4117,7 +4130,7 @@ def read_sprint_page(number: int):
     the New sprint dialog offers when this is the latest file.
     """
     path = found_sprint(number)
-    text = read_sprint_file(path)
+    text, mtime = read_with_mtime(path)
     today = date.today()
     window = sprint_window_from_heading(text.partition("\n")[0])
     tables = sprint_page_tables(text)
@@ -4154,7 +4167,7 @@ def read_sprint_page(number: int):
             for one in deliverables}
     groups = deliverable_groups(rows, info, window or {"end": today})
     page = {
-        "number": number, "name": os.path.basename(path), "mtime": os.path.getmtime(path),
+        "number": number, "name": os.path.basename(path), "mtime": mtime,
         "window": window, "today": today.isoformat(),
         "goal": sprint_goal([block["raw"] for block in split_blocks(text)]),
         "tables": [{"block": one["block"], "head": one["head_raw"], "heading": one["section"],
@@ -4442,12 +4455,12 @@ def found_template():
 def read_template():
     """The sprint template, in the shape the editor reads a sprint file in."""
     path = found_template()
-    text = read_sprint_file(path)
+    text, mtime = read_with_mtime(path)
     return {
         "name": os.path.basename(path),
         "path": f"templates/{os.path.basename(path)}",
         "text": text,
-        "mtime": os.path.getmtime(path),
+        "mtime": mtime,
         "blocks": document_blocks(text),
     }
 
