@@ -4165,8 +4165,10 @@ def carried_into(text, number, picked):
         return text, len(copies)
 
     # A template with no task table: the rows go in one of their own at the end.
-    table = rows_into_table({"head": ["Task", "PIC", "SP", "Priority", "Status"], "align": [], "rows": []},
-                            {"task": 0, "pic": 1, "sp": 2, "priority": 3, "status": 4}, homeless)
+    table = rows_into_table({"head": ["Task", "PIC", "Reviewer", "SP", "Priority", "Status", "Remarks"],
+                             "align": [], "rows": []},
+                            {"task": 0, "pic": 1, "reviewer": 2, "sp": 3, "priority": 4,
+                             "status": 5, "note": 6}, homeless)
     ending = "" if text.endswith("\n") else "\n"
     return f"{text}{ending}\n{serialise_table(table)}\n", len(copies)
 
