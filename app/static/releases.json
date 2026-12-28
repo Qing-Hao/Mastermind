@@ -1,6 +1,20 @@
 {
   "releases": [
     {
+      "version": "2026.12.17",
+      "date": "2026-12-28",
+      "changes": [
+        {
+          "title": "The new view opens first",
+          "text": "The app's address now opens the new view. The classic view has everything it had, one press away: Classic view at the bottom of the sidebar, and New view to come back. Both show the same data, so nothing is lost by changing."
+        },
+        {
+          "title": "The version and what's new, in the new view",
+          "text": "The bottom of the sidebar shows which version you are on. Press it to read what changed."
+        }
+      ]
+    },
+    {
       "version": "2026.12.16",
       "date": "2026-12-28",
       "changes": [

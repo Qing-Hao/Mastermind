@@ -6096,19 +6096,26 @@ def import_dataset(payload: dict):
 # --- frontend ---------------------------------------------------------------
 
 
+# Two views over one set of data (amendment 25). Both are gated alike: the
+# middleware decides for every path it does not exempt, and neither is exempt.
+
+
 @app.get("/")
 def index():
+    """The view the team uses."""
+    return FileResponse(os.path.join(STATIC_DIR, "calm", "index.html"))
+
+
+@app.get("/classic")
+def classic_index():
+    """The view from before it, whole, for as long as somebody wants to fall back on it."""
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
 
 @app.get("/calm")
 def calm_index():
-    """The second front end, at its own path. Gated exactly as `/` is: the
-    middleware decides for every path it does not exempt, and this is not one."""
-    page = os.path.join(STATIC_DIR, "calm", "index.html")
-    if not os.path.isfile(page):
-        raise HTTPException(status_code=404, detail="The calm front end is not installed.")
-    return FileResponse(page)
+    """Where the new view was until it became the front page. A bookmark still opens it."""
+    return RedirectResponse("/", status_code=307)
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

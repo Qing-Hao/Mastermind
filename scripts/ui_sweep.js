@@ -1170,6 +1170,14 @@ c('SPR33', 'history in words: a change, a removal and an answer, one task put ba
     for (const width of [820, 1360]) { await page.setViewportSize({width, height: 900}); await page.click('[data-act="srhist"]'); await page.waitForSelector('#histbody .hx'); ok(await page.evaluate(() => { const d = document.querySelector('.hist').getBoundingClientRect(); return d.left >= 0 && d.right <= innerWidth && d.bottom <= innerHeight; }), `the window does not fit at ${width}`); await page.keyboard.press('Escape'); await until(async () => !(await page.$('.hist')), 'Escape'); }
   });
 }, {allow: [/409/]});
+c('N1', 'the front page is this view, classic is one link away and back, and old addresses and bookmarks still open', async page => {
+  const at = async (url, sel) => { await page.goto('about:blank'); await page.goto(BASE + url); await page.waitForSelector(sel); };
+  await at('/', '#side .plist'); await at(`/calm#/sprint/${IDS.sprint}`, '.spt.rows'); eq(new URL(page.url()).pathname, '/', '/calm'); await at('/#/map', '#map .node'); await at('/#/portfolio', '.rm'); await at(`/#/project/${P().search}`, '.plan');
+  await page.click('#side a:has-text("Classic view")'); await page.waitForSelector('#app-version-text'); eq(new URL(page.url()).pathname, '/classic', 'classic'); await page.click('a:has-text("New view")'); await page.waitForSelector('#side .plist'); eq(new URL(page.url()).pathname, '/', 'back');
+});
+c('N2', 'the version and its notes: a dot until they are read, on this browser only', async page => {
+  await page.go('#/home'); await page.waitForSelector('[data-k="side-notes"]'); const now = JSON.parse(fs.readFileSync(path.join(ROOT, 'app/static/releases.json'), 'utf8')).releases[0]; ok((await textOf(page, '[data-k="side-notes"]')).includes(now.version), 'version'); ok(await page.$('.newdot'), 'no dot'); await page.click('[data-k="side-notes"]'); await page.waitForSelector('.notesdlg'); ok((await textOf(page, '.notesdlg')).includes(now.changes[0].title), 'the newest note'); ok(!(await page.$('.newdot')), 'the dot stays'); await page.keyboard.press('Escape'); await page.reload(); await page.waitForSelector('[data-k="side-notes"]'); ok(!(await page.$('.newdot')), 'the dot is back');
+});
 /* ---------- live projects (amendment 24) ---------- */
 const project1 = async id => (await proj(id)).project, liveOf = async id => (await proj(id)).live;
 c('LP1', 'finished and live in one go: it moves to the Live tab, its plan stays on the page, and Undo takes both back', async page => {
@@ -1269,7 +1277,7 @@ c('SPR3', 'during the sprint: glance band, linked/extra bar, rows under their pr
   ok(/at risk/.test(await textOf(page, 'tr:has([data-was="Backfill job"]) .dchip')), 'Backfill not at risk');
   ok(!/at risk/.test(await textOf(page, 'tr:has([data-was="Golden query set"]) .dchip')), 'Golden not on track');
   ok(/Index rebuild/.test(await textOf(page, '#touches')), 'phases touched');
-  eq(await page.getAttribute('[data-k="speditor"]', 'href'), `/#/sprint/${IDS.sprint}`, 'Open in editor');
+  eq(await page.getAttribute('[data-k="speditor"]', 'href'), `/classic#/sprint/${IDS.sprint}`, 'Open in classic');
   await page.click('[data-smode="planning"]'); await page.waitForSelector('[data-act="sradd"]');
   ok(/mode=planning/.test(await page.evaluate(() => location.hash)), 'mode not in the link');
 });
@@ -1744,7 +1752,7 @@ c('RV7', 'review and issues at 1000 and 1360: nothing is cut off', async (page, 
 const heldBy = (page, sel) => page.waitForSelector(`${sel}.held`), freed = (page, sel) => page.waitForSelector(`${sel}:not(.held)`);
 /* Everybody at the top right, as each badge is read out. */
 const whoHere = page => page.$$eval('#online .lvu', x => x.map(e => (e.classList.contains('away') ? 'pale: ' : '') + e.getAttribute('aria-label')).join(' | '));
-const classic = async (page, hash, sel) => { await page.goto(`${BASE}/${hash}`); await page.waitForSelector(sel); await page.waitForTimeout(300); };
+const classic = async (page, hash, sel) => { await page.goto(`${BASE}/classic${hash}`); await page.waitForSelector(sel); await page.waitForTimeout(300); };
 const sprintFile = n => GET(`/api/sprints/${n}`);
 const rowAt = async (n, task) => (await spPage(n)).rows.find(r => r.task === task);
 async function cellByApi(n, task, col, text) { const P = await spPage(n), r = P.rows.find(x => x.task === task); await api('PATCH', `/api/sprints/${n}/cells`, {at: r.block, head: P.tables.find(t => t.block === r.block).head, cells: [{r: r.row, c: r[col], expect: col === 'pic_at' ? r.pic : col === 'points_at' ? r.sp_raw : col === 'status_at' ? r.status : r.task_raw, text}]}); }

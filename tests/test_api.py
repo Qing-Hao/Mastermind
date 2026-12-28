@@ -7997,9 +7997,17 @@ def test_the_team_review_says_how_the_plan_held_and_a_person_s_does_not(client, 
 def test_the_calm_front_end_is_gated_like_the_shell(client, realm):
     sign_in(client, realm, arm=True)
     client.cookies.clear()
-    page = client.get("/calm", follow_redirects=False)
-    assert page.status_code == 303
-    assert page.headers["location"].startswith("/auth/signin")
+    for path in ("/", "/classic", "/calm"):
+        page = client.get(path, follow_redirects=False)
+        assert page.status_code == 303, path
+        assert page.headers["location"].startswith("/auth/signin")
+
+
+def test_the_front_page_is_the_new_view_and_classic_has_its_own_address(client):
+    assert "/static/calm/calm.js" in client.get("/").text
+    assert "/static/app.js" in client.get("/classic").text
+    moved = client.get("/calm", follow_redirects=False)
+    assert (moved.status_code, moved.headers["location"]) == (307, "/")
 
 
 def test_a_project_cannot_be_made_already_done(client):
