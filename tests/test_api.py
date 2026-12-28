@@ -3025,6 +3025,30 @@ def test_saving_a_missing_sprint_is_a_404_and_creates_nothing(client, sprints):
     assert list(sprints.iterdir()) == []
 
 
+@pytest.mark.parametrize("read", ["/api/sprints/{number}", "/api/sprints/{number}/page",
+                                  "/api/template"])
+def test_a_save_landing_while_a_file_is_read_is_never_taken_for_the_text_before_it(
+        client, sprints, template, monkeypatch, read):
+    """The old text must not go out with the new save's mtime: a save quoting it would pass."""
+    number = client.post("/api/sprints", json={"start": "2026-07-27"}).json()["number"]
+    path = template if "template" in read else sprints / f"{number:02d}.md"
+    real, landed = main.read_sprint_file, []
+
+    def read_then_somebody_saves(asked):
+        text = real(asked)
+        if not landed and os.path.samefile(asked, path):
+            landed.append(True)
+            stat = os.stat(asked)
+            os.utime(asked, (stat.st_atime, stat.st_mtime + 5))
+        return text
+
+    before = os.path.getmtime(path)
+    monkeypatch.setattr(main, "read_sprint_file", read_then_somebody_saves)
+    found = client.get(read.format(number=number)).json()
+    assert landed and os.path.getmtime(path) != before
+    assert found["mtime"] == before
+
+
 def test_saving_without_an_mtime_is_rejected(client, sprints):
     # The guard is not optional: a caller cannot save by leaving it out.
     write_sprint(sprints)

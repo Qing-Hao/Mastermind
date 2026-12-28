@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "2026.12.7",
+      "date": "2026-12-28",
+      "changes": [
+        {
+          "title": "A colleague's sprint edit is never missed",
+          "text": "If somebody saved a sprint file at the very moment your page was reading it, their change could stay invisible, or be written over from the raw file view. Neither can happen now."
+        }
+      ]
+    },
+    {
       "version": "2026.12.6",
       "date": "2026-12-24",
       "changes": [
