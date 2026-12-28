@@ -263,6 +263,7 @@ amendment can change it. Read the amendment before touching the feature.
 | Sprint file history | 9 | Snapshots are files in `sprints/.history/`, never rows. No blame per block: a block's index moves. |
 | Owner, challenge | 10 | Text only, and nothing derives from either. No owner on a phase, no challenge on a deliverable. |
 | Totals in a sprint file | 11, 19, 21 | One file only, never per person, and no reader. |
+| Live projects | 24 | A switch, never a stage or a `kind`, and nothing derives from it. The log has no status or reply. Hours are per project, on its own page only, never per person. A row naming one is still extra. An enhancement link is not a dependency. |
 | Moved dates: reason, cause, baseline | 15, 17 | A baseline changes only by a reasoned reset. Causes are never counted per person. |
 | Year review | 16, 17, 18 | Hidden, nothing stored, and nothing outside the page reads its figures. It does not rank, and causes are not counted per person here either. |
 | Finishing, the person filter | 18 | Finishing reads no deliverable tick. The person is in the link only. |
