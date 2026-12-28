@@ -735,7 +735,7 @@ a{color:inherit;text-decoration:none}
 .keys{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12.5px;color:var(--muted);margin:0 0 12px}
 .keys kbd{font:600 11.5px system-ui,sans-serif;padding:1px 6px;border:1px solid var(--hair);border-bottom-width:2px;border-radius:5px;background:var(--well);color:var(--ink)}
 @media (hover:none){.keys{display:none}}
-.spt.cap td:nth-child(2){width:170px;white-space:nowrap}
+
 .scell{width:100%;border:0;background:none;border-radius:6px;padding:3px 5px;margin:-3px -5px;font-size:14px;color:var(--ink)}
 .scell:hover{background:var(--hover)}
 /* Words: the copy behind makes the height, and the box fills it. Both must wrap alike. */
@@ -778,7 +778,7 @@ button.xtag:hover{background:var(--press);color:var(--ink)}button.dchip:hover{bo
 .sppanel .m{font-size:12.5px;margin-top:1px}
 .sppanel .dsd{display:flex;align-items:center;gap:7px;font-size:13.5px;padding:5px 0 0 8px}
 .sppanel .dsd .linkb{margin-left:auto;font-size:12.5px;white-space:nowrap}
-.spt.cap td{font-size:13.5px}.spt.cap td:last-child{overflow-wrap:anywhere}
+.spt.cap td{font-size:13.5px}
 .dd.linkpick{max-width:560px;width:540px}
 .pko{display:flex;align-items:center;gap:8px;flex:1}
 .pko .pkn{min-width:0;flex:1}
@@ -1029,3 +1029,16 @@ body:has(.page.shot) .online{display:none}
 tr:hover .addnote,tr:focus-within .addnote,.addnote:focus-visible{opacity:1}@media (hover:none){.addnote{opacity:1}}
 .rmk{display:flex;margin-top:4px}.rmk .cw{font-size:13px}.rmk.stuck{border-left:2px solid var(--late);padding-left:10px}.rmk.stuck .scell{color:var(--ink)}
 .more .scell::placeholder,.rmk .scell::placeholder{color:var(--faint)}
+
+/* ---------- what the file asks: the goal, the days, the summary (amendment 25) ---------- */
+.lab{display:block;width:100%;border:0;background:none;resize:none;overflow:hidden;outline:0;font:inherit;line-height:1.5;color:var(--ink);padding:2px 8px;margin:0 -8px;border-radius:8px;overflow-wrap:anywhere}
+.lab:hover{background:var(--hover)}.lab:focus{background:var(--bg);box-shadow:0 0 0 2px var(--accent)}.lab::placeholder{color:var(--faint)}
+.spgoal .lab.big{font-size:18px}.spasks{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px 28px;max-width:900px;margin:8px 0 4px}
+.spasks small{display:block;font-size:12.5px;color:var(--faint)}.spasks .lab{font-size:14.5px}
+.closing h3{font-size:14px;font-weight:600;color:var(--muted);margin:16px 0 2px}.closing .foldh{margin-left:-4px}.closing .foldh+h3{margin-top:6px}
+.ask{display:grid;grid-template-columns:minmax(150px,230px) minmax(0,1fr);gap:16px;padding:5px 0;border-top:1px solid var(--hair);font-size:14.5px}.ask>span{color:var(--muted);padding-top:3px}
+.scell.grid{display:block;resize:none;overflow:hidden;font:inherit;line-height:1.45;width:calc(100% + 10px)}
+.spt.cap,.spt.words{table-layout:fixed}.spt.words td{vertical-align:top}
+.spt.cap th.pn{width:112px}.spt.cap th.dy{width:112px}.spt.cap th.lv{width:92px}.spt.cap th.x{width:32px}.spt.cap td{vertical-align:top;overflow-wrap:anywhere}.spt.cap .op{color:var(--muted)}
+@media (max-width:640px){.ask{grid-template-columns:1fr;gap:0}}
+.rdlg.astext{width:min(900px,94vw)}.astext textarea{width:100%;height:58vh;margin-top:12px;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;resize:vertical;tab-size:2;white-space:pre;overflow:auto}

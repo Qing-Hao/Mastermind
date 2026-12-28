@@ -1115,6 +1115,43 @@ c('SPR28', 'a new planned row starts with nothing set, and the template\'s own p
   await keepFile(n, async () => { await page.go(`#/sprint/${n}`, sec); await page.click(`${sec} [data-act="sradd"]`); await page.keyboard.type('Write the runbook'); await page.keyboard.press('Tab'); await until(find, 'not written'); const row = 'tr:has([data-was="Write the runbook"])';
     await until(async () => (await textOf(page, `${row} .prio`)).trim() === 'Priority', 'reads as set'); await page.click(`${row} .prio`); await page.click('#pk [role=option]:has-text("Low")'); await until(async () => (await find()).priority === 'LOW', 'not saved: ' + (await find()).priority); eq((await find()).linked, false, 'linked'); });
 });
+c('SPR29', 'the goal, why now and the summary are written on the page, at their labels in the file, and Undo puts each back', async (page, extra) => {
+  const n = IDS.sprint, text = async () => (await GET(`/api/sprints/${n}`)).text;
+  await keepFile(n, async () => {
+    const file = await text(); await page.go(`#/sprint/${n}`, '.spgoal .lab'); ok(!(await page.$('.spasks')) && !(await page.$('.closing .ask')), 'empty questions are shown during the sprint'); await page.fill('.spgoal .lab', 'Ten teams on the beta'); await page.keyboard.press('Tab');
+    await until(async () => /\*\*Sprint Goal:\*\* Ten teams on the beta\n/.test(await text()), 'the goal'); await page.click('[data-smode="planning"]'); await page.fill('.spasks [data-lab="Success Criteria"]', 'Ten teams\nTwo weeks'); await page.click('.dates'); await until(async () => /\*\*Success Criteria:\*\*\n\nTen teams\nTwo weeks\n/.test(await text()), 'two lines: ' + (await text()).slice(500, 900));
+    await until(async () => (await page.inputValue('.spasks [data-lab="Success Criteria"]')) === 'Ten teams\nTwo weeks', 'not shown as typed');
+    await page.click('[data-act="closing"]'); await page.fill('.closing [data-lab="Unplanned Work"]', 'Two outages'); await page.keyboard.press('Enter'); await until(async () => /- \*\*Unplanned Work:\*\* Two outages\n/.test(await text()), 'the summary'); await page.click('.toast:has-text("Unplanned Work saved") button'); await until(async () => /- \*\*Unplanned Work:\*\*\n/.test(await text()), 'Undo');
+    await page.click('.closing [data-act="gridadd"]'); await page.keyboard.type('Golden query set'); await page.keyboard.press('Tab'); await page.keyboard.type('Vendor key late'); await page.keyboard.press('Enter'); await until(async () => /\| Golden query set *\| Vendor key late *\| *\|/.test(await text()), 'carry over: ' + (await text()).split('Carry Over')[1]);
+    /* The rest of the file is as it was. */
+    const said = l => /Ten teams|Two weeks|Golden query set *\| Vendor/.test(l), lean = t => t.split('\n').filter(l => !said(l) && l.trim() && !/^\|[\s|:-]*\|$/.test(l) && !/Sprint Goal:\*\*|^\| \*\*Total/.test(l)).map(l => l.replace(/\s+/g, ' ')); eq(lean(await text()), lean(file), 'something else changed');
+  });
+});
+c('SPR30', 'two people answer one question: the second is told, keeps their words, and chooses', async (page, extra) => {
+  const n = IDS.sprint, body = (text, expect) => ({heading: '1. Sprint Goal', label: 'Sprint Goal', text, expect}), goal = async () => (await spPage(n)).goal;
+  await keepFile(n, async () => {
+    const was = await goal(); await page.go(`#/sprint/${n}`, '.spgoal .lab'); await page.focus('.spgoal .lab'); await page.keyboard.type('Mine'); await api('PATCH', `/api/sprints/${n}/label`, body('Theirs', was)); await page.click('.dates');
+    await page.waitForSelector('.spgoal .gnote'); eq(await goal(), 'Theirs', 'written over'); ok(/Theirs reads “Theirs”/.test(await textOf(page, '.spgoal .gnote')) && (await page.inputValue('.spgoal .lab')) === 'Mine', 'what was typed is gone'); await page.click('[data-act="labmine"]'); await until(async () => (await goal()) === 'Mine', 'Save mine'); await until(async () => !(await page.$('.spgoal .gnote')), 'the note stays');
+  });
+}, {allow: [/409/]});
+c('SPR31', 'capacity: days, leave and notes in their cells, a person added and removed, each with Undo', async page => {
+  const n = IDS.next_sprint, find = async p => (await spPage(n)).capacity.find(c => c.person === p);
+  await keepFile(n, async () => {
+    await page.go(`#/sprint/${n}`, '.spt.cap'); await page.fill('[aria-label="Available days of @avery"]', '7'); await page.keyboard.press('Tab'); await page.keyboard.type('3'); await page.keyboard.press('Enter'); await until(async () => { const a = await find('@avery'); return a.available === '7' && a.leave === '3'; }, 'not saved: ' + JSON.stringify(await find('@avery')));
+    await page.click('[data-act="capadd"]'); await page.keyboard.type('jordan'); await page.keyboard.press('Enter'); await until(() => find('@jordan'), 'not added'); await page.waitForSelector('.spt.cap td:has-text("@jordan")'); eq((await find('@avery')).available, '7', 'another row changed');
+    await page.click('tr:has(td:text-is("@sam")) [data-act="caprm"]'); await until(async () => !(await find('@sam')), 'not removed'); await page.click('.toast:has-text("@sam removed") button'); await until(async () => (await find('@sam'))?.available === '6', 'Undo');
+    for (const width of [820, 1000, 1360]) { await page.setViewportSize({width, height: 960}); await page.waitForTimeout(150); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `scrolls sideways at ${width}`); }
+  });
+});
+c('SPR32', 'the file and the template as text: saved whole, never over somebody else, and not dropped by a stray press', async page => {
+  const n = IDS.sprint, text = async () => (await GET(`/api/sprints/${n}`)).text, tpl = await GET('/api/template'), open = async act => { await page.click('[data-act="srmenu"]'); await page.click(`#layer [data-act="${act}"]`); await page.waitForSelector('#astextbox'); };
+  await keepFile(n, async () => {
+    await page.go(`#/sprint/${n}`, '.spt.rows'); await open('srtext'); eq(await page.inputValue('#astextbox'), await text(), 'not the file'); await page.fill('#astextbox', (await text()).replace('Backfill job', 'Backfill it all')); await page.click('#astext [data-cancel]'); ok(/not saved/.test(await textOf(page, '#ferr')) && await page.isVisible('#astextbox'), 'dropped at once');
+    await page.click('#astext [type=submit]'); await until(async () => /Backfill it all/.test(await text()), 'not saved'); await until(async () => page.$('[data-was="Backfill it all"]'), 'the page does not show it');
+    await open('srtext'); await page.fill('#astextbox', 'mine'); const f = await GET(`/api/sprints/${n}`); await api('PUT', `/api/sprints/${n}`, {text: f.text.replace('Backfill it all', 'Theirs'), mtime: f.mtime}); await page.click('#astext [type=submit]'); await page.waitForSelector('#astextagain:not([hidden])'); ok(/Theirs/.test(await text()) && (await page.inputValue('#astextbox')) === 'mine', 'written over, or the words went'); await page.click('#astextagain'); await until(async () => /Theirs/.test(await page.inputValue('#astextbox')), 'not read again'); await page.click('#astext [data-cancel]');
+    try { await open('srtemplate'); await page.fill('#astextbox', tpl.text + '\nOne more line.\n'); await page.click('#astext [type=submit]'); await until(async () => /One more line/.test((await GET('/api/template')).text), 'template'); } finally { const now = await GET('/api/template'); await api('PUT', '/api/template', {text: tpl.text, mtime: now.mtime}); }
+  });
+}, {allow: [/409/]});
 /* ---------- live projects (amendment 24) ---------- */
 const project1 = async id => (await proj(id)).project, liveOf = async id => (await proj(id)).live;
 c('LP1', 'finished and live in one go: it moves to the Live tab, its plan stays on the page, and Undo takes both back', async page => {
@@ -1456,7 +1493,7 @@ c('SPR9', 'the title is the way to another sprint', async page => {
 c('SPR4', 'capacity: available days beside the names of open rows, no SP per person', async page => {
   await page.go(`#/sprint/${IDS.next_sprint}`, '.spt.cap');
   const rows = await page.$$eval('.spt.cap tbody tr', trs => trs.map(tr => [...tr.cells].map(c => c.textContent.replace(/\s+/g, ' ').trim())));
-  eq(rows, [['@sam', '6 (leave 3)', 'Verify counts'], ['@avery', '10', 'Golden set review'], ['@riley', '9', 'Upgrade CI runners']], 'capacity rows');
+  eq(rows, [['@sam', '6', '3', '', 'Verify counts', ''], ['@avery', '10', '', '', 'Golden set review', ''], ['@riley', '9', '', '', 'Upgrade CI runners', '']], 'capacity rows');
   ok(!/SP/.test(await textOf(page, '.spt.cap')), 'an SP figure per person');
 });
 c('SPR5', 'cells: type while a live write lands, nothing redraws over the box; status from the picker', async page => {

@@ -8093,7 +8093,9 @@ def test_the_sprint_page_reads_links_risk_goal_and_capacity_from_one_file(client
     assert [(row["task"], row["linked"]) for row in page["rows"]] == [("Backfill", True), ("Flaky test", False)]
     group = page["groups"]["groups"][0]
     assert group["id"] == backfill["id"] and group["at_risk"]
-    assert page["capacity"][0] == {"person": "@sam", "available": "6", "leave": "", "open": ["Backfill"]}
+    first = page["capacity"][0]
+    assert (first["person"], first["available"], first["leave"], first["open"]) == ("@sam", "6", "", ["Backfill"])
+    assert not any("sp" in key or "point" in key for key in first)   # nothing summed per person
     # The picker: open deliverables, the unplanned one says so.
     assert {(one["id"], one["planned"]) for one in page["choices"]} == {(backfill["id"], True), (reindex["id"], False)}
     assert [row["task"] for row in page["carry"]] == ["Backfill"]
@@ -8557,3 +8559,56 @@ def test_a_carried_row_brings_its_reviewer_and_remarks_and_leaves_the_actual(cli
     # A template with no task table: the row makes one, and nothing is lost there either.
     text = main.carried_into("# Sprint 9\n", old["number"], [main.CarryIn(**carry["carry"][0])])[0]
     assert "| Backfill | @sam | @riley" in " ".join(text.split()) and "vendor's key" in text
+
+
+# --- what the file asks (amendment 25) ----------------------------------------------
+
+
+def test_the_sprint_page_offers_the_goals_labels_and_the_closing_ones_and_no_others(client, sprints):
+    number = start_sprint(client)["number"]
+    page = client.get(f"/api/sprints/{number}/page").json()
+    assert [one["label"] for one in page["goal_labels"]["items"]] == ["Sprint Goal", "Why now", "Success Criteria"]
+    closing, = page["closing"]
+    assert closing["heading"] == "6. Sprint Summary"
+    assert [one.get("label") or one.get("title") or "table" for one in closing["items"]] == [
+        "Commitment", "Product SP Planned", "Enablement SP Planned", "Total Planned SP", "Outcome",
+        "Product Work Completed", "Enablement Work Completed", "Unplanned Work", "Carry Over", "table"]
+
+
+def test_an_answer_goes_into_the_file_at_its_label_and_is_guarded_and_logged(client, sprints, monkeypatch):
+    monkeypatch.setattr(main, "signed_in_name", lambda request: "sam")
+    made = start_sprint(client)
+    url, path = f"/api/sprints/{made['number']}/label", sprints / made["name"]
+    before = path.read_text(encoding="utf-8")
+    goal = {"heading": "1. Sprint Goal", "label": "Sprint Goal"}
+    assert client.patch(url, json={**goal, "text": "Ship the beta"}).status_code == 200
+    assert path.read_text(encoding="utf-8") == before.replace("**Sprint Goal:**", "**Sprint Goal:** Ship the beta", 1)
+    assert client.get(f"/api/sprints/{made['number']}/page").json()["goal"] == "Ship the beta"
+
+    clash = client.patch(url, json={**goal, "text": "Mine", "expect": ""})
+    assert clash.status_code == 409
+    assert "Ship the beta" in path.read_text(encoding="utf-8")
+    assert client.patch(url, json={"heading": "Gone", "label": "Sprint Goal", "text": "x"}).status_code == 409
+    versions = client.get(f"/api/sprints/{made['number']}/history").json()["versions"]
+    assert versions[0]["authors"] == ["sam"]
+    assert client.patch(url, json={**goal, "text": "", "expect": "Ship the beta"}).status_code == 200
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_a_file_that_asks_for_no_goal_can_be_given_one_and_nothing_else(client, sprints):
+    write_sprint(sprints, "03.md", "# Sprint 3 · 2026-08-10 → 2026-08-23\n\nWords.\n")
+    assert client.get("/api/sprints/3/page").json()["goal_labels"] is None
+    added = client.patch("/api/sprints/3/label", json={"label": "Sprint Goal", "text": "Ship", "add": True})
+    assert added.status_code == 200
+    page = client.get("/api/sprints/3/page").json()
+    assert (page["goal"], page["window"]["start"]) == ("Ship", "2026-08-10")
+    assert client.patch("/api/sprints/3/label", json={"label": "Other", "text": "x", "add": True}).status_code == 422
+
+
+def test_the_capacity_table_says_where_each_cell_is(client, sprints):
+    number = start_sprint(client)["number"]
+    page = client.get(f"/api/sprints/{number}/page").json()
+    first, table = page["capacity"][0], page["capacity_table"]
+    assert first["block"] == table["block"]
+    assert [table["head"][first[key]] for key in ("person_at", "available_at", "leave_at", "notes_at")] == [
+        "Person", "Available Days", "Leave / Holiday", "Notes"]

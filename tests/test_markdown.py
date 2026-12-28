@@ -8,6 +8,9 @@ from app import markdown
 from app.markdown import (
     MERMAID_CLASS,
     SpliceRefused,
+    add_label,
+    answer_label,
+    label_groups,
     document_blocks,
     find_table,
     join_blocks,
@@ -805,3 +808,82 @@ def test_inserting_at_the_top_does_not_report_the_whole_file_as_changed():
 def test_a_file_emptied_reports_every_line_dropped():
     rows = markdown.diff_lines("one\ntwo\nthree\n", "")
     assert markdown.diff_tally(rows) == {"added": 0, "dropped": 3}
+
+
+# --- labels -------------------------------------------------------------------------
+
+ASKED = """# Plan 3
+
+Some words.
+
+## 1. Aim
+
+What is it for?
+
+**Aim:**
+
+**Why now:** because
+it is due
+
+**Proof:**
+
+- one
+- two
+
+## 2. Close
+
+**Before**
+
+- **Asked:**
+- **Total:** 5
+
+| A | B |
+|---|---|
+| x | y |
+
+Said after.
+"""
+
+
+def labels(text):
+    return {(group["heading"], item["label"]): item["value"] for group in label_groups(split_blocks(text))
+            for item in group["items"] if item["kind"] == "label"}
+
+
+def test_labels_are_read_with_their_answers_beside_and_under_them():
+    assert labels(ASKED) == {
+        ("1. Aim", "Aim"): "", ("1. Aim", "Why now"): "because\nit is due", ("1. Aim", "Proof"): "- one\n- two",
+        ("2. Close", "Asked"): "", ("2. Close", "Total"): "5"}
+    close = label_groups(split_blocks(ASKED))[-1]
+    assert [item["kind"] for item in close["items"]] == ["title", "label", "label", "table"]
+
+
+@pytest.mark.parametrize("heading, label", [
+    ("1. Aim", "Aim"), ("1. Aim", "Why now"), ("1. Aim", "Proof"), ("2. Close", "Asked"), ("2. Close", "Total")])
+@pytest.mark.parametrize("answer", [
+    "", "Plain", "Two\nlines", "- a\n- b", "Para one\n\nPara two", "# Not a heading", "| not | a table |\n|---|---|",
+    "**Aim:** trick", "a **bold** word", "<!-- not hidden", "1. first\n2. second", "```\ncode", "a | b"])
+def test_an_answer_reads_back_as_typed_and_changes_nothing_else(heading, label, answer):
+    was = labels(ASKED)
+    written = answer_label(ASKED, heading, label, 0, was[(heading, label)], answer)
+    now = labels(written)
+    flat = lambda text: [line.strip() for line in text.split("\n") if line.strip()]
+    assert flat(now.pop((heading, label))) == flat(answer)
+    was.pop((heading, label))
+    assert now == was
+    assert "\n\nSaid after.\n" in written and "Some words." in written and "| x | y |" in written
+    # Answered back to what it was, the file says what it said.
+    assert labels(answer_label(written, heading, label, 0, labels(written)[(heading, label)],
+                               labels(ASKED)[(heading, label)])) == labels(ASKED)
+
+
+def test_an_answer_is_refused_when_the_label_moved_on():
+    with pytest.raises(SpliceRefused):
+        answer_label(ASKED, "2. Close", "Total", 0, "4", "6")
+    with pytest.raises(SpliceRefused):
+        answer_label(ASKED, "2. Close", "Gone", 0, "", "6")
+
+
+def test_a_document_that_never_asked_gains_the_label_under_its_first_heading():
+    assert add_label("# Plan 3\n\nWords.\n", "Aim", "Ship\nit") == "# Plan 3\n\n**Aim:** Ship<br>it\n\nWords.\n"
+    assert labels(add_label("", "Aim", "Ship")) == {("", "Aim"): "Ship"}
