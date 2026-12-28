@@ -6118,4 +6118,38 @@ def calm_index():
     return RedirectResponse("/", status_code=307)
 
 
+GUIDE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "docs", "guide.md")
+
+
+@app.get("/guide")
+def read_guide():
+    """`docs/guide.md`, drawn by the app's own renderer. One text, in the repo and here."""
+    if not os.path.isfile(GUIDE):
+        raise HTTPException(status_code=404, detail="The guide is not installed.")
+    with open(GUIDE, encoding="utf-8") as handle:
+        blocks = document_blocks(handle.read())
+    with open(os.path.join(STATIC_DIR, "calm", "guide.html"), encoding="utf-8") as handle:
+        page = handle.read()
+    body = "\n".join(anchored(block) for block in blocks)
+    return Response(page.replace("<!-- guide -->", body), media_type="text/html")
+
+
+def anchored(block):
+    """A block's html, a heading with the id its links in the file expect of it."""
+    if block["type"] != "heading":
+        return block["html"]
+    words = block["raw"].lstrip("#").strip().lower()
+    anchor = re.sub(r"[^\w\- ]", "", words).replace(" ", "-")
+    return re.sub(r"^<h(\d)", rf'<h\1 id="{anchor}"', block["html"], count=1)
+
+
+@app.get("/guide/{name}")
+def read_guide_picture(name: str):
+    """One of the guide's own pictures, by a name from the folder and never a path."""
+    folder = os.path.join(os.path.dirname(GUIDE), "guide")
+    if not name.endswith(".png") or not os.path.isdir(folder) or name not in os.listdir(folder):
+        raise HTTPException(status_code=404, detail="No such picture.")
+    return FileResponse(os.path.join(folder, name))
+
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

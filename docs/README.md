@@ -5,9 +5,10 @@ to start it, see the [project README](../README.md).
 
 | Page | Read it for |
 |---|---|
+| [guide.md](guide.md) | **Using it**, situation by situation: a new idea, a date that moves, a sprint, an incident. Also in the app, under How to use it |
 | [getting-started.md](getting-started.md) | Installing, and a first project from idea to date, step by step |
 | [concepts.md](concepts.md) | Projects, phases, deliverables, checkpoints, dependencies, estimation, and how a project's status is derived |
-| [views.md](views.md) | Map, Project, Portfolio and Sprint, screen by screen, with screenshots |
+| [views.md](views.md) | The classic view (`/classic`): Map, Project, Portfolio and Sprint, screen by screen, with screenshots |
 | [rules.md](rules.md) | V1–V8, the gaps at V3 and V5, and the two write-time refusals |
 | [admin.md](admin.md) | Docker, the Keycloak gate, backups, export/import, and getting back in |
 
