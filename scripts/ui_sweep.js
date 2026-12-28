@@ -1275,9 +1275,10 @@ c('SPR17', 'people are tagged: names offered in the PIC cell and at an @ in a ta
   });
 });
 c('SPR18', 'a long task is all there: wrapped at every width, one line of the file, the arrows go through its lines first', async page => {
-  const n = IDS.next_sprint, K = k => page.keyboard.press(k), long = 'Verify that the document counts in the rebuilt index match the source system for every connector, including the archived spaces that the vendor export leaves out by default', sub = 'Move the build cache to the new volume and check that a cold build still finishes inside the ten minutes we promised the team in March';
+  const n = IDS.next_sprint, K = k => page.keyboard.press(k), long = 'Verify that the document counts in the rebuilt index match the source system for every connector, including the archived spaces that the vendor export leaves out by default', sub = 'Move the build cache to the new volume and check that a cold build still finishes inside the ten minutes we promised the team in March', word = 'customer_lifetime_value_v2_'.repeat(4);
   await keepFile(n, async () => {
-    const f = await GET(`/api/sprints/${n}`); await api('PUT', `/api/sprints/${n}`, {text: f.text.replace('Upgrade CI runners |', `${long}<br>  ☐ ${sub} |`).replace('| @riley |', '| @riley 50% @sam 30% @avery 20% |'), mtime: f.mtime});
+    /* One unbroken word too: the Capacity table names the open rows, and it pushed the page wide. */
+    const f = await GET(`/api/sprints/${n}`); await api('PUT', `/api/sprints/${n}`, {text: f.text.replace('Verify counts', `Rename ${word}`).replace('Upgrade CI runners |', `${long}<br>  ☐ ${sub} |`).replace('| @riley |', '| @riley 50% @sam 30% @avery 20% |'), mtime: f.mtime});
     for (const width of [1000, 1100, 1200, 1300, 1360, 1600]) for (const mode of ['planning', 'during']) {
       await page.setViewportSize({width, height: 960}); await page.go(`#/sprint/${n}?mode=${mode}`, '.spt.rows');
       eq(await page.$$eval('.spt.rows .scell', els => els.filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map(e => e.value)), [], `cut off at ${width}`);

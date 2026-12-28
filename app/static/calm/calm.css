@@ -773,7 +773,7 @@ button.xtag:hover{background:var(--press);color:var(--ink)}button.dchip:hover{bo
 .sppanel .m{font-size:12.5px;margin-top:1px}
 .sppanel .dsd{display:flex;align-items:center;gap:7px;font-size:13.5px;padding:5px 0 0 8px}
 .sppanel .dsd .linkb{margin-left:auto;font-size:12.5px;white-space:nowrap}
-.spt.cap td{font-size:13.5px}
+.spt.cap td{font-size:13.5px}.spt.cap td:last-child{overflow-wrap:anywhere}
 .dd.linkpick{max-width:560px;width:540px}
 .pko{display:flex;align-items:center;gap:8px;flex:1}
 .pko .pkn{min-width:0;flex:1}
