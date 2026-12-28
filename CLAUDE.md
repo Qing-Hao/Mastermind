@@ -305,7 +305,7 @@ requester comes back to each with its context forgotten. Claude does the review.
   unrelated feature, it is two PRs. Stack them (each based on the one it needs)
   rather than bundling them.
 - **Shared numbers are claimed, then re-checked at merge.** These are the
-  amendment number, the export `version` and FR numbers. Parallel branches each
+  release version, the amendment number, the export `version` and FR numbers. Parallel branches each
   take "the next one", and an identical `13 → 14` on both merges *silently*.
   Each PR lists what it claims (the template asks). Just before merging, re-read
   `main`, and the PR merging second renumbers. CI catches a repeated amendment,
@@ -328,8 +328,11 @@ requester comes back to each with its context forgotten. Claude does the review.
   untouched, because their colours are data** — the split is marked in
   `style.css` and the test is whether a colour *means* something about the data.
 - Python is `snake_case`; the JS follows JS convention (camelCase).
-- **Every change a user can see gets a line in `app/static/releases.json`**,
-  in user words — under a new `YYYY.MM.N` entry when it ships. A change whose use
+- **Every merge into `main` raises the version** *(2026-12-28, at the requester's
+  instruction)*: each PR adds its own `YYYY.MM.N` entry at the top of
+  `app/static/releases.json`, in user words, never a line under a number already
+  on `main`. A PR nobody can see on the page says so in a line. A decision PR
+  does it too. CI refuses one that does not. A change whose use
   is not obvious also gets a `?` tip where it lives; one that is new *and* not
   obvious gets a "New" callout in `NEW_HINTS` (`app.js`), which expires by itself
   two releases later. What a browser has seen stays in that browser — never a
