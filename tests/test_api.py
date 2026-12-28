@@ -1430,7 +1430,7 @@ def test_kind_survives_a_round_trip(client):
     })
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 17
+    assert exported["version"] == 18
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
     assert client.post("/api/import", json=exported).status_code == 200
@@ -1533,7 +1533,7 @@ def test_owner_and_challenge_survive_a_round_trip(client):
     client.put(f"/api/phases/{phase['id']}", json={"challenge": "Keys late"})
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 17
+    assert exported["version"] == 18
     assert exported["projects"][0]["owner"] == "Aisha Rahman"
     assert exported["phases"][0]["challenge"] == "Keys late"
 
@@ -2120,7 +2120,7 @@ def test_quarter_goals_survive_the_export_round_trip(client):
         "goal": "One platform.", "target": "Released.", "achieved": True,
     })
     export = client.get("/api/export").json()
-    assert export["version"] == 17
+    assert export["version"] == 18
     assert export["quarter_goals"][0]["period"] == "2026-Q3"
 
     assert client.post("/api/import", json=export).status_code == 200
@@ -2190,7 +2190,7 @@ def test_stage_track_and_department_survive_a_round_trip(client):
     make_direction(client, "Build caching", track="Developer experience")
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 17
+    assert exported["version"] == 18
 
     for existing in client.get("/api/projects").json():
         client.delete(f"/api/projects/{existing['id']}")
@@ -2240,7 +2240,7 @@ def test_a_version_9_export_imports_and_drops_its_drafting_flag(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 17
+    assert exported["version"] == 18
     assert "draft_complete" not in exported["projects"][0]
     assert exported["milestones"] == []
     # A plan that was flagged drafted arrives with nothing to aim at, so the
@@ -2323,7 +2323,7 @@ def test_a_version_4_export_imports_with_every_deliverable_ongoing(client):
     assert client.post("/api/import", json=legacy).status_code == 200
 
     exported = client.get("/api/export").json()
-    assert exported["version"] == 17
+    assert exported["version"] == 18
     # Even under a phase marked done -- the tick is the user's to set, and a
     # phase status is not evidence about any particular deliverable.
     assert exported["deliverables"][0]["done"] == 0
@@ -7453,7 +7453,7 @@ def test_promises_and_deliveries_survive_a_round_trip(client):
     client.put(f"/api/phases/{phase['id']}", json={
         "status": "done", "delivered_on": "2026-01-15", "reason": "Finished on the 15th"})
     exported = client.get("/api/export").json()
-    assert exported["version"] == 17
+    assert exported["version"] == 18
     assert client.post("/api/import", json=exported).status_code == 200
     back = plan_of(client, project["id"])["phases"][0]
     assert (back["baseline_end"], back["delivered_on"]) == ("2026-01-16", "2026-01-15")
@@ -7854,7 +7854,7 @@ def test_how_a_project_ended_travels_in_the_export(client):
     project = make_project(client)
     client.put(f"/api/projects/{project['id']}", json=CLOSE_WITHOUT_FINISHING)
     exported = client.get("/api/export").json()
-    assert exported["version"] == 17
+    assert exported["version"] == 18
     row = exported["projects"][0]
     assert (row["end_kind"], row["end_cause"]) == ("closed", "Priority changed")
     # The migration marker is this file's history, not the dataset.
@@ -8323,3 +8323,218 @@ def test_an_import_brings_in_no_script_link_and_no_file_that_is_not_a_picture(cl
         "win_images": [{"id": 1, "win_id": 1, "name": "x", "data": base64.b64encode(b"<html>").decode()}]})
     [entry] = client.get("/api/wins").json()
     assert (entry["link"], entry["images"]) == ("", [])
+
+
+# --- live projects (amendment 24) ---------------------------------------------------
+
+
+INTERRUPTS = """# Sprint {n} · {start} → {end}
+
+## Unplanned
+
+| Date | Task | Purpose | PIC | Actual Time | Remarks |
+|---|---|---|---|---|---|
+{rows}
+"""
+
+
+def interrupts(sprints, number, start, end, *rows):
+    write_sprint(sprints, f"{number:02}.md",
+                 INTERRUPTS.format(n=number, start=start, end=end, rows="\n".join(rows)))
+
+
+def go_live(client, project_id, day="2026-10-01", **more):
+    response = client.put(f"/api/projects/{project_id}", json={"live_on": day, **more})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_going_live_changes_no_stage_date_or_warning(client):
+    made = make_project(client)
+    make_phase(client, made["id"], "Build", "2026-01-05", 2, 10)
+    before = client.get(f"/api/projects/{made['id']}").json()
+    late = client.get("/api/late").json()
+    go_live(client, made["id"])
+    after = client.get(f"/api/projects/{made['id']}").json()
+    assert after["project"]["live_on"] == "2026-10-01"
+    for key in ("phases", "milestones", "warnings", "dependencies"):
+        assert after[key] == before[key]
+    assert after["project"]["derived_stage"] == before["project"]["derived_stage"]
+    assert client.get("/api/late").json() == late
+
+
+def test_a_project_ended_long_ago_can_go_live_on_a_past_day_and_keeps_how_it_ended(client):
+    made = make_project(client)
+    client.put(f"/api/projects/{made['id']}", json=CLOSE_WITHOUT_FINISHING)
+    saved = go_live(client, made["id"], "2024-02-01")
+    assert (saved["live_on"], saved["stage"], saved["end_note"]) == (
+        "2024-02-01", "done", CLOSE_WITHOUT_FINISHING["end_note"])
+
+
+def test_a_project_can_start_live_with_no_plan(client):
+    made = client.post("/api/projects", json={
+        "name": "Old billing", "start_date": "", "live_on": "2020-01-01"}).json()
+    listed = {one["id"]: one for one in client.get("/api/projects").json()}[made["id"]]
+    assert listed["live_on"] == "2020-01-01"
+    assert listed["has_plan"] is False
+    planned = make_project(client)
+    make_phase(client, planned["id"], "Build", "", 2, 10)
+    listed = {one["id"]: one for one in client.get("/api/projects").json()}[planned["id"]]
+    assert listed["has_plan"] is True
+
+
+def test_a_live_day_that_is_not_a_date_is_refused(client):
+    made = make_project(client)
+    assert client.put(f"/api/projects/{made['id']}", json={"live_on": "soon"}).status_code == 422
+    assert client.get(f"/api/projects/{made['id']}").json()["project"]["live_on"] == ""
+
+
+def test_a_log_line_is_kept_changed_and_removed_and_says_who(client, monkeypatch):
+    made = make_project(client)
+    go_live(client, made["id"])
+    monkeypatch.setattr(main, "signed_in_name", lambda request: "sam")
+    note = client.post(f"/api/projects/{made['id']}/log",
+                       json={"text": " Finance runs this\nat month end ", "noted_on": "2026-12-09"}).json()
+    assert note["text"] == "Finance runs this at month end"
+    today = client.post(f"/api/projects/{made['id']}/log", json={"text": "Later"}).json()
+    assert today["noted_on"] == date.today().isoformat()
+    log = client.get(f"/api/projects/{made['id']}").json()["live"]["log"]
+    assert [one["text"] for one in log] == ["Later", "Finance runs this at month end"]
+
+    changed = client.put(f"/api/log/{note['id']}", json={
+        "text": "Finance runs this on the last day", "expect": {"text": note["text"]}})
+    assert changed.status_code == 200
+    clash = client.put(f"/api/log/{note['id']}", json={
+        "text": "Mine", "expect": {"text": note["text"]}})
+    assert clash.status_code == 409
+    rows = client.get(f"/api/versions/live_note/{note['id']}").json()["rows"]
+    assert [(row["field"], row["author"]) for row in rows] == [("text", "sam"), ("", "sam")]
+    assert client.delete(f"/api/log/{note['id']}").status_code == 204
+    assert client.get(f"/api/versions/live_note/{note['id']}").json()["rows"] == []
+    assert client.delete(f"/api/log/{note['id']}").status_code == 404
+
+
+@pytest.mark.parametrize("body", [
+    {"text": "  "}, {"text": "x" * 301}, {"text": "ok", "noted_on": "yesterday"},
+    {"text": "ok", "link": "javascript:alert(1)"},
+])
+def test_a_log_line_missing_or_malformed_is_refused(client, body):
+    made = make_project(client)
+    assert client.post(f"/api/projects/{made['id']}/log", json=body).status_code == 422
+    assert client.get("/api/export").json()["live_notes"] == []
+
+
+def test_a_log_line_carries_no_status_reply_or_assignee(client):
+    made = make_project(client)
+    note = client.post(f"/api/projects/{made['id']}/log", json={"text": "One"}).json()
+    assert set(note) == {"id", "project_id", "noted_on", "text", "link"}
+
+
+def test_what_came_up_is_read_from_every_sprint_naming_the_project(client, sprints):
+    made, other = make_project(client, "Portal"), make_project(client, "Billing")
+    go_live(client, made["id"])
+    interrupts(sprints, 3, "2026-08-10", "2026-08-23",
+               f"| 2026-08-12 | Login down [#P-{made['id']}] | Production issue | @sam | 2h | Rolled back |",
+               f"| 2026-08-13 | Not ours [#P-{other['id']}] | Support | @sam | 9h | |",
+               "| 2026-08-14 | Names nobody | Support | @sam | 9h | |")
+    interrupts(sprints, 4, "2026-08-24", "2026-09-06",
+               f"| 2026-08-25 | File name [#P-{made['id']}] | Change request | @riley | 45 min | |",
+               f"| | No day or time [#P-{made['id']}] | Support | @riley | half a day | |")
+    came = client.get(f"/api/projects/{made['id']}").json()["live"]["came_up"]
+    assert [(one["task"], one["sprint"], one["day"]) for one in came["items"]] == [
+        ("File name", 4, "2026-08-25"), ("No day or time", 4, ""), ("Login down", 3, "2026-08-12")]
+    assert (came["count"], came["hours"], came["untimed"]) == (3, 2.75, 1)
+    assert came["items"][2]["purpose"] == "Production issue"
+    assert "people" not in came and "by_person" not in came
+
+
+def test_a_row_naming_a_live_project_is_still_extra_and_shows_the_name(client, sprints):
+    made = make_project(client, "Portal")
+    interrupts(sprints, 3, "2026-08-10", "2026-08-23",
+               f"| 2026-08-12 | Login down [#P-{made['id']}] | Production issue | @sam | 2h | |",
+               "| 2026-08-13 | Gone [#P-999] | Support | @sam | 1h | |")
+    page = client.get("/api/sprints/3/page").json()
+    assert page["live_projects"] == []
+    go_live(client, made["id"])
+    page = client.get("/api/sprints/3/page").json()
+    assert page["live_projects"] == [{"id": made["id"], "name": "Portal"}]
+    first, gone = page["rows"]
+    assert (first["task"], first["project_ref"], first["project_name"]) == ("Login down", made["id"], "Portal")
+    assert first["linked"] is False and page["split"]["extra_rows"] == 2
+    assert (gone["project_ref"], gone["project_name"]) == (999, "")
+    client.put(f"/api/projects/{made['id']}", json={"retired_on": "2026-12-01"})
+    page = client.get("/api/sprints/3/page").json()
+    assert page["live_projects"] == []
+    assert page["rows"][0]["project_name"] == "Portal"
+    assert client.get(f"/api/projects/{made['id']}").json()["live"]["came_up"]["count"] == 1
+
+
+def test_an_enhancement_and_its_project_name_each_other_and_block_nothing(client):
+    portal, sso = make_project(client, "Portal"), make_project(client, "Single sign-on")
+    go_live(client, portal["id"])
+    assert client.put(f"/api/projects/{sso['id']}", json={"enhances": portal["id"]}).status_code == 200
+    side = client.get(f"/api/projects/{sso['id']}").json()
+    assert side["live"]["enhances"] == {"id": portal["id"], "name": "Portal", "live": True}
+    assert side["dependencies"] == []
+    assert [one["name"] for one in client.get(
+        f"/api/projects/{portal['id']}").json()["live"]["enhanced_by"]] == ["Single sign-on"]
+    assert client.put(f"/api/projects/{sso['id']}", json={"enhances": sso["id"]}).status_code == 422
+    assert client.put(f"/api/projects/{sso['id']}", json={"enhances": 999}).status_code == 422
+    client.delete(f"/api/projects/{portal['id']}")
+    left = client.get(f"/api/projects/{sso['id']}").json()
+    assert left["project"]["enhances"] is None and left["live"]["enhances"] is None
+
+
+def test_live_travels_in_the_export_and_an_older_file_has_none(client):
+    sso, portal = make_project(client, "Single sign-on"), make_project(client, "Portal")
+    go_live(client, portal["id"], retired_on="2026-12-01")
+    client.post(f"/api/projects/{portal['id']}/log",
+                json={"text": "One", "noted_on": "2026-10-02", "link": "https://example.com/a"})
+    client.put(f"/api/projects/{sso['id']}", json={"enhances": portal["id"]})
+    out = client.get("/api/export").json()
+    assert client.post("/api/import", json=out).status_code == 200
+    back = client.get("/api/export").json()
+    for key in ("projects", "live_notes"):
+        assert back[key] == out[key]
+    assert next(one for one in back["projects"] if one["id"] == sso["id"])["enhances"] == portal["id"]
+
+    out["live_notes"][0]["link"] = "javascript:alert(1)"
+    client.post("/api/import", json=out)
+    assert client.get("/api/export").json()["live_notes"][0]["link"] == ""
+
+    old = {**out, "version": 17}
+    del old["live_notes"]
+    old["projects"] = [{key: value for key, value in one.items()
+                        if key not in ("live_on", "retired_on", "enhances")} for one in out["projects"]]
+    assert client.post("/api/import", json=old).status_code == 200
+    back = client.get("/api/export").json()
+    assert back["live_notes"] == []
+    assert all((one["live_on"], one["retired_on"], one["enhances"]) == ("", "", None)
+               for one in back["projects"])
+
+
+def test_deleting_a_project_takes_its_log_and_the_logs_history(client):
+    made = make_project(client)
+    note = client.post(f"/api/projects/{made['id']}/log", json={"text": "One"}).json()
+    client.delete(f"/api/projects/{made['id']}")
+    assert client.get("/api/export").json()["live_notes"] == []
+    assert client.get(f"/api/versions/live_note/{note['id']}").json()["rows"] == []
+
+
+def test_a_file_from_before_live_projects_gains_the_columns_and_keeps_its_rows(tmp_path):
+    path = str(tmp_path / "old.db")
+    db.set_db_path(path)
+    try:
+        db.init_db()
+        made = db.create_project("Portal", "2026-01-05")
+        with sqlite3.connect(path) as connection:
+            for column in ("live_on", "retired_on", "enhances"):
+                connection.execute(f"ALTER TABLE project DROP COLUMN {column}")
+            connection.execute("DROP TABLE live_note")
+        db.init_db()
+        kept = db.get_project(made["id"])
+        assert (kept["name"], kept["live_on"], kept["retired_on"], kept["enhances"]) == (
+            "Portal", "", "", None)
+        assert db.create_live_note(made["id"], "2026-10-01", "One")["text"] == "One"
+    finally:
+        db.set_db_path(db.DEFAULT_DB_PATH)

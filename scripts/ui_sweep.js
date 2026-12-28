@@ -1090,6 +1090,80 @@ c('SPR26', 'unplanned work: when, why, how long and what came of it, each change
       eq(await page.$$eval(`${sec} .scell`, els => els.filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map(e => e.value)), [], `cut off at ${width}`); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `scrolls sideways at ${width}`); }
   });
 });
+/* ---------- live projects (amendment 24) ---------- */
+const project1 = async id => (await proj(id)).project, liveOf = async id => (await proj(id)).live;
+c('LP1', 'finished and live in one go: it moves to the Live tab, its plan stays on the page, and Undo takes both back', async page => {
+  const id = P().usage; await page.go(`#/project/${id}`); ok(await page.isVisible('.plist .plg:has-text("In flight")'), 'Plan is not the tab a page opens on');
+  await page.click('[data-act="finish"]'); await page.fill('#endnote', 'Nightly usage export'); ok(!(await page.isChecked('#endlive')), 'live is ticked for them'); await page.click('.livebox'); await page.click('#endok');
+  await until(async () => { const x = await project1(id); return x.stage === 'done' && x.live_on === iso(TODAY); }, 'not finished and live');
+  await page.waitForSelector('.lvhead'); ok(/Live since/.test(await textOf(page, '.lvhead')) && /Finished/.test(await textOf(page, '.lvhead')), 'the top does not say both');
+  await until(async () => (await page.getAttribute('[data-k="ptab-live"]', 'aria-pressed')) === 'true' && /Usage export/.test(await textOf(page, '.plist')), 'the Live tab does not show it');
+  ok(!(await page.$('.plan')), 'the old plan is open by itself'); await page.click('[data-act="built"]'); await page.waitForSelector('.built .plan'); ok(/Usage schema/.test(await textOf(page, '.built')) && await page.isVisible('.built .goalv, .built [data-k^="goal"], .built .gsec, .built textarea'), 'the plan or the goal is missing');
+  await page.click('[data-k="ptab-plan"]'); ok(!/Usage export/.test(await textOf(page, '.plist')), 'finished and live is still under Plan');
+  await page.click('.toast button'); await until(async () => { const x = await project1(id); return x.stage === 'planned' && x.live_on === '' && x.end_note === ''; }, 'Undo left something');
+});
+c('LP2', 'a project ended long ago goes live on a past day; the day can change; no longer in use sends it back, with everything in it', async page => {
+  const id = P().old; await page.go(`#/project/${id}`); await page.click('[data-act="golive"]'); await page.click('#layer [data-fd="day"]'); const day = iso(add(TODAY, -3)); await pickDay(page, day); await page.click('#fm [type=submit]');
+  await until(async () => (await project1(id)).live_on === day, 'not live since that day'); await page.waitForSelector('.lvhead'); eq((await project1(id)).end_note, 'Dropped for the search work.', 'how it ended');
+  await page.fill('#new-log', 'Finance runs this at month end'); await page.keyboard.press('Enter'); await page.waitForSelector('.logtext'); await page.waitForSelector('.toast');
+  await page.click('[data-act="livemenu"]'); await page.click('#layer [data-act="retire"], .menu [data-act="retire"]'); await page.click('#fm [type=submit]');
+  await until(async () => (await project1(id)).retired_on === iso(TODAY), 'not retired'); await until(async () => (await page.getAttribute('[data-k="ptab-plan"]', 'aria-pressed')) === 'true' && /Legacy importer/.test(await textOf(page, '.plist')), 'not back under Plan');
+  ok(/Finance runs this/.test(await textOf(page, '#view')) && !(await page.$('#new-log')), 'its log went, or still takes lines'); ok(/Stopped/.test(await textOf(page, '[data-k="livemenu"]')), 'does not say when it stopped');
+  await page.click('[data-k="livemenu"]'); await page.click('[data-act="relive"]'); await until(async () => (await project1(id)).retired_on === '', 'not in use again');
+});
+c('LP3', 'live before it is finished: in both tabs, its plan first, and nothing about the plan changes', async page => {
+  const id = P().search, was = await proj(id); await page.go(`#/project/${id}`); await page.click('[data-act="golive"]'); await page.click('#fm [type=submit]'); await until(async () => (await project1(id)).live_on, 'not live');
+  const now = await proj(id); eq([now.phases, now.milestones, now.warnings, now.project.derived_stage], [was.phases, was.milestones, was.warnings, was.project.derived_stage], 'the plan'); ok(await page.isVisible('.plan') && !(await page.$('.foldh')), 'its plan is folded while it is still being worked');
+  await page.waitForSelector('#new-log'); await page.click('[data-k="ptab-live"]'); ok(/Search revamp\s*also in Plan/.test(await textOf(page, '.plist')), 'Live tab'); await page.click('[data-k="ptab-plan"]'); ok(/Search revamp/.test(await textOf(page, '.plist')), 'Plan tab');
+  await page.reload(); await page.waitForSelector('.plist'); eq(await page.getAttribute('[data-k="ptab-plan"]', 'aria-pressed'), 'true', 'the tab is not remembered');
+});
+c('LP4', 'something never planned here goes straight to Live, reads Live, and stays out of the Plan', async page => {
+  await page.go('#/plan'); const count = await textOf(page, '.fcount'); await page.click('[data-k="ptab-live"]'); ok(/Nothing is live yet/.test(await textOf(page, '.plist')), 'the empty tab says nothing');
+  await page.click('[data-act="newlive"]'); await page.fill('#fm [name=name]', 'Payroll bridge'); await page.click('#fm [type=submit]'); await page.waitForSelector('.lvhead');
+  const x = (await GET('/api/projects')).find(z => z.name === 'Payroll bridge'); eq([x.live_on, x.has_plan], [iso(TODAY), false], 'stored'); ok(!/Planning/.test(await textOf(page, '#view')), 'reads Planning');
+  await page.click('[data-act="built"]'); ok(!/why\?/.test(await textOf(page, '.built')), 'it is asked for a plan'); await page.click('[data-k="ptab-plan"]'); ok(!/Payroll bridge/.test(await textOf(page, '.plist')), 'it is under Plan');
+  await page.go('#/plan'); eq(await textOf(page, '.fcount'), count, 'the Plan counts it'); await page.go('#/home'); ok(!/Payroll bridge/.test(await textOf(page, '#attn')), 'Home asks for something');
+});
+c('LP5', 'the log: a line, a change, a link, removal with Undo; two people on one line', async (page, extra) => {
+  const id = P().usage; await api('PUT', `/api/projects/${id}`, {live_on: iso(TODAY)}); await page.go(`#/project/${id}`, '#new-log');
+  for (const x of ['First thing', 'Second <b>thing</b>']) { await page.fill('#new-log', x); await page.keyboard.press('Enter'); await until(async () => (await textOf(page, '[data-k="log-sec"]')).includes(x), `${x} is not shown`); }
+  eq((await liveOf(id)).log.map(z => [z.text, z.noted_on]), [['Second <b>thing</b>', iso(TODAY)], ['First thing', iso(TODAY)]], 'stored');
+  await page.click('.logtext:has-text("First")'); await page.fill('#fm [name=text]', 'First thing, said better'); await page.fill('#fm [name=link]', 'nonsense'); await page.click('#fm [type=submit]'); await until(async () => /must start with http/.test(await textOf(page, '#ferr')), 'a bad link was taken');
+  await page.fill('#fm [name=link]', 'https://chat.example.com/a'); await page.click('#fm [type=submit]'); await until(async () => (await liveOf(id)).log[1].link === 'https://chat.example.com/a', 'not changed'); await page.waitForSelector('.logrow a:has-text("chat.example.com")');
+  /* Somebody else changes the line while its box is open here. */
+  await page.click('.logtext:has-text("Second")'); await api('PUT', `/api/log/${(await liveOf(id)).log[0].id}`, {text: 'Theirs'}); await page.fill('#fm [name=text]', 'Mine'); await page.click('#fm [type=submit]'); await page.waitForSelector('#layer :text("Theirs")'); eq((await liveOf(id)).log[0].text, 'Theirs', 'written over'); await page.keyboard.press('Escape');
+  await page.go('#/home'); await page.go(`#/project/${id}`, '.logrow'); await page.click('.logrow:has-text("Theirs") [data-act="logrm"]'); await until(async () => !/Theirs/.test(await textOf(page, '#view')), 'still shown'); await page.click('.toast button'); await until(async () => /Theirs/.test(await textOf(page, '#view')), 'Undo'); eq((await liveOf(id)).log.length, 2, 'removed for good');
+}, {allow: [/409/, /422/]});
+c('LP6', 'a sprint row names a live project from its tag: still extra, on the project with its hours, and back again; a deliverable takes its place', async page => {
+  const n = IDS.sprint, id = P().usage; await api('PUT', `/api/projects/${id}`, {live_on: iso(TODAY)});
+  await keepFile(n, async () => {
+    const f = await GET(`/api/sprints/${n}`), at = f.text.indexOf('Unplanned'), rest = f.text.slice(at).replace(/^\|[ |]*\|$/m, `| ${iso(TODAY)} | Clients could not log in | Production issue | @sam | 1h 30m | Rolled back |`); ok(rest !== f.text.slice(at), 'no empty row to fill');
+    await api('PUT', `/api/sprints/${n}`, {text: f.text.slice(0, at) + rest, mtime: f.mtime}); const find = async () => (await spPage(n)).rows.find(r => /^Clients/.test(r.task)), extraRows = (await spPage(n)).split.extra_rows;
+    await page.go(`#/sprint/${n}`, '.spt.rows'); const row = 'tr:has([data-was="Clients could not log in"])', tag = `${row} [data-act="srlink"]`; await page.click(tag); await page.waitForSelector('#pk .ddg:has-text("Live projects")'); await page.keyboard.type('usage'); await page.keyboard.press('Enter');
+    await until(async () => (await find()).project_ref === id, 'not named'); const r = await find(); ok(r.task_raw.endsWith(`[#P-${id}]`) && !r.linked, 'the file, or it counts as planned: ' + r.task_raw); eq((await spPage(n)).split.extra_rows, extraRows, 'extra rows');
+    await until(async () => (await textOf(page, tag)).trim() === 'Usage export', 'the tag does not name it'); eq(await page.inputValue(`${row} [data-sc$=":task"]`), 'Clients could not log in', 'the task shows the code');
+    const came = (await liveOf(id)).came_up; eq([came.count, came.hours, came.items[0].purpose], [1, 1.5, 'Production issue'], 'what came up');
+    /* A rename keeps it, a deliverable replaces it, extra clears it. */
+    await page.fill(`${row} [data-sc$=":task"]`, 'Clients could not sign in'); await page.click('.dates'); await until(async () => { const x = await find(); return x.task === 'Clients could not sign in' && x.project_ref === id; }, 'the rename lost it');
+    const again = 'tr:has([data-was="Clients could not sign in"]) [data-act="srlink"]'; await until(async () => page.$(again), 'row'); await page.click(again); await page.keyboard.type('reindex'); await page.waitForTimeout(80); const some = await page.$('#pk [role=option] .dchip'); if (!some) { await page.fill('#pk .ddq', ''); await page.fill('#pk .ddq', 'd-'); } await page.click('#pk [role=option]:has(.dchip) >> nth=0'); await until(async () => { const x = await find(); return x.linked && x.project_ref === null; }, 'a deliverable did not replace it: ' + (await find()).task_raw);
+    await page.waitForTimeout(200); await page.click(again); await page.click('#pk [role=option]:has(.xtag)'); await until(async () => (await find()).task_raw === 'Clients could not sign in', 'not plain extra again: ' + (await find()).task_raw);
+    /* The project's page lists it, and its sprint is a press away. */
+    await page.waitForTimeout(200); await page.click(again); await page.keyboard.type('usage'); await page.keyboard.press('Enter'); await until(async () => (await find()).project_ref === id, 'named again');
+    await page.go(`#/project/${id}`, '.came'); const shown = await textOf(page, '[data-k="came-sec"]'); ok(/1 item · 1h 30m/.test(shown) && /Clients could not sign in/.test(shown) && /Production issue · Rolled back/.test(shown) && /@sam/.test(shown), shown); await page.click(`.came a:has-text("Sprint ${n}")`); await page.waitForSelector('.spt.rows');
+  });
+});
+c('LP7', 'an enhancement: planned from the live project, each page names the other, and it blocks nothing', async page => {
+  const id = P().usage; await api('PUT', `/api/projects/${id}`, {live_on: iso(TODAY)}); await page.go(`#/project/${id}`); await page.click('[data-act="planenh"]'); await page.fill('#fm [name=name]', 'Usage export filters'); await page.click('#fm [type=submit]');
+  await page.waitForSelector('dt:has-text("Enhances")'); const x = (await GET('/api/projects')).find(z => z.name === 'Usage export filters'); eq([x.enhances, x.kind, x.stage], [id, 'enhancement', 'idea'], 'stored'); eq((await proj(x.id)).dependencies, [], 'a dependency was made');
+  await page.click('.prop:has-text("Enhances") a.chip'); await page.waitForSelector('.enhrow:has-text("Usage export filters")'); await page.go(`#/project/${x.id}`); await page.click('[data-k="pkenh"]'); await page.click('#pk [role=option]:has-text("No project")'); await until(async () => (await project1(x.id)).enhances === null, 'not disconnected'); await page.click('.toast button'); await until(async () => (await project1(x.id)).enhances === id, 'Undo');
+  /* Any project can say it later, from its menu. */
+  await page.go(`#/project/${P().search}`); ok(!(await page.$('[data-k="pkenh"]')), 'asked of a project that enhances nothing'); await page.click('[data-act="pmenu"]'); await page.click('#layer [data-act="pkenh"]'); await page.waitForSelector('#pk .dd'); await page.keyboard.type('usage export'); await page.click('#pk [role=option] >> nth=0'); await until(async () => (await project1(P().search)).enhances === id, 'from the menu');
+});
+c('LP8', 'a live page and both tabs fit at every width, long names included, and a colleague sees a new line without a reload', async (page, extra) => {
+  const id = P().usage, long = 'Client reconciliation and settlement reporting across regions'; await api('PUT', `/api/projects/${id}`, {live_on: iso(TODAY), name: long, stage: 'done', end_kind: 'finished', end_note: 'Nightly export'}); const other = await extra({dark: true}); await other.go(`#/project/${id}`, '#new-log');
+  await page.go(`#/project/${id}`, '#new-log'); await page.fill('#new-log', 'https://example.com/' + 'a'.repeat(180)); await page.keyboard.press('Enter'); await other.waitForSelector('.logtext', {timeout: 6000}); await page.click('[data-act="built"]');
+  for (const width of [390, 820, 1000, 1200, 1600]) { await page.setViewportSize({width, height: 900}); await page.waitForTimeout(150); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `scrolls sideways at ${width}`); }
+});
 c('SPR2', 'due soon while planning: the unplanned deliverable, and + Add row writes a linked row', async page => {
   await keepFile(IDS.next_sprint, async () => {
     await page.go(`#/sprint/${IDS.next_sprint}`, '#duesoon');

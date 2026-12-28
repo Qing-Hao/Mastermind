@@ -345,3 +345,27 @@ def test_case_15_a_sprint_files_history_shows_each_persons_own_change(client, mo
         read = client.get(f"/api/sprints/{number}/history/{version['snapshot']}").json()
         added = [row["text"] for row in read["change"] if row["kind"] == "add"]
         assert added == [f"{version['authors'][0]} was here"], version
+
+
+# --- after launch -------------------------------------------------------------------
+
+
+def test_case_16_a_finished_project_that_goes_live_loses_nothing_and_collects_what_came_up(client):
+    """People are using it now. Everything it was built with is still there, and
+    an incident written in a sprint shows on its page with the time it took."""
+    made = project(client, "Portal", stage="active")
+    client.put(f"/api/projects/{made['id']}", json={
+        "stage": "done", "end_kind": "finished", "end_note": "Clients see their invoices."})
+    before = plan(client, made["id"])
+    client.put(f"/api/projects/{made['id']}", json={"live_on": day(-30)})
+    number = client.post("/api/sprints", json={"start": day(0)}).json()["number"]
+    sprint = client.get(f"/api/sprints/{number}").json()
+    row = f"| {day(1)} | Login down [#P-{made['id']}] | Production issue | @sam | 2h | Rolled back |"
+    client.put(f"/api/sprints/{number}", json={"mtime": sprint["mtime"], "text": (
+        f"{sprint['text']}\n\n| Date | Task | Purpose | PIC | Actual Time | Remarks |\n"
+        f"|---|---|---|---|---|---|\n{row}\n")})
+    after = plan(client, made["id"])
+    assert after["phases"] == before["phases"] and after["milestones"] == before["milestones"]
+    assert after["project"]["end_note"] == "Clients see their invoices."
+    came = after["live"]["came_up"]
+    assert (came["count"], came["hours"], came["items"][0]["task"]) == (1, 2, "Login down")

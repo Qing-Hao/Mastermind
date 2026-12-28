@@ -1,6 +1,24 @@
 {
   "releases": [
     {
+      "version": "2026.12.10",
+      "date": "2026-12-28",
+      "changes": [
+        {
+          "title": "Live projects have a place of their own",
+          "text": "In the new view, the project list has two tabs, Plan and Live. Say a project is live when you finish it, or any time from its page, with any past day. A live page has a log for what you learn, and everything it was built with stays underneath. Something that was never planned here can be added straight to Live."
+        },
+        {
+          "title": "Unplanned work can say which live project it was for",
+          "text": "On the new Sprint page, press the tag in front of a task and pick a live project. Its page then lists the work under What came up, with the date, who did it, the time it took and the sprint. It still counts as extra work."
+        },
+        {
+          "title": "Enhancements are connected to what they enhance",
+          "text": "Plan an enhancement from a live project's page and it becomes its own project, with each page naming the other. A project can also say this later, from its menu, and can live on its own."
+        }
+      ]
+    },
+    {
       "version": "2026.12.9",
       "date": "2026-12-28",
       "changes": [
