@@ -56,6 +56,9 @@ from app.validation import (
     completion_fraction,
     deliverable_progress,
     find_dependency_cycle,
+    came_up,
+    is_live,
+    live_note_problem,
     win_problem,
     fortnight_milestones,
     fortnight_slice,
@@ -1020,6 +1023,10 @@ class ProjectIn(BaseModel):
     owner: str = ""
     # What to keep in mind about the project. Free text -- amendment 13.
     notes: str = ""
+    # In use already: a system that was never planned here (amendment 24).
+    live_on: str = ""
+    # The project it is an enhancement of. A connection, never a dependency.
+    enhances: int | None = None
 
 
 class ProjectPatch(BaseModel):
@@ -1041,6 +1048,11 @@ class ProjectPatch(BaseModel):
     end_kind: str | None = None
     end_note: str | None = None
     end_cause: str | None = None
+    # The day people began using it and the day they stopped, '' for neither; and
+    # the project it enhances, null for none. Amendment 24.
+    live_on: str | None = None
+    retired_on: str | None = None
+    enhances: int | None = None
     expect: Expectation = None
     # Why, when this write moves a committed date or takes the project back to
     # an idea. Required then, ignored by nothing: amendment 15.
@@ -1205,6 +1217,20 @@ class WinPatch(BaseModel):
     link: str | None = None
     images: list[WinImageIn] = []
     drop_images: list[int] = []
+    expect: Expectation = None
+
+
+class LiveNoteIn(BaseModel):
+    # A line in a live project's log -- PROMPT.md amendment 24. No day is today.
+    text: str
+    noted_on: str = ""
+    link: str = ""
+
+
+class LiveNotePatch(BaseModel):
+    text: str | None = None
+    noted_on: str | None = None
+    link: str | None = None
     expect: Expectation = None
 
 
@@ -1907,6 +1933,10 @@ def read_projects():
     # What tells a project that reached every checkpoint from one that was closed
     # by hand. Both read `done`, and only the first is work delivered.
     with_milestone_tally(projects, milestones)
+    # A live system that was never planned here has no plan to judge, and the new
+    # view keeps it out of the Plan (amendment 24).
+    for project in projects:
+        project["has_plan"] = bool(phases.get(project["id"]) or milestones.get(project["id"]))
     # Stable, so the db ordering survives inside each of the three groups.
     rank = {STAGE_DONE: 2, STAGE_IDEA: 1}
     projects.sort(key=lambda project: rank.get(project["derived_stage"], 0))
@@ -1931,6 +1961,8 @@ def add_project(request: Request, body: ProjectIn):
         kind=clean_kind(body.kind),
         owner=clean_owner(body.owner),
         notes=body.notes,
+        live_on=clean_date(body.live_on),
+        enhances=clean_enhances(body.enhances),
     )
     announce_roadmap()
     return project
@@ -2004,6 +2036,7 @@ def read_project_plan(project_id: int):
         "phases": enriched,
         "milestones": [with_variance(one) for one in milestones],
         "dependencies": dependencies,
+        "live": live_side(project),
         "warnings": [warning.as_dict() for warning in warnings],
         # Stripped for `write_settings`'s reason: every open page reads this.
         # The rules above were given the whole row; the browser is not.
@@ -2697,6 +2730,18 @@ DELIVERABLE_REF = re.compile(r"\[#([DM])-(\d+)\]|\bD-(\d+)\b")
 # editor draws it as.
 _LIST_LINE = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+(.*)$")
 _TASK_MARK = re.compile(r"^\[[ xX]\][ \t]+")
+
+
+# `[#P-12]` is live project 12, named by the row its work was for (PROMPT.md
+# amendment 24). Bracketed only, for `M`'s reason. Apart from `DELIVERABLE_REF`
+# on purpose: it links nothing to the plan, has no tick, and a row holding only
+# this is still extra.
+PROJECT_REF = re.compile(r"\[#P-(\d+)\]")
+
+
+def without_refs(text):
+    """One line of a cell as words: every reference taken out, spaces closed up."""
+    return " ".join(PROJECT_REF.sub("", DELIVERABLE_REF.sub("", text)).split())
 
 
 def _ref_key(found):
@@ -3548,7 +3593,8 @@ def review_rows(text, handles):
             def cell(index):
                 return row[index].strip() if 0 <= index < len(row) else ""
 
-            task = cell(one["task_at"]) or next((text.strip() for text in row if text.strip()), "")
+            task = PROJECT_REF.sub("", cell(one["task_at"])).strip() or next(
+                (text.strip() for text in row if text.strip()), "")
             pic = cell(one["pic_at"])
             if kind == REVIEW_INTERRUPT and not cell(one["task_at"]) and not pic:
                 continue
@@ -3985,15 +4031,18 @@ def sprint_page_tables(text):
         table = one["table"]
         positions = task_positions(one["head"])
         task_at = max(0, positions["task"])
-        refs, labels, in_task, under = [], [], [], []
-        for row in table["rows"]:
+        refs, labels, in_task, under, project_refs = [], [], [], [], {}
+        for at, row in enumerate(table["rows"]):
+            named = next((found for found in map(PROJECT_REF.search, row) if found), None)
+            if named:
+                project_refs[at] = int(named.group(1))
             ids = []
             for (kind, one_id), _ in row_references(row):
                 if kind == "D" and one_id not in ids:
                     ids.append(one_id)
             refs.append(ids)
             cell = row[task_at] if task_at < len(row) else ""
-            labels.append(" ".join(DELIVERABLE_REF.sub("", cell_lines(cell)[0]).split()))
+            labels.append(without_refs(cell_lines(cell)[0]))
             under.append([{**one, "refs": [f"{kind}-{number}" for kind, number in
                                            (_ref_key(found) for found in DELIVERABLE_REF.finditer(one["text"]))],
                            "text": " ".join(DELIVERABLE_REF.sub("", one["text"]).split())}
@@ -4003,7 +4052,7 @@ def sprint_page_tables(text):
                        "section": one["section"],
                        "table_total": table_total(table, positions),
                        "rows": table["rows"], "total": total_label_row(table["rows"], positions),
-                       "refs": refs,
+                       "refs": refs, "project_refs": project_refs,
                        "labels": labels, "subtasks": under, "ref_in_task": in_task})
     return tables
 
@@ -4181,6 +4230,9 @@ def read_sprint_page(number: int):
         "choices": deliverable_choices(
             [one for one in deliverables if one["project_id"] in live],
             {pid: one["due"] for pid, one in phases.items()}, planned, today),
+        # What a row that is not plan work can be for, picked under the deliverables.
+        "live_projects": [{"id": one["id"], "name": one["name"]} for one in projects.values()
+                          if is_live(one)],
         "carry": [row for row in rows if row["state"] != "done"],
         "mode": None, "day": 0, "days": 0,
         "due_soon": {"phases": [], "checkpoints": []}, "touches": [],
@@ -4190,6 +4242,8 @@ def read_sprint_page(number: int):
                    if task_positions(one["head"])["pic"] >= 0],
             groups["groups"], {pid: one["name"] for pid, one in projects.items()}),
     }
+    for row in rows:
+        row["project_name"] = projects.get(row["project_ref"], {}).get("name", "")
     for row in page["carry"]:
         found = info.get(row["ref"]) if row["ref"] is not None else None
         row["due"] = found["due"].isoformat() if found and found["due"] else ""
@@ -4870,12 +4924,112 @@ def edit_project(request: Request, project_id: int, body: ProjectPatch):
         fields["kind"] = clean_kind(fields["kind"])
     if "owner" in fields:
         fields["owner"] = clean_owner(fields["owner"])
+    for field in ("live_on", "retired_on"):
+        if field in fields:
+            fields[field] = clean_date(fields[field])
+    if "enhances" in fields:
+        fields["enhances"] = clean_enhances(fields["enhances"], project_id)
     author = signed_in_name(request)
     updated = db.update_project(project_id, fields, author=author, reason=reason, cause=cause)
     if "stage" in fields and crosses_commitment(project["stage"], fields["stage"]):
         fill_empty_baselines(project_id, author=author, reason=reason, cause=cause)
     announce_roadmap()
     return updated
+
+
+def clean_enhances(value, project_id=None):
+    """The project an enhancement names, or None. It has to exist and be another one."""
+    if value is None:
+        return None
+    if value == project_id or db.get_project(value) is None:
+        raise HTTPException(status_code=422, detail="That project cannot be enhanced: it is not there.")
+    return value
+
+
+@app.post("/api/projects/{project_id}/log", status_code=201)
+def add_live_note(request: Request, project_id: int, body: LiveNoteIn):
+    """Write a line in a project's log. PROMPT.md amendment 24."""
+    require_project(project_id)
+    entry = clean_live_note({"text": body.text, "link": body.link,
+                             "noted_on": body.noted_on or date.today().isoformat()})
+    note = db.create_live_note(project_id, author=signed_in_name(request), **entry)
+    announce_roadmap()
+    return note
+
+
+@app.put("/api/log/{note_id}")
+def edit_live_note(request: Request, note_id: int, body: LiveNotePatch):
+    note = require_live_note(note_id)
+    fields = {key: value for key, value in body.model_dump(exclude_unset=True).items()
+              if value is not None}
+    require_unchanged(note, fields.pop("expect", None), "line")
+    entry = clean_live_note({**{key: note[key] for key in ("text", "noted_on", "link")}, **fields})
+    note = db.update_live_note(note_id, {key: entry[key] for key in fields},
+                               author=signed_in_name(request))
+    announce_roadmap()
+    return note
+
+
+@app.delete("/api/log/{note_id}", status_code=204)
+def remove_live_note(note_id: int):
+    require_live_note(note_id)
+    db.delete_live_note(note_id)
+    announce_roadmap()
+
+
+def clean_live_note(entry):
+    """A log line tidied, or a 422 saying what is missing."""
+    entry = {"text": " ".join(entry["text"].split()), "link": entry["link"].strip(),
+             "noted_on": entry["noted_on"].strip()}
+    problem = live_note_problem(entry)
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
+    return entry
+
+
+def require_live_note(note_id):
+    note = db.get_live_note(note_id)
+    if note is None:
+        raise HTTPException(status_code=404, detail="That line is not in the log any more.")
+    return note
+
+
+def project_came_up(project_id):
+    """Every sprint row naming this project, read from the files each time."""
+    found = []
+    for number, name in sprint_files(SPRINTS_DIR):
+        try:
+            text = read_sprint_file(os.path.join(SPRINTS_DIR, name))
+        except (OSError, UnicodeDecodeError):
+            continue
+        # One plain search first: most files name no live project at all.
+        if f"[#P-{project_id}]" not in text:
+            continue
+        window = sprint_window_from_heading(text.partition("\n")[0])
+        for row in sprint_rows(sprint_page_tables(text)):
+            if row["project_ref"] == project_id:
+                found.append({"sprint": number, "start": window["start"] if window else "",
+                              **{key: row[key] for key in (
+                                  "block", "row", "task", "purpose", "remarks", "pic", "date",
+                                  "time", "status", "state")}})
+    return came_up(found)
+
+
+def live_side(project):
+    """What a project's page shows beside its plan: amendment 24, derived on read.
+
+    The log and what came up are there for a project that is or was live. An
+    enhancement and what it enhances name each other whether or not either is.
+    """
+    others = {one["id"]: one for one in db.list_projects()}
+    known = lambda one: {"id": one["id"], "name": one["name"], "live": is_live(one)}
+    used = bool(project.get("live_on"))
+    return {
+        "log": db.list_live_notes(project["id"]) if used else [],
+        "came_up": project_came_up(project["id"]) if used else came_up([]),
+        "enhances": known(others[project["enhances"]]) if project.get("enhances") in others else None,
+        "enhanced_by": [known(one) for one in others.values() if one.get("enhances") == project["id"]],
+    }
 
 
 @app.delete("/api/projects/{project_id}", status_code=204)

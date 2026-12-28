@@ -197,6 +197,14 @@ CREATE TABLE IF NOT EXISTS {name} (
     -- 'done' and never typed. '' for a project not ended, or ended before
     -- amendment 18. The page's project list archives two weeks after it.
     end_on            TEXT NOT NULL DEFAULT '',
+    -- The day people began using it, and the day they stopped (YYYY-MM-DD), each
+    -- written by somebody pressing it. **Not a stage and not a `kind`**: no
+    -- rule, stage, date or warning reads either. PROMPT.md amendment 24.
+    live_on           TEXT NOT NULL DEFAULT '',
+    retired_on        TEXT NOT NULL DEFAULT '',
+    -- The project this one is an enhancement of, or NULL. Not a dependency: it
+    -- moves nothing and warns about nothing, and either project outlives the other.
+    enhances          INTEGER REFERENCES project(id) ON DELETE SET NULL,
     created_at        TEXT NOT NULL,
     updated_at        TEXT NOT NULL
 );
@@ -320,6 +328,17 @@ CREATE TABLE IF NOT EXISTS quarter_goal (
     goal     TEXT NOT NULL DEFAULT '',
     target   TEXT NOT NULL DEFAULT '',
     achieved INTEGER NOT NULL DEFAULT 0 CHECK (achieved IN (0, 1))
+);
+
+-- What was learned about a live project, a line at a time -- PROMPT.md amendment
+-- 24. For remembering: **no status, reply, assignee or due day**, which is where
+-- it would become a tracker. Who wrote a line is in `item_version`, not here.
+CREATE TABLE IF NOT EXISTS live_note (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+    noted_on   TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    link       TEXT NOT NULL DEFAULT ''
 );
 
 -- Wins: what the team achieved, and what others said about the work --
@@ -536,7 +555,8 @@ SCHEMA = SETTINGS_TABLE + PROJECT_TABLE.format(name="project") + REST_OF_SCHEMA
 PROJECT_COLUMNS = (
     "id", "name", "description", "goal", "start_date", "velocity_override",
     "stage", "track", "tier", "kind", "owner", "notes",
-    "end_kind", "end_note", "end_cause", "end_on", "created_at", "updated_at",
+    "end_kind", "end_note", "end_cause", "end_on", "live_on", "retired_on", "enhances",
+    "created_at", "updated_at",
 )
 
 # Phase-level dependency rows, translated up to the projects they belonged to.
@@ -638,6 +658,10 @@ ADDED_COLUMNS = [
     # A project done before this has no day it ended; the list falls back to
     # its last checkpoint, or its last change.
     ("project", "end_on", "TEXT NOT NULL DEFAULT ''"),
+    # Amendment 24. Nothing is live until somebody says so.
+    ("project", "live_on", "TEXT NOT NULL DEFAULT ''"),
+    ("project", "retired_on", "TEXT NOT NULL DEFAULT ''"),
+    ("project", "enhances", "INTEGER REFERENCES project(id) ON DELETE SET NULL"),
     # Whether `migrate_ready_stage` has run on this file. Named `migrated_` so
     # `settings_for_export` strips it: it describes this file's history, not
     # the dataset, and `import_all` never writes it.
@@ -1090,7 +1114,7 @@ def list_issue_changes(limit=CHANGE_LOG_LIMIT):
 
 # The rows a version row may describe. A table not on this list has no history,
 # and adding one is a decision, not a convenience.
-VERSIONED = ("project", "phase", "deliverable", "milestone", "quarter_goal")
+VERSIONED = ("project", "phase", "deliverable", "milestone", "quarter_goal", "live_note")
 
 # Written like any other column and never logged. `updated_at` is bookkeeping
 # rather than something somebody typed, and `sort_order` is a drag: "who
@@ -1547,16 +1571,17 @@ def get_project(project_id):
 
 def create_project(name, start_date, description="", goal="", velocity_override=None,
                    stage="active", track="", tier=0, kind="", owner="", notes="",
-                   author=""):
+                   live_on="", enhances=None, author=""):
     timestamp = now_iso()
     with connect() as connection:
         cursor = connection.execute(
             """INSERT INTO project (name, description, goal, start_date,
                                     velocity_override, stage, track, tier, kind,
-                                    owner, notes, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                    owner, notes, live_on, enhances,
+                                    created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (name, description, goal, start_date, velocity_override, stage, track,
-             tier, kind, owner, notes, timestamp, timestamp),
+             tier, kind, owner, notes, live_on, enhances, timestamp, timestamp),
         )
         project_id = cursor.lastrowid
     record_creation("project", project_id, name, author)
@@ -1566,7 +1591,8 @@ def create_project(name, start_date, description="", goal="", velocity_override=
 def update_project(project_id, fields, author="", reason="", cause=""):
     allowed = {"name", "description", "goal", "start_date", "velocity_override",
                "stage", "track", "tier", "kind", "owner", "notes",
-               "end_kind", "end_note", "end_cause", "end_on"}
+               "end_kind", "end_note", "end_cause", "end_on",
+               "live_on", "retired_on", "enhances"}
     updates = {key: value for key, value in fields.items() if key in allowed}
     if updates:
         update_versioned("project", "project", project_id, updates, author,
@@ -1629,6 +1655,8 @@ def delete_project(project_id):
         forget_many(connection, "phase", phase_ids)
         forget_many(connection, "deliverable", deliverable_ids)
         forget_many(connection, "milestone", milestone_ids)
+        forget_many(connection, "live_note", [row["id"] for row in connection.execute(
+            "SELECT id FROM live_note WHERE project_id = ?", (project_id,)).fetchall()])
         forget_many(connection, "project", [project_id])
         connection.execute("DELETE FROM project WHERE id = ?", (project_id,))
 
@@ -2045,6 +2073,45 @@ def delete_quarter_goal(period):
         connection.execute("DELETE FROM quarter_goal WHERE period = ?", (period,))
 
 
+# --- a live project's log ------------------------------------------------------
+
+
+def list_live_notes(project_id):
+    """One project's log, newest day first."""
+    with connect() as connection:
+        return rows_to_dicts(connection.execute(
+            "SELECT * FROM live_note WHERE project_id = ? ORDER BY noted_on DESC, id DESC",
+            (project_id,)).fetchall())
+
+
+def get_live_note(note_id):
+    with connect() as connection:
+        row = connection.execute("SELECT * FROM live_note WHERE id = ?", (note_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def create_live_note(project_id, noted_on, text, link="", author=""):
+    with connect() as connection:
+        note_id = connection.execute(
+            "INSERT INTO live_note (project_id, noted_on, text, link) VALUES (?, ?, ?, ?)",
+            (project_id, noted_on, text, link)).lastrowid
+    record_creation("live_note", note_id, text, author)
+    return get_live_note(note_id)
+
+
+def update_live_note(note_id, fields, author=""):
+    updates = {key: value for key, value in fields.items() if key in ("noted_on", "text", "link")}
+    if updates:
+        update_versioned("live_note", "live_note", note_id, updates, author)
+    return get_live_note(note_id)
+
+
+def delete_live_note(note_id):
+    with connect() as connection:
+        forget_many(connection, "live_note", [note_id])
+        connection.execute("DELETE FROM live_note WHERE id = ?", (note_id,))
+
+
 # --- wins --------------------------------------------------------------------
 
 WIN_COLUMNS = ("project_id", "summary", "said_by", "won_on", "link")
@@ -2188,6 +2255,7 @@ def export_all():
         quarter_goals = rows_to_dicts(
             connection.execute("SELECT * FROM quarter_goal").fetchall()
         )
+        live_notes = rows_to_dicts(connection.execute("SELECT * FROM live_note").fetchall())
         wins = rows_to_dicts(connection.execute("SELECT * FROM win").fetchall())
         win_images = [
             {**dict(row), "data": base64.b64encode(row["data"]).decode("ascii")}
@@ -2232,7 +2300,9 @@ def export_all():
         # live file -- so an old backup restores as it was shown when made.
         # 17 added wins and win_images, the pictures as base64
         # (amendment 22). A pre-17 file has none.
-        "version": 17,
+        # 18 added project.live_on / retired_on / enhances and live_notes
+        # (amendment 24). In a pre-18 file nothing is live.
+        "version": 18,
         "exported_at": now_iso(),
         # Sign-in configuration is stripped rather than exported. It describes
         # this deployment's gate, not the dataset -- an issuer and an allowlist
@@ -2264,6 +2334,7 @@ def export_all():
         "dependencies": dependencies,
         "milestones": milestones,
         "quarter_goals": quarter_goals,
+        "live_notes": live_notes,
         "wins": wins,
         "win_images": win_images,
     }
@@ -2341,6 +2412,7 @@ def import_all(payload):
         connection.execute("DELETE FROM item_version")
         connection.execute("DELETE FROM project_dependency")
         connection.execute("DELETE FROM quarter_goal")
+        connection.execute("DELETE FROM live_note")
         connection.execute("DELETE FROM win_image")
         connection.execute("DELETE FROM win")
         connection.execute("DELETE FROM milestone")
@@ -2380,8 +2452,9 @@ def import_all(payload):
                 """INSERT INTO project (id, name, description, goal, start_date,
                                         velocity_override, stage, track, tier,
                                         kind, owner, notes, end_kind, end_note,
-                                        end_cause, end_on, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                        end_cause, end_on, live_on, retired_on,
+                                        created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     project["id"], project["name"], project.get("description", ""),
                     project.get("goal", ""),
@@ -2406,6 +2479,9 @@ def import_all(payload):
                     project.get("end_note") or "",
                     project.get("end_cause") or "",
                     project.get("end_on") or "",
+                    # Anything before 18 had nothing live.
+                    project.get("live_on") or "",
+                    project.get("retired_on") or "",
                     # A version-9 file carries `draft_complete`. It is read and
                     # discarded rather than translated: the milestone list is
                     # what answers that question now, and inventing a checkpoint
@@ -2415,6 +2491,13 @@ def import_all(payload):
                     project.get("updated_at") or now_iso(),
                 ),
             )
+
+        # Once every project is in: one may enhance a project later in the file.
+        held = {project["id"] for project in payload.get("projects", [])}
+        connection.executemany(
+            "UPDATE project SET enhances = ? WHERE id = ?",
+            [(project["enhances"], project["id"]) for project in payload.get("projects", [])
+             if project.get("enhances") in held and project["enhances"] != project["id"]])
 
         for phase in payload.get("phases", []):
             connection.execute(
@@ -2486,6 +2569,14 @@ def import_all(payload):
                     as_flag(quarter_goal.get("achieved", 0)),
                 ),
             )
+
+        # Absent before version 18.
+        for entry in payload.get("live_notes", []):
+            link = entry.get("link") or ""
+            connection.execute(
+                "INSERT INTO live_note (id, project_id, noted_on, text, link) VALUES (?, ?, ?, ?, ?)",
+                (entry["id"], entry["project_id"], entry.get("noted_on", ""),
+                 entry.get("text", ""), link if web_link(link) else ""))
 
         # Absent before version 17. A link or a picture is served to a browser, so
         # each is checked here as it is on the way in through the page.

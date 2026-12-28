@@ -90,6 +90,9 @@ const S = {
 };
 try { const m = localStorage.getItem('mm-calm-mode'); st.mode = m === 'dark' || m === 'light' ? m : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (e) {}
 
+try { st.ptab = localStorage.getItem('mm-calm-tab') === 'live' ? 'live' : 'plan'; } catch (e) { st.ptab = 'plan'; }
+st.built = new Set(); st.cameAll = new Set(); st.tabFor = '';
+
 /* The cause list (amendment 17). The team may add a word; the server's list wins once it sends one. */
 const BASE_CAUSES = ['Scope grew', 'Estimate was off', 'Waiting on another team', 'People away', 'Priority changed', 'Other'];
 const causes = () => {
@@ -227,7 +230,7 @@ async function loadSettings(pid) {
 const UNDO_MS = 8000;
 const leaving = new Map();   // `kind:id` -> {path, timer}
 const stays = (kind, row) => !leaving.has(`${kind}:${row.id}`);
-const prune = plan => plan && ({...plan, milestones: plan.milestones.filter(m => stays('milestone', m)), phases: plan.phases.map(q => ({...q, deliverables: (q.deliverables || []).filter(z => stays('deliverable', z))}))});
+const prune = plan => plan && ({...plan, live: plan.live && {...plan.live, log: plan.live.log.filter(z => stays('live_note', z))}, milestones: plan.milestones.filter(m => stays('milestone', m)), phases: plan.phases.map(q => ({...q, deliverables: (q.deliverables || []).filter(z => stays('deliverable', z))}))});
 function removeLater(kind, row) {
   const key = `${kind}:${row.id}`, path = `/api/${ENT_PATH[kind]}/${row.id}`, draw = () => { if (S.plan && S.planRead) S.plan = prune(S.planRead); render(true); };
   const send = async () => { try { await api(path, {method: 'DELETE'}); } catch (e) { fail(e); } await load(); leaving.delete(key); if (S.planRead) S.plan = prune(S.planRead); render(); };
@@ -668,7 +671,7 @@ async function conflict(detail) {
   focusFirst();
   refresh();
 }
-const FIELD_NAME = {name: 'Name', owner: 'Owner', goal: 'Goal', notes: 'Notes', track: 'Track', kind: 'Kind', tier: 'Tier', challenge: 'Challenge', goal_text: 'Goal', effort_points: 'Points', duration_weeks: 'Weeks', start_date: 'Start', target_date: 'Target', velocity_override: 'Velocity', status: 'Status', stage: 'Stage', project_template: 'Goal template'};
+const FIELD_NAME = {name: 'Name', owner: 'Owner', goal: 'Goal', notes: 'Notes', track: 'Track', kind: 'Kind', tier: 'Tier', challenge: 'Challenge', goal_text: 'Goal', effort_points: 'Points', duration_weeks: 'Weeks', start_date: 'Start', target_date: 'Target', velocity_override: 'Velocity', status: 'Status', stage: 'Stage', project_template: 'Goal template', live_on: 'Live since', retired_on: 'No longer in use', enhances: 'Enhances', text: 'The line', noted_on: 'The day'};
 function close() { $('#layer').innerHTML = ''; if (renderWanted) setTimeout(() => render(), 0); }
 function focusFirst() { const l = $('#layer'); (l.querySelector('[autofocus]') || l.querySelector('textarea, input:not([type=hidden]), .btn, button:not(.x)'))?.focus(); }
 function trapTab(e) {
@@ -829,7 +832,7 @@ function pickDate(btn, {cur, onPick, clear}) {
 const BLAME_ENTITIES = ['project', 'phase', 'deliverable', 'milestone'];
 let blameSeq = 0;
 async function loadBlame(plan) {
-  const seq = ++blameSeq, want = {project: [plan.project.id], phase: plan.phases.map(q => q.id), deliverable: plan.phases.flatMap(q => q.deliverables.map(x => x.id)), milestone: plan.milestones.map(m => m.id)};
+  const seq = ++blameSeq, want = {project: [plan.project.id], phase: plan.phases.map(q => q.id), deliverable: plan.phases.flatMap(q => q.deliverables.map(x => x.id)), milestone: plan.milestones.map(m => m.id), live_note: ((plan.live || {}).log || []).map(z => z.id)};
   const found = {};
   await Promise.all(Object.entries(want).filter(([, ids]) => ids.length).map(async ([ent, ids]) => {
     try { const r = await api(`/api/blame/${ent}?ids=${ids.join(',')}`); for (const [id, fields] of Object.entries(r.blame || {})) found[`${ent}:${id}`] = fields; }
@@ -895,6 +898,13 @@ function doneLabel(p) {
   return p.end_kind === 'finished' ? 'Done · Finished' : p.end_kind === 'closed' ? 'Done · Closed, not finished' : 'Done';
 }
 const committed = p => (p.stage || '') !== 'idea';
+/* Live is a switch beside where the plan stands, never part of it (amendment 24).
+   One that was never planned here has no plan to show, so it stays out of the Plan. */
+const isLive = p => !!p.live_on && !p.retired_on;
+const planless = p => !!p.live_on && p.has_plan === false;
+const inPlan = p => !planless(p) && !(isLive(p) && stageOf(p) === 'done');
+const liveDot = '<i class="livedot"></i>';
+const hoursText = h => { const m = Math.round(h * 60), a = Math.floor(m / 60), b = m % 60; return [a && a + 'h', (b || !a) && b + 'm'].filter(Boolean).join(' '); };
 const projectById = id => S.projects.find(p => p.id === +id) || (S.plan && S.plan.project.id === +id ? S.plan.project : null);
 const phaseEnd = q => q.end_date ? d(q.end_date) : (q.start_date ? add(d(q.start_date), Math.round((q.duration_weeks || 0) * 7)) : null);
 /* Days a phase has run past its planned end, still open. */
@@ -1035,7 +1045,7 @@ function home() {
     + ready.map(({p, it}) => row('ok', `#/project/${p.id}?phase=${it.phase_id}`, it.name || it.phase_name || 'Phase', esc(p.name || ''), ownerChip(p), '<span class="px ok">ready to close</span>', `${p.name}: every deliverable ticked, the phase is not marked done`, `rdy-${it.phase_id}`)).join('');
   const me = st.as || S.me, mine = S.mine && S.mine.known ? S.mine.rows.filter(r => r.state !== 'done') : [];
   const mineSp = mine.reduce((a, r) => a + (parseFloat(r.points) || 0), 0), notStarted = mine.filter(r => /not\s*started|to\s*do/i.test(r.status || '')).length;
-  const plate = mine.map((r, i) => row('blue', '#/sprint/' + r.sprint, r.task.split(CELL_BREAK)[0].replace(/\*\*/g, ''), `${r.role === 'pic' ? 'PIC' : 'Review'}${r.points ? ` · ${esc(r.points)} SP` : ''}`, '', `<span class="px ${/block|wait|hold/i.test(r.status) ? 'late' : /progress|review|pr\b|test/i.test(r.status) ? 'date' : 'plain'}">${esc(r.status || 'No status')}</span>`, `${r.role === 'pic' ? 'You are PIC' : 'You review'} · sprint ${r.sprint}`, `mine-${i}`)).join('');
+  const plate = mine.map((r, i) => row('blue', '#/sprint/' + r.sprint, plainText(r.task.split(CELL_BREAK)[0].replace(/\*\*/g, '')), `${r.role === 'pic' ? 'PIC' : 'Review'}${r.points ? ` · ${esc(r.points)} SP` : ''}`, '', `<span class="px ${/block|wait|hold/i.test(r.status) ? 'late' : /progress|review|pr\b|test/i.test(r.status) ? 'date' : 'plain'}">${esc(r.status || 'No status')}</span>`, `${r.role === 'pic' ? 'You are PIC' : 'You review'} · sprint ${r.sprint}`, `mine-${i}`)).join('');
   const up = pf.milestones.filter(m => !m.achieved && m.target_date && d(m.target_date) >= TODAY && d(m.target_date) <= add(TODAY, 60)).sort((a, b) => a.target_date < b.target_date ? -1 : 1);
   const coming = up.map(m => { const p = byId(m.project_id); return row('', `#/project/${p.id}`, m.name, esc(p.name || ''), ownerChip(p), `<span class="px plain">in ${days(TODAY, d(m.target_date))} d</span>`, `${p.name}: due ${fmtY(d(m.target_date))}`, `up-${m.id}`); }).join('');
   const SR = sprintRows(), sp = SR.reduce((a, l) => a + l.sp, 0), spDone = SR.filter(l => l.done).reduce((a, l) => a + l.sp, 0);
@@ -1064,19 +1074,28 @@ function plist() {
   /* Amendment 18: two weeks after the day it was ended. A project done before
      the amendment has no end_on: its last checkpoint, else its last change. */
   const cut = new Date(TODAY); cut.setDate(cut.getDate() - ARCHIVE_DAYS);
-  const endOf = p => p.end_on || p.last_reached_on || (p.updated_at || '').slice(0, 10);
-  const archived = p => stageOf(p) === 'done' && !!endOf(p) && d(endOf(p)) < cut;
-  const live = S.projects.filter(p => !['idea', 'done'].includes(stageOf(p))).sort((a, b) => (stageOf(b) === 'overdue') - (stageOf(a) === 'overdue') || (a.tier || 9) - (b.tier || 9));
-  const ideas = S.projects.filter(p => stageOf(p) === 'idea'), done = S.projects.filter(p => stageOf(p) === 'done' && !archived(p)), arch = S.projects.filter(archived);
+  const over = p => stageOf(p) === 'done' || planless(p);   // one with no plan here is over once nobody uses it
+  const endOf = p => [stageOf(p) === 'done' ? p.end_on || p.last_reached_on || (p.updated_at || '').slice(0, 10) : '', p.retired_on || ''].sort().pop();
+  const archived = p => over(p) && !!endOf(p) && d(endOf(p)) < cut;
+  const planned = S.projects.filter(p => inPlan(p) || (planless(p) && !isLive(p))), used = S.projects.filter(isLive).sort((a, b) => a.name.localeCompare(b.name));
+  /* Opening a project shows the tab it is in, and so does its going live or out of
+     use. Once each: the other tab can still be looked at from its page. */
+  const cur = st.view === 'project' && S.projects.find(p => p.id === st.pid), at = cur && [cur.id, isLive(cur), inPlan(cur)].join();
+  if (cur && st.tabFor !== at) { st.tabFor = at; if (!(st.ptab === 'live' ? used : planned).includes(cur)) setTab(isLive(cur) ? 'live' : 'plan'); }
+  const live = planned.filter(p => !over(p) && stageOf(p) !== 'idea').sort((a, b) => (stageOf(b) === 'overdue') - (stageOf(a) === 'overdue') || (a.tier || 9) - (b.tier || 9));
+  const ideas = planned.filter(p => !over(p) && stageOf(p) === 'idea'), done = planned.filter(p => over(p) && !archived(p)), arch = planned.filter(archived);
   const here = list => st.view === 'project' && list.some(p => p.id === st.pid);
   const showArch = st.arch || here(arch);
   const it = p => `<a class="pli" href="#/project/${p.id}" ${st.view === 'project' && p.id === st.pid ? 'aria-current="page"' : ''}>${stageOf(p) === 'idea' ? ic('idea', 15) : pie(p, 15)}<span>${esc(p.name)}</span></a>`;
   const grp = (t, list) => list.length ? `<div class="plg">${t}</div>${list.map(it).join('')}` : '';
   const fold = (act, t, tip, list, open) => list.length ? `<button type="button" class="pli fold" data-act="${act}" aria-expanded="${open}" data-tip="${tip}">${ic('folder', 15)}<span>${t}</span><span class="n">${list.length}</span></button>${open ? list.map(it).join('') : ''}` : '';
-  return `<nav class="plist" aria-label="Projects"><div class="plh"><span>Projects</span><button type="button" class="lblplus" data-act="newproj" aria-label="New project" data-tip="New project">${ic('plus', 15, 2)}</button></div>
-    ${grp('In flight', live)}${grp('Ideas', ideas)}${grp('Completed', done)}
-    ${fold('arch', 'Archive', 'Ended more than two weeks ago', arch, showArch)}</nav>`;
+  return `<nav class="plist" aria-label="Projects"><div class="plh"><span>Projects</span><button type="button" class="lblplus" data-act="${st.ptab === 'live' ? 'newlive' : 'newproj'}" aria-label="${st.ptab === 'live' ? 'Add something already in use' : 'New project'}" data-tip="${st.ptab === 'live' ? 'Add something already in use' : 'New project'}">${ic('plus', 15, 2)}</button></div>
+    <div class="seg ptabs" role="group" aria-label="Which projects">${[['plan', 'Plan', 'Work with a plan'], ['live', 'Live', 'What people are using now']].map(([k, t, tip]) => `<button type="button" data-act="ptab" data-to="${k}" data-k="ptab-${k}" aria-pressed="${st.ptab === k}" data-tip="${tip}">${t}</button>`).join('')}</div>
+    ${st.ptab === 'live' ? (used.length ? used.map(p => `<a class="pli" href="#/project/${p.id}" ${st.view === 'project' && p.id === st.pid ? 'aria-current="page"' : ''}>${liveDot}<span>${esc(p.name)}</span>${inPlan(p) ? '<span class="n" data-tip="Its planned work is not finished">also in Plan</span>' : ''}</a>`).join('') : '<p class="plnone">Nothing is live yet. On a project, press “Not live yet” beside In use.</p>') + '</nav>' : `${grp('In flight', live)}${grp('Ideas', ideas)}${grp('Completed', done)}
+    ${fold('arch', 'Archive', 'Ended more than two weeks ago', arch, showArch)}</nav>`}`;
 }
+/* The browser's own memory: which tab somebody left open is nobody else's business. */
+function setTab(to) { st.ptab = to; try { localStorage.setItem('mm-calm-tab', to); } catch (e) {} }
 const projectView = () => S.plan && S.plan.project.id === st.pid ? project() : `<div class="page"><p class="lede">${esc(S.error) || (S.plan === null ? 'That project is not there any more.' : 'Loading…')}</p></div>`;
 
 const STEP_WHY = {
@@ -1360,11 +1379,23 @@ function project() {
   const stTag = closed ? '<span class="tag warn">Done · Closed, not finished</span>' : `<span class="tag ${TAG[stg] || 'plain'}">${esc(doneLabel(p))}${st.shot ? '' : ' · why?'}</span>`;
   const sp = A.weeks ? null : [A.s, A.e];
   const nUndated = phs.filter(q => !q.start_date).length;
+  const bare = !!p.live_on && !phs.length && !mss.length, settled = isLive(p) && !st.shot && (isDone || bare), side = plan.live || {log: [], came_up: {items: []}, enhanced_by: []};
+  const now = p.live_on && !st.shot ? logSection(p, side) + cameSection(p, side) : '', bigger = st.shot ? '' : enhSection(p, side), openB = st.built.has(p.id);
+  const head = settled ? `<div class="crumb"><span>Live</span><span>/</span><span>${esc(p.track || 'No track')}</span></div>` : '';
+  const lvHead = settled ? `<p class="lvhead"><button type="button" class="statusbtn" data-act="livemenu" data-k="livemenu-top" aria-haspopup="menu"><span class="tag ok">Live since ${fmtY(d(p.live_on))}</span></button>${bare ? '' : `<span class="tag plain">${esc(doneLabel(p))}</span>`}<button type="button" class="propbtn" data-act="pkowner" data-k="pkowner-top">${p.owner ? `${who(p.owner)} answers for it` : '<span style="color:var(--late);font-weight:600">No owner</span>'}${ic('chev', 13, 2)}</button></p>${finished && p.end_note ? `<p class="lede">Delivered: ${esc(p.end_note)}</p>` : ''}` : '';
+  /* Everything it was planned with is one press away and works as it did: nothing moved, nothing left. */
+  const builtHead = `<section class="sec"><div class="sec-h"><button type="button" class="foldh" data-act="built" data-k="built" aria-expanded="${openB}">${ic('chev', 16, 2)}<h2>${bare ? 'Details' : 'How it was built'}</h2></button><span class="aside">${bare ? 'its track, its goal, and a plan if it ever gets one' : 'its goal, phases, checkpoints, dates and wins, as you left them'}</span></div></section>`;
+  const inUse = isLive(p) ? `<button type="button" class="propbtn" data-act="livemenu" data-k="livemenu" aria-haspopup="menu" ${blameAt('project', p.id, 'live_on')}>${liveDot}Since ${fmtY(d(p.live_on))}${ic('chev', 13, 2)}</button>`
+    : p.live_on ? `<button type="button" class="propbtn" data-act="livemenu" data-k="livemenu" aria-haspopup="menu" ${blameAt('project', p.id, 'retired_on')}>Stopped ${fmtY(d(p.retired_on))}${ic('chev', 13, 2)}</button>`
+    : `<button type="button" class="propbtn" data-act="golive" data-k="golive" data-tip="People are using it: it gets a place under Live, with a log. The plan stays as it is."><span style="color:var(--faint)">Not live yet</span>${ic('chev', 13, 2)}</button>`;
+  const enh = side.enhances, showEnh = enh || p.kind === 'enhancement';
   return `<div class="pgrid"><div class="page ${st.shot ? 'shot' : ''}">
-    <div class="crumb"><a href="#/plan">Plan${stg === 'idea' ? ' · Ideas' : ''}</a><span>/</span><span>${esc(p.track || 'No track')}</span></div>
+    ${head || `<div class="crumb"><a href="#/plan">Plan${stg === 'idea' ? ' · Ideas' : ''}</a><span>/</span><span>${esc(p.track || 'No track')}</span></div>`}
     <h1 class="title" contenteditable="true" spellcheck="false" data-pname="${p.id}" data-k="p-name" data-was="${esc(p.name)}" aria-label="Project name" role="textbox" ${blameAt('project', p.id, 'name')}>${esc(p.name)}</h1>
+    ${settled ? lvHead + now + bigger + builtHead : ''}
+    ${settled && !openB ? '' : `<div class="${settled ? 'built' : ''}">
     <dl class="props">
-      <div class="prop"><dt>Status</dt><dd><button type="button" class="statusbtn" data-act="ladder" data-k="ladder" aria-label="Why ${esc(doneLabel(p))}" ${blameAt('project', p.id, 'stage')}>${stTag}</button></dd></div>
+      <div class="prop"><dt>Status</dt><dd>${bare && !isDone ? `<span class="tag ${isLive(p) ? 'ok' : 'plain'}">${isLive(p) ? 'Live' : 'No longer in use'}</span>` : `<button type="button" class="statusbtn" data-act="ladder" data-k="ladder" aria-label="Why ${esc(doneLabel(p))}" ${blameAt('project', p.id, 'stage')}>${stTag}</button>`}</dd></div>
       <div class="prop"><dt>Owner</dt><dd><button type="button" class="propbtn" data-act="pkowner" data-k="pkowner" ${blameAt('project', p.id, 'owner')}>${p.owner ? who(p.owner) : '<span style="color:var(--late);font-weight:600">No owner</span>'}${ic('chev', 13, 2)}</button></dd></div>
       <div class="prop"><dt>Track</dt><dd><button type="button" class="propbtn" data-act="pktrack" data-k="pktrack" ${blameAt('project', p.id, 'track')}>${p.track ? `<i class="tdot" style="background:var(--i${tk(p)})"></i>${esc(p.track)}` : '<span style="color:var(--faint)">No track</span>'}${ic('chev', 13, 2)}</button></dd></div>
       <div class="prop"><dt>Kind</dt><dd><button type="button" class="propbtn" data-act="pkkind" data-k="pkkind" ${blameAt('project', p.id, 'kind')}>${p.kind ? esc(p.kind) : '<span style="color:var(--faint)">Empty</span>'}${ic('chev', 13, 2)}</button></dd></div>
@@ -1374,6 +1405,8 @@ function project() {
       <div class="prop"><dt>Progress</dt><dd style="display:flex;gap:8px;align-items:center">${pie(p, 16)}${pct(p)}%</dd></div>
       ${finRow ? `<div class="prop"><dt>Finished</dt><dd style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${finRow}</dd></div>` : ''}
       ${st.shot || stg === 'idea' ? '' : `<div class="prop"><dt>Dates moved</dt><dd>${slipBtn(p, plan)}</dd></div>`}
+      ${st.shot ? '' : `<div class="prop"><dt>In use</dt><dd>${inUse}</dd></div>`}
+      ${showEnh && !st.shot ? `<div class="prop"><dt>Enhances</dt><dd>${enh ? `<a class="chip" href="#/project/${enh.id}">${enh.live ? liveDot : ''}${esc(enh.name)}</a>` : ''}<button type="button" class="propbtn" data-act="pkenh" data-k="pkenh" aria-label="Which project it enhances" ${blameAt('project', p.id, 'enhances')}>${enh ? '' : '<span style="color:var(--faint)">Pick a project</span>'}${ic('chev', 13, 2)}</button></dd></div>` : ''}
     </dl>
     ${stg === 'ready' && !st.shot ? `<div class="promo finish">${ic('check', 20, 2)}<span style="flex:1;min-width:240px"><b>Every checkpoint is reached.</b> Confirm the work is done, then mark it finished with a line on what was delivered.</span><button type="button" class="btn" data-act="finish" data-k="finish">Mark finished</button></div>` : ''}
     ${finished ? `<div class="finban">${ic('check', 20, 2)}<span><b>Finished</b><small>${esc(p.end_note || '')}</small></span></div>` : ''}
@@ -1392,8 +1425,63 @@ function project() {
     <section class="sec"><div class="sec-h"><h2>Linked work</h2></div>
       <div class="links">${waits.map(x => chip(x, x.predecessor_project_id, 'Waits on')).join('')}${blocks.map(x => chip(x, x.successor_project_id, 'Blocks')).join('')}
       ${!waits.length && !blocks.length ? '<span>Nothing linked.</span>' : ''}${st.shot ? '' : `<button type="button" class="ghost" data-act="link" data-k="link">${ic('plus', 16)}Link</button>`}</div></section>
-    ${st.shot ? '' : wnSection(p)}
+    ${settled ? '' : now + bigger}
+    ${st.shot ? '' : wnSection(p)}</div>`}
   </div>${st.shot ? '' : `<aside class="pnotes" aria-label="Notes">${notesBox(p)}</aside>`}</div>${st.shot ? '<button type="button" class="btn soft shotexit" data-act="shot">Exit screenshot mode</button>' : ''}`;
+}
+
+/* ---------- a live project: what was learned, what came up, what is planned for it (amendment 24) ---------- */
+const LOG_MAX = 300, CAME_FIRST = 8;
+const hostOf = u => { try { return new URL(u).hostname; } catch (e) { return u; } };
+const logSection = (p, side) => `<section class="sec" data-k="log-sec"><div class="sec-h"><h2>Log</h2><button type="button" class="qbtn" aria-label="About the log" data-tip="What is worth remembering about it, a line at a time. Something to act on goes in a sprint or the issue tracker.">?</button><span class="aside">worth remembering, not to do</span></div>
+  ${isLive(p) ? `<label class="idea-chip new logadd">${ic('plus', 15)}<input id="new-log" data-k="new-log" maxlength="${LOG_MAX}" placeholder="What did you learn? One line, then Enter" aria-label="A line for the log"></label>` : ''}
+  ${side.log.map(z => `<div class="logrow" data-row="live_note:${z.id}"><span class="day">${fmtY(d(z.noted_on))}</span><div><button type="button" class="logtext" data-act="logedit" data-id="${z.id}" data-k="log-${z.id}" ${blameAt('live_note', z.id, 'text')}>${esc(z.text)}</button>${z.link ? `<a class="linkb" href="${esc(z.link)}" target="_blank" rel="noopener noreferrer">${esc(hostOf(z.link))} ↗</a>` : ''}</div><button type="button" class="rmx" data-act="logrm" data-id="${z.id}" aria-label="Remove this line">${ic('x', 14, 2)}</button></div>`).join('')}</section>`;
+function cameSection(p, side) {
+  const came = side.came_up, all = st.cameAll.has(p.id), rows = all ? came.items : came.items.slice(0, CAME_FIRST), more = came.items.length - rows.length;
+  const sums = came.count ? [plural(came.count, 'item'), came.hours && hoursText(came.hours), came.untimed && `${came.untimed} with no time it can read`].filter(Boolean).join(' · ') : '';
+  return `<section class="sec" data-k="came-sec"><div class="sec-h"><h2>What came up</h2><button type="button" class="qbtn" aria-label="About what came up" data-tip="Sprint rows that name this project, read from the sprint files each time. Change one in its sprint.">?</button><span class="aside">${sums}</span></div>
+    ${came.count ? `<div class="scroll"><table class="spt came"><thead><tr><th>Date</th><th>What</th><th>Who</th><th>Time</th><th>Sprint</th></tr></thead><tbody>${rows.map(r => `<tr><td class="day">${r.day ? fmtY(d(r.day)) : esc(r.date) || '–'}</td><td>${esc(plainText(r.task)) || '<span class="muted">No name</span>'}${r.purpose || r.remarks ? `<small>${esc([r.purpose, r.remarks].filter(Boolean).map(inLines).join(' · '))}</small>` : ''}</td><td>${esc(r.pic) || '–'}</td><td>${esc(r.time) || '–'}</td><td><a class="linkb" href="#/sprint/${r.sprint}">Sprint ${r.sprint}</a></td></tr>`).join('')}</tbody></table></div>${more ? `<button type="button" class="linkb" data-act="cameall" data-k="cameall">${more} more</button>` : ''}`
+      : '<p class="muted small2">Nothing yet. On the Sprint page, press the tag in front of a task and pick this project.</p>'}</section>`;
+}
+function enhSection(p, side) {
+  if (!p.live_on && !side.enhanced_by.length) return '';
+  return `<section class="sec" data-k="enh-sec"><div class="sec-h"><h2>Enhancements</h2><span class="aside">bigger work, each its own project</span></div>
+    ${side.enhanced_by.map(z => { const o = projectById(z.id); return `<div class="enhrow"><a class="linkb" href="#/project/${z.id}">${esc(z.name)}</a>${o ? `<span class="tag ${TAG[stageOf(o)] || 'plain'}">${esc(doneLabel(o))}</span>` : ''}</div>`; }).join('')}
+    <button type="button" class="addline" data-act="planenh" data-k="planenh">${ic('plus', 16)}Plan an enhancement</button></section>`;
+}
+/* One write for the switch. Two people pressing it is a 409, like any other field. */
+async function setLive(p, body, msg) {
+  const path = `/api/projects/${p.id}`, old = {live_on: p.live_on || '', retired_on: p.retired_on || ''};
+  const now = await api(path, {method: 'PUT', body: {...body, expect: old}});
+  toast(msg, () => api(path, {method: 'PUT', body: {...old, expect: {live_on: now.live_on, retired_on: now.retired_on}}})); refresh();
+}
+function goLive() {
+  const p = S.plan.project;
+  form({title: p.live_on ? 'Since when is it live?' : `${esc(p.name)} is live`, sub: 'People are using it. It gets a place under Live, with a log. Its plan, its history and its wins stay as they are.', ok: p.live_on ? 'Save' : 'It is live',
+    fields: [{k: 'day', label: 'Live since', type: 'date', req: 1, full: 1, value: p.live_on || (stageOf(p) === 'done' && p.end_on) || iso(TODAY)}],
+    onOk: async v => { await setLive(p, {live_on: v.day}, `${p.name} is live since ${fmtY(d(v.day))}.`); }});
+}
+function retire() {
+  const p = S.plan.project;
+  form({title: `${esc(p.name)} is no longer in use`, sub: 'It leaves Live. Its log, its plan and its history stay on its page.', ok: 'No longer in use',
+    fields: [{k: 'day', label: 'Stopped on', type: 'date', req: 1, full: 1, value: p.retired_on || iso(TODAY)}],
+    onOk: async v => { if (v.day < p.live_on) return `It went live on ${fmtY(d(p.live_on))}, after that day.`; await setLive(p, {retired_on: v.day}, `${p.name} is no longer in use.`); }});
+}
+function liveMenu(btn) {
+  menu(btn, isLive(S.plan.project) ? [['Change the day…', 'golive'], ['No longer in use…', 'retire'], '-', ['It was never live', 'unlive']]
+    : [['It is in use again', 'relive'], ['Change the day it stopped…', 'retire']]);
+}
+function editLog(id) {
+  const z = S.plan.live.log.find(x => x.id === id); if (!z) return;
+  form({title: 'Change this line', fields: [{k: 'text', label: 'What did you learn?', type: 'textarea', full: 1, req: 1, value: z.text, max: LOG_MAX}, {k: 'noted_on', label: 'Day', type: 'date', req: 1, value: z.noted_on}, {k: 'link', label: 'Link', full: 1, value: z.link, ph: 'https://… the message, the page'}],
+    onOk: async v => { const changed = Object.fromEntries(['text', 'noted_on', 'link'].filter(k => v[k].trim() !== z[k]).map(k => [k, v[k].trim()])), keys = Object.keys(changed); if (!keys.length) return;
+      const now = await api(`/api/log/${id}`, {method: 'PUT', body: {...changed, expect: Object.fromEntries(keys.map(k => [k, z[k]]))}});
+      toast('Line saved.', () => api(`/api/log/${id}`, {method: 'PUT', body: {...Object.fromEntries(keys.map(k => [k, z[k]])), expect: Object.fromEntries(keys.map(k => [k, now[k]]))}})); refresh(); }});
+}
+function pickEnhanced(btn) {
+  const p = S.plan.project, cur = p.enhances || '';
+  pick(btn, {opts: [{v: '', label: 'No project'}, ...S.projects.filter(o => o.id !== p.id).sort((a, b) => isLive(b) - isLive(a) || a.name.localeCompare(b.name)).map(o => ({v: o.id, label: o.name, html: `<span class="pko">${isLive(o) ? liveDot : pie(o, 14)}<span class="pkn">${esc(o.name)}</span><span class="pkd">${isLive(o) ? 'live' : ''}</span></span>`}))], cur, ph: 'Which project does it enhance?',
+    onPick: v => { if (String(v) !== String(cur)) writeField('project', p.id, 'enhances', v || null, cur || null, {msg: v ? `${p.name} enhances ${projectById(v).name}.` : 'Not connected any more.'}); }});
 }
 
 /* ---------- a moved date: the item, the later dates if wanted, then why ----------
@@ -1503,13 +1591,15 @@ function finishDlg(p) {
   $('#layer').innerHTML = `<div class="veil" data-cancel></div><div class="rdlg" role="dialog" aria-modal="true" aria-label="Mark finished"><button class="x" data-cancel aria-label="Close">${ic('x', 18)}</button>
     <h2>Mark ${esc(p.name)} finished</h2><p class="sub">Every checkpoint is reached. Confirm the work is done.</p>
     <div class="lbl"><label for="endnote">What was delivered?</label></div>${counterHTML('endnote', NOTE_MAX, 'New usage report design; cleaned up code; can improve the dev work')}
+    ${p.live_on ? '' : `<label class="livebox"><input type="checkbox" id="endlive"><span><b>It is live now</b><small>People are using it. It gets a place under Live and stays there, instead of going to Archive.</small></span></label>`}
     <p class="err" id="enderr" role="alert"></p>
     <div class="foot"><button type="button" class="ghost" data-cancel>Cancel</button><button type="button" class="btn" id="endok" disabled>Finish</button></div></div>`;
   const ok = $('#endok');
   wireCounter('endnote', NOTE_MAX, v => { ok.disabled = !v.trim(); });
   $$('#layer [data-cancel]').forEach(b => b.onclick = close);
   $('#endnote').focus();
-  ok.onclick = () => endWrite(p, {stage: 'done', end_kind: 'finished', end_note: $('#endnote').value.trim()}, `${p.name} finished.`);
+  ok.onclick = () => { const live = $('#endlive') && $('#endlive').checked;
+    endWrite(p, {stage: 'done', end_kind: 'finished', end_note: $('#endnote').value.trim(), ...(live ? {live_on: iso(TODAY)} : {})}, `${p.name} finished${live ? ', and live' : ''}.`); };
 }
 function closeDlg(p) {
   let cause = '';
@@ -1536,7 +1626,7 @@ async function endWrite(p, body, msg) {
       $('#enderr').textContent = 'This server does not record how a project ends yet, so nothing was changed.'; ok.disabled = false; refresh(); return;
     }
     close();
-    toast(msg, () => api(`/api/projects/${p.id}`, {method: 'PUT', body: {stage: was, end_kind: ''}}));
+    toast(msg, () => api(`/api/projects/${p.id}`, {method: 'PUT', body: {stage: was, end_kind: '', ...(body.live_on ? {live_on: ''} : {})}}));
     refresh();
   } catch (e) {
     const det = e.detail || {};
@@ -1595,6 +1685,7 @@ const owns = (p, h) => !!h && String(p.owner || '').toLowerCase() === h.toLowerC
 const worksOn = (p, h) => !!h && !!(S.personRows[h.toLowerCase()] || new Set()).has(p.id);
 function passF(p, ign) {
   const f = st.f;
+  if (planless(p)) return false;
   for (const g of ['track', 'status', 'tier', 'kind']) if (g !== ign && f[g].size && !f[g].has(fval(g, p))) return false;
   if (ign !== 'person' && f.person && !(owns(p, f.person) || worksOn(p, f.person))) return false;
   return true;
@@ -1638,7 +1729,7 @@ function fbar() {
   return `<div class="fbar" role="group" aria-label="Filters">
     <button type="button" class="btn soft fbtn" data-act="ffold" data-k="ffold" aria-expanded="${o}" aria-controls="fpanel">${ic('filter', 16, 2)}Filter${on.length ? `<span class="fn">${on.length}</span>` : ''}</button>
     ${on.length ? `<span class="fsum">${on.map(([g, v, l]) => `<button type="button" class="sc" data-act="frm" data-g3="${g}|${esc(v)}" aria-label="Remove ${esc(l)}">${esc(l)} ×</button>`).join('')}</span><button type="button" class="ghost" data-act="fclear" data-k="fclear">Clear all</button>` : ''}
-    <span class="fcount" data-tip="${own ? '' : 'Planning, done and ideas are hidden until you pick them under Status'}">${shown} of ${plural(S.projects.length, 'project')}</span>
+    <span class="fcount" data-tip="${own ? '' : 'Planning, done and ideas are hidden until you pick them under Status'}">${shown} of ${plural(S.projects.filter(p => !planless(p)).length, 'project')}</span>
     <button type="button" class="ghost" data-act="flink" data-k="flink" data-tip="The filter is in the link, so you can share this view">${ic('link', 15)}Copy link</button>
   </div>${o ? `<div class="fpanel" id="fpanel">
     ${row('Status', FSTAT.filter(([k]) => fcount('status', k) || f.status.has(k)).map(([k, l]) => fchip('status', k, l)).join(''))}
@@ -1863,14 +1954,15 @@ function search() {
 
 /* ---------- forms: new project, phase, checkpoint, link ---------- */
 const trackOpts = () => trackTree(S.projects).length ? [...new Set(S.projects.map(p => p.track).filter(Boolean))].sort().map(t => ({v: t, label: t})) : [];
-async function newProject(stage = 'idea') {
+async function newProject(stage = 'idea', {inUse = false, enhances = null} = {}) {
   await loadPeople();
-  form({title: 'New project', sub: 'It starts as an idea. Give it a checkpoint, then promote it.', ok: 'Create', fields: [
+  form({title: inUse ? 'Add something already in use' : enhances ? 'Plan an enhancement' : 'New project', sub: inUse ? 'A system people use that was never planned here. It goes straight to Live, with a log and no plan to keep up.' : enhances ? `Its own project, connected to ${esc(enhances.name)}. It starts as an idea: give it a checkpoint, then promote it.` : 'It starts as an idea. Give it a checkpoint, then promote it.', ok: inUse ? 'Add' : 'Create', fields: [
     {k: 'name', label: 'Name', req: 1, full: 1, ph: 'e.g. Audit log export'},
-    {k: 'track', label: 'Track', type: 'select', opts: trackOpts(), value: '', free: 1, show: v => v || 'No track'},
+    ...(inUse ? [{k: 'live', label: 'Live since', type: 'date', req: 1, full: 1, value: iso(TODAY)}] : []),
+    {k: 'track', label: 'Track', type: 'select', opts: trackOpts(), value: enhances ? enhances.track || '' : '', free: 1, show: v => v || 'No track'},
     {k: 'owner', label: 'Owner', type: 'select', opts: S.people.map(x => ({v: x.handle, label: x.handle, html: who(x.handle)})), value: '', free: 1, show: v => v ? '@' + v : 'Nobody yet'}],
-    onOk: async v => { const p = await api('/api/projects', {method: 'POST', body: {name: v.name.trim(), track: v.track, owner: v.owner, stage}});
-      toast('Project created as an idea.'); location.hash = '#/project/' + p.id; } });
+    onOk: async v => { const p = await api('/api/projects', {method: 'POST', body: {name: v.name.trim(), track: v.track, owner: v.owner, stage: inUse ? 'active' : stage, ...(inUse ? {live_on: v.live} : {}), ...(enhances ? {enhances: enhances.id, kind: 'enhancement'} : {})}});
+      toast(inUse ? `${p.name} is under Live.` : 'Project created as an idea.'); location.hash = '#/project/' + p.id; } });
 }
 function addPhase() {
   const p = S.plan.project;
@@ -1898,7 +1990,7 @@ function linkMenu(btn) {
  * somebody else changed meanwhile is a 409 naming it, never an overwrite. It is
  * moved on as soon as the write is sent, so a second edit of the same field,
  * before any redraw, compares against the first rather than conflicting with it. */
-const ENT_PATH = {project: 'projects', phase: 'phases', milestone: 'milestones', deliverable: 'deliverables', win: 'wins'};
+const ENT_PATH = {project: 'projects', phase: 'phases', milestone: 'milestones', deliverable: 'deliverables', win: 'wins', live_note: 'log'};
 const TEXT_SAVE = [
   ['[data-pname]', el => ({kind: 'project', id: +el.dataset.pname, field: 'name', value: el.textContent.replace(/\s+/g, ' ').trim()})],
   ['[data-pnotes]', el => ({kind: 'project', id: +el.dataset.pnotes, field: 'notes', value: el.value})],
@@ -2007,7 +2099,7 @@ function anatomyPop(btn) {
 }
 function pmenu(btn) {
   const p = S.plan.project, stg = stageOf(p);
-  menu(btn, [['Project settings…', 'psettings'], ['Screenshot mode', 'shot'], '-',
+  menu(btn, [['Project settings…', 'psettings'], ['Screenshot mode', 'shot'], ...(p.enhances || p.kind === 'enhancement' ? [] : [['It enhances another project…', 'pkenh']]), '-',
     ...(stg !== 'done' && stg !== 'idea' ? [['Close without finishing…', 'closeproj']] : []),
     ...(stg === 'done' ? [['Open it again', 'reopen']] : []),
     ['Delete project…', 'delproj']]);
@@ -2058,7 +2150,7 @@ function pickMe(btn) {
  * (amendment 21).
  * Free-form editing of the whole file stays in the classic Sprint tab. */
 const SP_STATUS_CLS = s => { const t = String(s || '').trim().toLowerCase(); return /^(done|complete|completed|closed|shipped|finished)$/.test(t) ? 'ok' : /^(blocked|on hold|waiting|paused)$/.test(t) ? 'late' : !t || /^(not started|to ?do)$/.test(t) ? 'plain' : 'date'; };
-const REF_TOKEN = /\[#[DM]-\d+\]|\bD-\d+\b/g;
+const REF_TOKEN = /\[#[DMP]-\d+\]|\bD-\d+\b/g;
 const dchip = id => `<span class="dchip">D-${id}</span>`;
 /* A task cell is one line of markdown: `<br>` ends each of its lines, the first
    is the task and the rest are its subtasks, as the editor writes them. */
@@ -2156,7 +2248,9 @@ const setBox = (el, text) => { el.value = text; if (el.matches('textarea')) redr
 /* The row's tag carries what a deliverable's heading used to: its name, its phase, and at risk. */
 function refTag(P, r) {
   const k = `${r.block}:${r.row}`, open = (cls, tip, text, label) => `<button type="button" class="${cls}" data-act="srlink" data-k="lk-${k}" aria-haspopup="listbox" aria-label="${esc(label)}" data-tip="${tip}">${text}</button>`;
-  if (!r.linked) return open('xtag', 'Not linked to a deliverable: extra work, still counted. Press to link it', `extra${ic('chev', 11, 2.4)}`, `${r.task}: extra work. Link it to a deliverable`);
+  if (!r.linked && r.project_ref) { const name = r.project_name || `P-${r.project_ref}`, tip = r.project_name ? `For ${esc(name)}. Still extra work, still counted` : 'That project is not there any more', cls = `dchip ${r.project_name ? 'lv' : ''}`;
+    return ownLive(r) ? open(cls, tip + '. Press to change it', `<span>${esc(name)}</span>`, `${r.task}: for ${name}. Change it`) : `<span class="${cls}" data-tip="${tip}. Written elsewhere in this row: change it in the editor"><span>${esc(name)}</span></span>`; }
+  if (!r.linked) return open('xtag', 'Not linked to a deliverable: extra work, still counted. Press to link it, or to say which live project it was for', `extra${ic('chev', 11, 2.4)}`, `${r.task}: extra work. Link it to a deliverable`);
   const g = P.groups.groups.find(x => x.id === r.ref), risk = g && g.at_risk && r.state !== 'done', due = g && g.due ? d(g.due) : null, left = due ? days(TODAY, due) : 0;
   const when = due ? ` · phase ends ${fmt(due)}${risk ? left >= 0 ? `, ${plural(left, 'day')} left` : `, ${plural(-left, 'day')} ago` : ''}` : '';
   const tip = !g || g.missing ? 'Not in the plan any more' : `${esc(g.name)}${g.phase_name ? ` · ${esc(g.phase_name)}` : ''}${when}`, cls = `dchip ${risk ? 'risk' : ''}`, text = `D-${r.ref}${risk ? ' at risk' : ''}`;
@@ -2164,6 +2258,7 @@ function refTag(P, r) {
   return ownRef(r) ? open(cls, tip + '. Press to change it', text, `${r.task}: linked to D-${r.ref}. Change the deliverable`) : `<span class="${cls}" data-tip="${tip}. Written elsewhere in this row: change it in the editor">${text}</span>`;
 }
 const refTokens = (line, id) => (line.match(REF_TOKEN) || []).filter(x => /D-/.test(x) && +/\d+/.exec(x)[0] === id);
+const liveTokens = (line, id) => (line.match(REF_TOKEN) || []).filter(x => x === `[#P-${id}]`), ownLive = r => liveTokens(r.task_raw.split(CELL_BREAK)[0], r.project_ref).length > 0;
 const ownRef = r => refTokens(r.task_raw.split(CELL_BREAK)[0], r.ref).length > 0;
 /* One line of the task cell each. A line naming a deliverable or checkpoint is
    shown and not ticked here: that tick belongs to the plan. */
@@ -2308,18 +2403,21 @@ function sprintPick(btn) {
    phase. Typing searches every project's; extra work leads the list of a linked row. */
 function linkRow(btn) {
   const r0 = rowOf(btn); if (!r0) { rowGone(); return; }
-  const C = S.spage.choices; if (!C.length && !r0.linked) { toast('No open deliverable to link to yet. Add one on a project first.'); return; }
-  const extra = r0.linked ? [{v: 'extra', label: "No deliverable, it's extra work", html: `<span class="pko x"><span class="xtag">extra</span><span class="pkn">No deliverable, it's extra work</span></span>`}] : [];
+  const C = S.spage.choices, L = S.spage.live_projects || [], tagged = r0.linked || r0.project_ref; if (!C.length && !L.length && !tagged) { toast('No open deliverable or live project to link to yet. Add one on a project first.'); return; }
+  const extra = tagged ? [{v: 'extra', label: "No deliverable, it's extra work", html: `<span class="pko x"><span class="xtag">extra</span><span class="pkn">No deliverable, it's extra work</span></span>`}] : [];
+  /* A project people use: what the work was for, when no deliverable was (amendment 24). */
+  const lives = L.map(p => ({v: 'P' + p.id, label: p.name, group: 'Live projects', html: `<span class="pko">${liveDot}<span class="pkn">${esc(p.name)}</span><span class="pkd">live</span></span>`}));
   const one = (c, note, where) => ({v: c.id, label: `D-${c.id} ${c.name} ${c.project_name} ${c.phase_name}`, html: `<span class="pko">${dchip(c.id)}<span class="pkn">${esc(c.name)}${where ? `<small>${esc(c.project_name)} · ${esc(c.phase_name)}</small>` : ''}</span><span class="pkd ${note.cls}">${esc(note.t)}</span></span>`});
   const projects = () => ({at: extra.length, opts: [...extra, ...[...new Set(C.map(c => c.project_id))].map(id => { const mine = C.filter(c => c.project_id === id), p = projectById(id);
-    return {label: mine[0].project_name, go: () => inside(id), html: `<span class="pko">${p ? pie(p, 14) : ''}<span class="pkn">${esc(mine[0].project_name)}</span><span class="pkd">${plural(mine.length, 'deliverable')}</span>${ic('chev', 14, 2)}</span>`}; })]});
+    return {label: mine[0].project_name, go: () => inside(id), html: `<span class="pko">${p ? pie(p, 14) : ''}<span class="pkn">${esc(mine[0].project_name)}</span><span class="pkd">${plural(mine.length, 'deliverable')}</span>${ic('chev', 14, 2)}</span>`}; }), ...lives]});
   const inside = id => { const mine = C.filter(c => c.project_id === id), top = [...extra, {label: 'All projects', go: projects, html: `<span class="pko back">${ic('chev', 14, 2)}<b>${esc(mine[0].project_name)}</b><span class="pkd">All projects</span></span>`}];
     return {back: projects, at: top.length + Math.max(0, mine.findIndex(c => c.id === r0.ref)), opts: [...top, ...mine.map(c => ({...one(c, c.planned ? {t: '', cls: ''} : {t: 'not planned', cls: dueNote(c).cls}), group: `${esc(c.phase_name)}<span class="${c.days !== null && c.days < 0 ? 'late' : ''}">${esc(dueNote({...c, planned: true}).t)}</span>`}))]}; };
   const g = r0.linked && S.spage.groups.groups.find(x => x.id === r0.ref), home = g && C.some(c => c.project_id === g.project_id);
-  pick(btn, {...(home ? inside(g.project_id) : projects()), all: [...extra, ...C.map(c => one(c, dueNote(c), true))], cur: r0.ref, ph: 'Search every deliverable', onPick: v => {
-    const r = rowOf(btn); if (!r) return rowGone(); if (v === r.ref) return;
-    taskLine(r, 0, line => [r.ref === null ? line.trim() : refTokens(line, r.ref).reduce((t, x) => t.replace(x, ''), line).replace(/\s+/g, ' ').trim(), v === 'extra' ? '' : `[#D-${v}]`].filter(Boolean).join(' '),
-      v === 'extra' ? `“${r.task}” is extra work now.` : `“${r.task}” linked to D-${v}.`);
+  pick(btn, {...(home ? inside(g.project_id) : projects()), all: [...extra, ...C.map(c => one(c, dueNote(c), true)), ...lives], cur: r0.ref ?? (r0.project_ref ? 'P' + r0.project_ref : null), ph: L.length ? 'Search deliverables and live projects' : 'Search every deliverable', onPick: v => {
+    const r = rowOf(btn); if (!r) return rowGone(); if (v === r.ref || (!r.linked && v === 'P' + r.project_ref)) return;
+    const forLive = String(v)[0] === 'P' && L.find(p => 'P' + p.id === v), old = line => [...(r.ref === null ? [] : refTokens(line, r.ref)), ...(r.project_ref ? liveTokens(line, r.project_ref) : [])];
+    taskLine(r, 0, line => [old(line).reduce((t, x) => t.replace(x, ''), line).replace(/\s+/g, ' ').trim(), v === 'extra' ? '' : forLive ? `[#P-${forLive.id}]` : `[#D-${v}]`].filter(Boolean).join(' '),
+      v === 'extra' ? `“${r.task}” is extra work now.` : forLive ? `“${r.task}” is for ${forLive.name}.` : `“${r.task}” linked to D-${v}.`);
   }});
   const dd = $('#pk .dd'); if (dd) { dd.classList.add('linkpick'); place(btn, dd); }
 }
@@ -2648,7 +2746,7 @@ async function newSprint() {
 /* ---------- one click handler for the whole page ---------- */
 const ACT = {
   search, mode: () => { st.mode = st.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mm-calm-mode', st.mode); } catch (e) {} render(true); },
-  settings: () => settingsSheet(), newproj: () => newProject(), pickme: b => pickMe(b),
+  settings: () => settingsSheet(), newproj: () => newProject(), newlive: () => newProject('active', {inUse: true}), ptab: b => { setTab(b.dataset.to); render(true); }, pickme: b => pickMe(b),
   sradd: b => openNewRow(+b.dataset.block), srforget: b => { st.unsaved.splice(+b.dataset.i, 1); render(true); },
   srretry: b => { const [g] = st.unsaved.splice(+b.dataset.i, 1); if (g) { putRow(+b.dataset.block, g.text); render(true); } }, srnewto: b => newRowTo(b.dataset.to), srdate: b => dayPick(b), srtotadd: b => addTotal(+b.dataset.block), srtotrm: b => dropTotal(+b.dataset.block), srtotal: b => totalMenu(b), srsum: b => sumColumn(+b.dataset.block, +b.dataset.c), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srlink: b => linkRow(b), srstatus: b => statusPick(b),
   sraddref: b => { const P = S.spage, c = P.choices.find(x => x.id === +b.dataset.d); if (P.task_table == null) { toast('This file has no task table to add to. Open it in the editor.', null, 'bad'); return; } addLinked(P.task_table, +b.dataset.d, c ? c.name : 'D-' + b.dataset.d); },
@@ -2678,6 +2776,11 @@ const ACT = {
   adddl: b => { st.adding = +b.dataset.q; render(true); $('#new-dl')?.focus(); },
   dlcancel: () => { st.adding = 0; render(true); },
   addphase: addPhase, addms: addMs, addpc: b => menu(b, [['Phase', 'addphase'], ['Checkpoint', 'addms']]),
+  golive: goLive, retire, livemenu: b => liveMenu(b), pkenh: b => pickEnhanced($('[data-act="pkenh"][data-k="pkenh"]') || $('[data-k="pmenu"]') || b), planenh: () => newProject('idea', {enhances: S.plan.project}),
+  relive: async () => { const p = S.plan.project; try { await setLive(p, {retired_on: ''}, `${p.name} is in use again.`); } catch (e) { fail(e); } },
+  unlive: async () => { const p = S.plan.project; try { await setLive(p, {live_on: '', retired_on: ''}, `${p.name} is not live.`); } catch (e) { fail(e); } },
+  built: () => { const id = S.plan.project.id; st.built.has(id) ? st.built.delete(id) : st.built.add(id); render(true); }, cameall: () => { st.cameAll.add(S.plan.project.id); render(true); },
+  logedit: b => editLog(+b.dataset.id), logrm: b => removeLater('live_note', {id: +b.dataset.id, name: 'The line'}),
   pmenu: b => pmenu(b), psettings: projectSettings, delproj: delProject, closeproj: () => closeDlg(S.plan.project),
   reopen: async () => { const p = S.plan.project, path = `/api/projects/${p.id}`;
     /* Done takes its words back with it (amendment 18). One that ended before words were asked for has none, so there is no Undo. */
@@ -2766,12 +2869,17 @@ document.addEventListener('keydown', async e => {
   }
   if (e.key === 'Tab') { trapTab(e); return; }
   if (t.matches && t.matches('[data-pname]') && e.key === 'Enter') { e.preventDefault(); t.blur(); return; }
-  if (t.matches && t.matches('#view input:not([type=checkbox])') && e.key === 'Enter' && !t.matches('#new-dl, #new-idea, [data-goal]')) { e.preventDefault(); t.blur(); return; }
+  if (t.matches && t.matches('#view input:not([type=checkbox])') && e.key === 'Enter' && !t.matches('#new-dl, #new-idea, #new-log, [data-goal]')) { e.preventDefault(); t.blur(); return; }
   if (t.id === 'new-dl' && e.key === 'Enter') {
     e.preventDefault(); const name = t.value.trim(), qid = +t.dataset.q; if (!name) return;
     t.value = '';
     try { const z = await api(`/api/phases/${qid}/deliverables`, {method: 'POST', body: {name}}); toast(`${z.name} added. Write D-${z.id} in a sprint row to link it.`, () => api(`/api/deliverables/${z.id}`, {method: 'DELETE'})); } catch (x) { fail(x); }
     await load(); render(); return;   // drawn round this box: the next name may be half typed already
+  }
+  if (t.id === 'new-log' && e.key === 'Enter') {
+    e.preventDefault(); const text = t.value.trim(); if (!text) return; t.value = '';
+    try { const z = await api(`/api/projects/${S.plan.project.id}/log`, {method: 'POST', body: {text, noted_on: iso(TODAY)}}); toast('In the log.', () => api(`/api/log/${z.id}`, {method: 'DELETE'})); } catch (x) { if (!t.value) t.value = text; fail(x); }
+    await load(); render(); return;
   }
   if (t.id === 'new-idea' && e.key === 'Enter') {
     e.preventDefault(); const name = t.value.trim(); if (!name) return; t.value = '';
@@ -3278,6 +3386,7 @@ async function route() {
   st.view = Object.hasOwn(VIEWS, parts[0]) ? parts[0] : 'home';
   if (st.view === 'sprint') { const n = +parts[1] || 0; if (n !== st.spn) st.spn = n; const m = new URLSearchParams(qs || '').get('mode'); st.smode = m === 'planning' || m === 'during' ? m : ''; }
   if (st.view === 'project') { const id = +parts[1] || 0; if (id !== st.pid) { st.pid = id; st.open = new Set(); st.msOpen = new Set(); st.adding = 0; st.shot = false; st._phaseShown = null; S.plan = S.plan && S.plan.project.id === id ? S.plan : undefined; } if (!id) { location.replace(projectHref()); return; } }
+  if (st.view === 'project' && new URLSearchParams(qs || '').get('phase')) st.built.add(st.pid);
   if (st.view === 'plan') fload(qs);
   if (st.view === 'wins') st.wnp = +new URLSearchParams(qs || '').get('project') || 0;
   if (st.view === 'home') st.as = (new URLSearchParams(qs || '').get('as') || '').replace(/^@/, '');

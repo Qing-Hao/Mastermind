@@ -1975,6 +1975,58 @@ def web_link(text):
     return bool(re.fullmatch(r"https?://[^\s<>\"']+", text or "", re.I))
 
 
+LIVE_NOTE_MAX = 300
+
+
+def is_live(project):
+    """Whether people use this project today, because somebody said so (amendment 24).
+
+    For drawing it in its tab and offering it to a sprint row. **No rule, stage,
+    date or warning may read this.**
+    """
+    return bool(project.get("live_on")) and not project.get("retired_on")
+
+
+def live_note_problem(entry):
+    """Why this log line is refused, or None. Missing or malformed data only."""
+    if not entry["text"]:
+        return "Write what you learned. Nothing was saved."
+    if len(entry["text"]) > LIVE_NOTE_MAX:
+        return f"Keep it to {LIVE_NOTE_MAX} characters. Nothing was saved."
+    if not _is_day(entry["noted_on"]):
+        return "The day is not a date. Nothing was saved."
+    if entry["link"] and not web_link(entry["link"]):
+        return "The link must start with http:// or https://. Nothing was saved."
+    return None
+
+
+def _is_day(text):
+    try:
+        return date.fromisoformat(str(text)).isoformat() == text
+    except ValueError:
+        return False
+
+
+def came_up(rows):
+    """Sprint rows naming one live project, newest first, with what they took.
+
+    `rows` carry `sprint`, `start` (the sprint's first day or ''), `date` as the
+    cell has it, `time`, and whatever else the page draws. A row whose date cannot
+    be read stands at its sprint's start. `hours` is time already spent on **one
+    project**: nothing plans from it, and it is never split by person
+    (amendment 24). `untimed` is how many rows had no time this could read.
+    """
+    items = []
+    for row in rows:
+        day = row.get("date", "") if _is_day(row.get("date", "")) else ""
+        items.append({**row, "day": day, "hours": parse_hours(row.get("time"))})
+    items.sort(key=lambda one: (one["day"] or one.get("start") or "", one["sprint"],
+                                one.get("row", 0)), reverse=True)
+    timed = [one["hours"] for one in items if one["hours"] is not None]
+    return {"items": items, "count": len(items), "hours": _tidy(sum(timed)),
+            "untimed": len(items) - len(timed)}
+
+
 def win_problem(entry):
     """Why this win is refused, or None. Missing or malformed data only.
 
@@ -3054,6 +3106,8 @@ def sprint_rows(tables):
                 "not_started": normalised_status(status) in NOT_STARTED_WORDS,
                 "ref": refs[0] if refs else None, "refs": refs,
                 "linked": bool(refs),
+                # The live project it was for (amendment 24). Still extra work.
+                "project_ref": (table.get("project_refs") or {}).get(number),
                 **{f"{key}_at": at for key, at in timed.items()},
                 **{key: _cell(row, at) for key, at in timed.items()},
                 # The year review's own reading, so the page can say so while it
