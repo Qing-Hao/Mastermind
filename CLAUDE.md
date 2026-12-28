@@ -158,7 +158,7 @@ numbering, and decisions-first. A new `*_check.js` joins it by existing.
 | `Dockerfile`, `compose.yaml`, `.env.example` | How it is served to the team. One worker — the connection registry is process memory. Three mounts: `data/`, `sprints/`, `templates/`, each irreplaceable for its own reason — all three are directories, because a save renames over its target and `rename` onto a single-file bind mount is `EBUSY`. |
 | `.design/*.dc.html` | The UI as artboards, plus `canvas.json`. Source only; the published canvas beside them is gitignored. |
 | `data/roadmap.db` | The dataset. Gitignored. Backups — `init_db`'s and hand-made ones — go in `data/backups/`, never beside the live file. |
-| `docs/` | Team-facing product docs. `docs/planning/` holds the brief, the backlog and the requester's comments. |
+| `docs/` | Team-facing product docs. `guide.md` is how to use the app, by situation, and the app serves it at `/guide`: a changed button name is changed there too, and `scripts/guide_shots.js` takes its pictures again. `docs/planning/` holds the brief, the backlog and the requester's comments. |
 | `.github/` | CI (`workflows/checks.yml`) and the PR template. The template is the handoff: a PR is read by someone who has forgotten the session. |
 
 **Keep this shape.** Extend an existing module rather than adding a file; propose

@@ -8765,3 +8765,25 @@ def test_unplanned_work_is_named_by_its_task_and_over_once_its_time_is_written(c
                "| 2026-08-12 | Login down | Production issue | @sam | 2h | |",
                "| 2026-08-13 | Vendor call | Support | @sam | | |")
     assert plate(client) == [(3, "Login down", "done"), (3, "Vendor call", "open")]
+
+
+# --- the guide ----------------------------------------------------------------------
+
+
+def test_the_guide_is_served_whole_with_every_link_and_picture_in_it(client):
+    page = client.get("/guide")
+    assert page.status_code == 200 and "<!-- guide -->" not in page.text
+    anchors = re.findall(r'href="#([^"]+)"', page.text)
+    pictures = re.findall(r'src="(guide/[^"]+)"', page.text)
+    assert len(anchors) >= 10 and len(pictures) >= 10
+    for anchor in anchors:
+        assert f'id="{anchor}"' in page.text, anchor
+    for picture in pictures:
+        found = client.get("/" + picture)
+        assert (found.status_code, found.headers["content-type"]) == (200, "image/png"), picture
+    assert "TODO" not in page.text
+
+
+def test_the_guide_hands_out_its_pictures_and_no_other_file(client):
+    for name in ("..%2FREADME.md", "home.txt", "nothing.png"):
+        assert client.get(f"/guide/{name}").status_code == 404, name

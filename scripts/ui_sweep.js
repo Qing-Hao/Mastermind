@@ -1178,6 +1178,12 @@ c('N1', 'the front page is this view, classic is one link away and back, and old
 c('N2', 'the version and its notes: a dot until they are read, on this browser only', async page => {
   await page.go('#/home'); await page.waitForSelector('[data-k="side-notes"]'); const now = JSON.parse(fs.readFileSync(path.join(ROOT, 'app/static/releases.json'), 'utf8')).releases[0]; ok((await textOf(page, '[data-k="side-notes"]')).includes(now.version), 'version'); ok(await page.$('.newdot'), 'no dot'); await page.click('[data-k="side-notes"]'); await page.waitForSelector('.notesdlg'); ok((await textOf(page, '.notesdlg')).includes(now.changes[0].title), 'the newest note'); ok(!(await page.$('.newdot')), 'the dot stays'); await page.keyboard.press('Escape'); await page.reload(); await page.waitForSelector('[data-k="side-notes"]'); ok(!(await page.$('.newdot')), 'the dot is back');
 });
+c('N3', 'the guide opens from the sidebar, scrolls, and each situation in its table is reached', async page => {
+  await page.go('#/home'); eq(await page.getAttribute('#side a:has-text("How to use it")', 'href'), '/guide', 'the link'); await page.goto(`${BASE}/guide`); const links = await page.$$eval('table a[href^="#"]', els => els.map(e => e.getAttribute('href'))); ok(links.length >= 11, 'situations: ' + links.length);
+  for (const width of [390, 1200]) { await page.setViewportSize({width, height: 800}); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `scrolls sideways at ${width}`);
+    for (const h of links) { await page.evaluate(() => scrollTo(0, 0)); await page.click(`table a[href="${h}"]`, {timeout: 3000}); ok(await page.evaluate(id => { const r = document.getElementById(id).getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; }, h.slice(1)), `${h} is not reached at ${width}`); } }
+  ok(await page.$$eval('img', els => els.every(e => e.alt.length > 20)), 'a picture with no words for it');
+});
 /* ---------- live projects (amendment 24) ---------- */
 const project1 = async id => (await proj(id)).project, liveOf = async id => (await proj(id)).live;
 c('LP1', 'finished and live in one go: it moves to the Live tab, its plan stays on the page, and Undo takes both back', async page => {

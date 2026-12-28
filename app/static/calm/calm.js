@@ -1003,6 +1003,7 @@ function side() {
     <div class="bottom">
       <button type="button" class="item" data-act="mode" data-k="side-mode">${ic(st.mode === 'dark' ? 'sun' : 'moon', 16)}${st.mode === 'dark' ? 'Light' : 'Dark'}</button>
       <button type="button" class="item" data-act="settings" data-k="side-settings">${ic('gear', 16)}Settings</button>
+      <a class="item" href="/guide" target="_blank" rel="noopener" data-tip="What to press, situation by situation">${ic('note', 16)}How to use it</a>
       <a class="item" href="/classic" data-tip="The view from before this one, with the same data">${ic('old', 16)}Classic view</a>
       ${S.releases.length ? `<button type="button" class="item ver" data-act="notes" data-k="side-notes" aria-label="What's new, version ${esc(S.releases[0].version)}">${ic('idea', 16)}What's new<span class="n">${notesSeen() ? '' : '<i class="newdot" data-tip="Updated since you last read this, on this browser"></i>'}${esc(S.releases[0].version)}</span></button>` : ''}
     </div>`);

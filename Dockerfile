@@ -29,6 +29,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app/ ./app/
 COPY templates/ ./templates/
 COPY scripts/ ./scripts/
+# The guide the app serves at /guide. The rest of docs/ stays out.
+COPY docs/guide.md ./docs/guide.md
+COPY docs/guide/ ./docs/guide/
 
 # Not root. The uid is fixed rather than dynamic so a host directory can be
 # chowned to match it once -- see the note on `user:` in compose.yaml.
