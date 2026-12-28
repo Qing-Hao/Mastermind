@@ -1066,6 +1066,30 @@ c('SPR24', 'a waiting write whose row has gone, or cannot be told from another, 
     await held(() => editFile(n, t => t.replace(bare('Bare same'), ''))); await page.waitForSelector('.sptab .gnote'); eq(await pics(['Bare same', 'Bare last']), ['', ''], 'guessed');
   });
 }, {allow: [/status of 409/, /^409 /]});
+c('SPR26', 'unplanned work: when, why, how long and what came of it, each changed where it stands, and its hours reach the year review', async page => {
+  const n = IDS.sprint, sec = '.sptab:has(h2:has-text("Unplanned"))', find = async () => (await spPage(n)).rows.find(r => r.task === 'Export skips archived files'), hours = async () => (await GET(`/api/review?year=${d((await spPage(n)).window.end).getFullYear()}`)).work.interrupts.hours;
+  await keepFile(n, async () => {
+    const before = await hours(); await page.go(`#/sprint/${n}`, sec); const file = (await GET(`/api/sprints/${n}`)).text;
+    await page.click(`${sec} [data-act="sradd"]`); eq((await GET(`/api/sprints/${n}`)).text, file, 'an empty row was written'); await page.keyboard.type('Export skips archived files'); await page.keyboard.press('Tab'); await page.keyboard.type('@sam'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
+    ok(await page.evaluate(() => document.activeElement.dataset.sc?.endsWith(':time')), 'Enter on PIC does not go on to Time'); await page.keyboard.type('most of a working day'); await page.keyboard.press('Enter');
+    await until(async () => (await find())?.time === 'most of a working day', 'time not saved'); const r = await find(); eq([r.date, r.pic, r.time], [iso(TODAY), '@sam', 'most of a working day'], 'the new row');
+    eq(await page.$$eval(`${sec} .scell`, els => els.filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map(e => e.value)), [], 'a long time is cut off');
+    await until(async () => /not read as time/.test(await textOf(page, sec)), 'does not say the time cannot be read'); eq(await hours(), before, 'hours made up');
+    const row = `${sec} tr:has([data-was="Export skips archived files"])`; await page.fill(`${row} [data-sc$=":time"]`, '1h 30m'); await page.fill(`${row} [data-sc$=":purpose"]`, 'Support'); await page.fill(`${row} [data-sc$=":remarks"]`, 'They will ask again in January, so the reason belongs on the project'); await page.click('.dates');
+    await until(async () => { const x = await find(); return x.time === '1h 30m' && x.purpose === 'Support' && /^They will ask/.test(x.remarks); }, 'not saved: ' + JSON.stringify(await find()));
+    await until(async () => !/not read as time/.test(await textOf(page, sec)), 'still says it cannot be read'); eq(await hours(), before + 1.5, 'hours in the year review');
+    /* The day, by the calendar, and Undo. */
+    const day = iso(add(TODAY, -1)); await page.click(`${row} [data-act="srdate"]`); await pickDay(page, day); await until(async () => (await find()).date === day, 'date not saved'); await page.click('.toast:has-text("Date saved") button'); await until(async () => (await find()).date === iso(TODAY), 'Undo');
+    /* Several lines typed in the editor are shown as lines, and stay as they were unless changed. */
+    const x = await find(), P = await spPage(n), head = P.tables.find(t => t.block === x.block).head; await api('PATCH', `/api/sprints/${n}/cells`, {at: x.block, head, cells: [{r: x.row, c: x.remarks_at, expect: x.remarks, text: 'First<br>Second'}]});
+    await until(async () => await page.inputValue(`${row} [data-sc$=":remarks"]`) === 'First\nSecond', 'lines'); await page.fill(`${row} [data-sc$=":remarks"]`, 'First\nSecond\nThird'); await page.click('.dates'); await until(async () => (await find()).remarks === 'First<br>Second<br>Third', 'lines not kept: ' + (await find()).remarks);
+    /* Nothing else in the file moved, and a table of planned work has none of this. */
+    const now = (await GET(`/api/sprints/${n}`)).text.split('\n'), was = file.split('\n'); eq(now.filter(l => !was.includes(l) && !/Export skips/.test(l) && !/^\|[\s|:-]*\|$/.test(l) && !/Actual Time/.test(l)), [], 'other lines changed');
+    ok(!(await page.$('.sptab:has(h2:has-text("Product Work")) :is([data-sc$=":time"], [data-act="srdate"], .why)')), 'Product Work has them too');
+    for (const width of [1000, 1200, 1360, 1600]) { await page.setViewportSize({width, height: 960}); await page.waitForTimeout(200);
+      eq(await page.$$eval(`${sec} .scell`, els => els.filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map(e => e.value)), [], `cut off at ${width}`); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `scrolls sideways at ${width}`); }
+  });
+});
 c('SPR2', 'due soon while planning: the unplanned deliverable, and + Add row writes a linked row', async page => {
   await keepFile(IDS.next_sprint, async () => {
     await page.go(`#/sprint/${IDS.next_sprint}`, '#duesoon');

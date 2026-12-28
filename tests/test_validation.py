@@ -2566,6 +2566,36 @@ def test_a_row_with_anything_filled_in_is_a_row_named_or_not():
     assert [(row["row"], row["task"], row["sp"]) for row in rows] == [(0, "", 5), (1, "", None), (2, "", None)]
 
 
+TIMED_HEAD = ["date", "work", "purpose", "pic", "actual time", "impact / remarks"]
+
+
+def test_a_table_that_keeps_time_says_when_why_how_long_and_what_came_of_it():
+    rows = sprint_rows([task_table([
+        ["2026-12-22", "Export question", "Support", "@sam", "1h 30m", "They will ask again"],
+        ["2026-12-23", "Restart", "", "@avery", "a while", ""],
+        ["", "", "", "", "2h", ""],
+        ["2026-12-24", "", "", "", "", ""]], head=TIMED_HEAD)])
+    assert [(row["date"], row["purpose"], row["time"], row["remarks"]) for row in rows] == [
+        ("2026-12-22", "Support", "1h 30m", "They will ask again"),
+        ("2026-12-23", "", "a while", ""), ("", "", "2h", "")]
+    assert [row[f"{key}_at"] for key in ("date", "purpose", "time", "remarks")
+            for row in rows[:1]] == [0, 2, 4, 5]
+    # The year review's own reading. An empty time is not a mistake; one it cannot read is.
+    assert [row["time_problem"] for row in rows] == ["", "not read as time", ""]
+    # Any other table has none of them, though it may hold a column called Remarks.
+    plain = sprint_rows([task_table([["Real", "@sam", "3", "Done", "Late"]],
+                                    head=["task", "pic", "sp", "status", "remarks"])])[0]
+    assert (plain["time_at"], plain["remarks_at"], plain["remarks"]) == (-1, -1, "")
+
+
+def test_a_new_task_never_lands_in_a_row_that_already_says_how_long_something_took():
+    at = {"task": 1, "pic": 3, "sp": -1, "status": -1, "date": 0, "purpose": 2, "time": 4,
+          "remarks": 5}
+    assert next_row([["", "", "", "", "2h", ""], [""] * 6], at) == {"row": 1, "blank": True}
+    # A date filled down the column is still a row to write in.
+    assert next_row([["2026-12-22", "", "", "", "", ""]], at) == {"row": 0, "blank": True}
+
+
 def test_a_new_row_goes_after_the_last_filled_one_and_never_below_the_total():
     at = {"task": 0, "pic": 1, "sp": 2, "status": 3}
     blank, filled = ["", "", "", "Not Started"], ["Real", "", "", ""]

@@ -719,6 +719,11 @@ a{color:inherit;text-decoration:none}
 .tc>.cw>*{text-indent:var(--tag,64px)}
 .spt.rows td{vertical-align:top}.spt.rows tr.grp a:hover b{text-decoration:underline}
 .spt.rows tr:not(.grp) td:first-child{padding-left:20px}
+/* A table that keeps time: when it came up, and under the task why and what came of it. */
+.spt.rows th.d{width:72px}.spt.rows th.h{width:78px}.spt.rows.dated tr:not(.grp) td:first-child{padding-left:8px}
+.dayb{font-size:13px;line-height:1.45;color:var(--muted);padding:1px 5px;margin:0 -5px;border-radius:6px;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap}button.dayb:hover{background:var(--hover)}
+.why{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:4px 14px;margin-top:6px}
+.why .cw,.why .scell{font-size:13px}.why .scell{color:var(--muted)}.why .scell::placeholder{color:var(--faint)}
 .subs{margin:3px 0 4px 6px;border-left:2px solid var(--hair);padding-left:10px}
 .sub{display:flex;align-items:flex-start;gap:8px;padding:1px 0;font-size:13.5px}
 .sub .cw{margin:0;font-size:13.5px}.sub>*{margin-top:2px}.sub>.cw{margin-top:0}.sub>.rx{margin-top:0}.sub .subt{flex:1;padding:1px 0;overflow-wrap:anywhere}.sub .scell.off{color:var(--faint);text-decoration:line-through}
