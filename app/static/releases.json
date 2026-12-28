@@ -1,6 +1,20 @@
 {
   "releases": [
     {
+      "version": "2026.12.16",
+      "date": "2026-12-28",
+      "changes": [
+        {
+          "title": "Your plate shows each task once, by its name",
+          "text": "A task carried into a new sprint is no longer listed twice, and unplanned work is named by what it was instead of its date. It leaves your plate once its time is written."
+        },
+        {
+          "title": "A clash in a sprint row keeps what you typed",
+          "text": "If somebody changes the same cell first, the page says which one and keeps your words in sight, instead of naming a column number and dropping them."
+        }
+      ]
+    },
+    {
       "version": "2026.12.15",
       "date": "2026-12-28",
       "changes": [

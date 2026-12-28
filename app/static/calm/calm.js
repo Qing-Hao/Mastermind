@@ -2374,7 +2374,7 @@ function spPlanning(P) {
 function dueSoonPanel(P) {
   const ds = P.due_soon, end = P.window ? add(d(P.window.end), -1) : TODAY;
   const ph = ds.phases.map(q => { const late = q.days < 0, un = q.unplanned.length;
-    const note = `${late ? `ended ${fmt(d(q.due))}, ${plural(-q.days, 'day')} ago` : `ends ${fmt(d(q.due))}`} · ${un ? `${plural(un, 'deliverable')} in no sprint` : q.open ? 'all planned ✓' : 'every deliverable ticked'}`;
+    const note = `${late ? `ended ${fmt(d(q.due))}, ${plural(-q.days, 'day')} ago` : `ends ${fmt(d(q.due))}`} · ${un ? `${plural(un, 'deliverable')} in no sprint` : q.open ? 'all planned ✓' : q.any === false ? 'no deliverables' : 'every deliverable ticked'}`;
     return `<div class="dsi" data-k="ds-${q.id}"><a href="#/project/${q.project_id}?phase=${q.id}"><b>${esc(q.name)}</b> · ${esc(q.project_name)}</a><div class="m ${un || late ? 'late' : 'okk'}">${note}</div>
       ${q.unplanned.map(z => `<div class="dsd">${dchip(z.id)}<span>${esc(z.name)}</span><button type="button" class="linkb" data-act="sraddref" data-d="${z.id}" data-k="sraddref-${z.id}">${ic('plus', 13, 2)}Add row</button></div>`).join('')}</div>`; }).join('');
   const ms = ds.checkpoints.map(m => `<div class="dsi"><a href="#/project/${m.project_id}"><b>◆ ${esc(m.name)}</b> · ${esc(m.project_name)}</a><div class="m warn">checkpoint due ${fmt(d(m.target))}${m.after_end > 0 ? `, ${plural(m.after_end, 'day')} after` : d(m.target) <= end ? ', inside the sprint' : ''}</div></div>`).join('');
@@ -2698,16 +2698,16 @@ function rowOf(el) {
 }
 function rowGone() { toast('That row was moved or removed since this was drawn. Try again.', null, 'bad'); refresh(); }
 /* The same, with something typed: it is kept under the table until somebody drops it. */
-function wordsLeft(n, block, text, where) {
-  st.unsaved.push({n, block, text, why: `${where}, which was moved or removed meanwhile`});
-  toast(`Not saved: “${text}”. Its row was moved or removed meanwhile.`, null, 'bad');
+function wordsLeft(n, block, text, where, clash = false) {
+  st.unsaved.push({n, block, text, why: clash ? where : `${where}, which was moved or removed meanwhile`});
+  toast(clash ? `Not saved: “${text}”. Somebody changed that first.` : `Not saved: “${text}”. Its row was moved or removed meanwhile.`, null, 'bad');
 }
 /* Every write to a row waits its turn: two lines of one cell are one guarded
    value, so the second must state what the first one left. */
 let taskQueue = Promise.resolve();
 function queueWrite(r, draw, job, typed) {
   const w = whoOf(r), one = {n: w.n, who: w, foreign: w.foreign, draw}, name = r.task || 'an unnamed task'; saving.add(one); drawSaving(one);
-  return taskQueue = taskQueue.then(() => job(one)).catch(e => { if (e.lost && typed) wordsLeft(one.n, w.table.block, typed[0], `${typed[1]} “${name}”`); else fail(e); }).then(() => { saving.delete(one); return refresh(); });
+  return taskQueue = taskQueue.then(() => job(one)).catch(e => { if (e.lost && typed) wordsLeft(one.n, w.table.block, typed[0], `${typed[1]} “${name}”`); else if (e.status === 409 && typed) wordsLeft(one.n, w.table.block, typed[0], `${typed[1]} “${name}”: somebody changed it first`, true); else fail(e); }).then(() => { saving.delete(one); return refresh(); });
 }
 /* Writes one cell of the row `one` was typed for, wherever that row is by now.
    `say` is given the row as the file has it and answers {k, expect, text}, or

@@ -614,8 +614,10 @@ c('L1', 'timeline: window and stepping', async page => {
 c('L2', 'drag a timeline bar a week: committed asks why', async page => {
   const q0 = await phaseRow(P().search, Q().harness);
   await page.go('#/plan');
-  const bar = await page.$(`[data-bar="${P().search}:${Q().harness}"]`), bb = await bar.boundingBox();
-  const wk = await page.evaluate(() => { const r = document.querySelector('.rm-body').getBoundingClientRect(); const t = new Date(), q = Math.floor(t.getMonth() / 3); const s = new Date(t.getFullYear(), q * 3, 1), e = new Date(t.getFullYear(), q * 3 + 3, 1); return r.width / Math.round((e - s) / 864e5) * 7; });
+  /* The bar may fall in the next quarter by today's date. */
+  let off = 0; const sel = `[data-bar="${P().search}:${Q().harness}"]`; if (!(await page.$(sel))) { await page.click('[data-act="rmnext"]'); await page.waitForSelector(sel); off = 1; }
+  const bar = await page.$(sel), bb = await bar.boundingBox();
+  const wk = await page.evaluate(off => { const r = document.querySelector('.rm-body').getBoundingClientRect(); const t = new Date(), q = Math.floor(t.getMonth() / 3) + off; const s = new Date(t.getFullYear(), q * 3, 1), e = new Date(t.getFullYear(), q * 3 + 3, 1); return r.width / Math.round((e - s) / 864e5) * 7; }, off);
   await page.mouse.move(bb.x + 10, bb.y + bb.height / 2); await page.mouse.down(); await page.mouse.move(bb.x + 10 - wk, bb.y + bb.height / 2, {steps: 6}); await page.mouse.up();
   await why(page); await page.click('#mv');
   await until(async () => (await phaseRow(P().search, Q().harness)).start_date === iso(add(d(q0.start_date), -7)), 'bar move not written');

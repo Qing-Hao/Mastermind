@@ -61,6 +61,7 @@ from app.validation import (
     find_dependency_cycle,
     blank_row,
     came_up,
+    TASK_DONE,
     put_back,
     table_changes,
     is_capacity,
@@ -3122,10 +3123,19 @@ def row_people(row, head, person_columns, status_at, section, handles):
     Remarks, say -- carries an empty `role` rather than being dropped: it is
     still somebody's name on somebody's work.
     """
-    task_col = next((index for index, cell in enumerate(row) if cell.strip()), -1)
+    # The column that says it is the task, where there is one: unplanned work starts
+    # with its date, and a date is nobody's name for what they are doing.
+    named = next((index for index, name in enumerate(head)
+                  if name in SPRINT_TASK_COLUMNS and index < len(row) and row[index].strip()), -1)
+    task_col = named if named >= 0 else next(
+        (index for index, cell in enumerate(row) if cell.strip()), -1)
     task = row[task_col].strip() if task_col >= 0 else ""
     status = row[status_at].strip() if 0 <= status_at < len(row) else ""
     state = task_state(status)
+    # Work written down with the time it took is over. Its table has no Status to
+    # say so, and it would stay on somebody's plate for good.
+    if status_at < 0 and row_cell(row, head, SPRINT_TIME_COLUMNS):
+        state = TASK_DONE
 
     points = row_cell(row, head, POINTS_COLUMNS)
     priority = row_cell(row, head, PRIORITY_COLUMNS)
@@ -3258,7 +3268,26 @@ def scan_sprint_people(handles):
         path = os.path.join(SPRINTS_DIR, name)
         for entry in sprint_task_people(read_sprint_file(path), handles):
             found.append({**entry, "sprint": number, "file": name})
-    return found
+    return without_carried(found)
+
+
+def without_carried(rows):
+    """`rows` without the open ones a later sprint has taken over.
+
+    Carrying copies a row and leaves the ended sprint as it was recorded
+    (amendment 19), so the same work would stand on somebody's plate twice, and
+    the old copy for good. One nobody carried stays: it is still open, and only
+    its own file says so.
+    """
+    def key(row):
+        words = without_refs(cell_lines(row["task"])[0]).lower()
+        return row["handle"].lower(), row["role"], words
+
+    latest = {}
+    for row in rows:
+        latest[key(row)] = max(latest.get(key(row), 0), row["sprint"])
+    return [row for row in rows if row["state"] == TASK_DONE or not without_refs(cell_lines(row["task"])[0])
+            or row["sprint"] == latest[key(row)]]
 
 
 # The sprint editor reads and writes these files as blocks of markdown. The file
