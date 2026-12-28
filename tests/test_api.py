@@ -8723,3 +8723,37 @@ def test_the_whole_file_is_not_put_back_over_a_change_nobody_saw(client, three_t
     body["mtime"] = sprint_text(client, three_tasks)["mtime"]
     assert client.post(f"/api/sprints/{three_tasks}/restore", json=body).status_code == 200
     assert "Verify it" not in sprint_text(client, three_tasks)["text"]
+
+
+# --- what is on somebody's plate ----------------------------------------------------
+
+
+def plate(client, handle="sam"):
+    return [(one["sprint"], one["task"], one["state"])
+            for one in client.get(f"/api/mine?handle={handle}").json()["rows"]]
+
+
+@pytest.fixture
+def sam(client, realm):
+    client.put("/api/sso", json={"issuer": STUB_ISSUER, "client_id": "mastermind",
+                                 "identity_claim": "preferred_username", "allowlist": "sam, riley",
+                                 "mode": "allowlist"})
+
+
+def test_a_carried_task_is_on_the_plate_once_and_a_dropped_one_stays(client, sam, sprints):
+    table = "| Task | PIC | Reviewer | Status |\n|---|---|---|---|\n"
+    write_sprint(sprints, "01.md", "# Sprint 1 · 2026-08-03 → 2026-08-17\n\n" + table
+                 + "| Backfill [#D-4] | @sam | @riley | Development |\n| Dropped | @sam | | Blocked |\n"
+                 + "| Report | @sam | | Done |\n")
+    write_sprint(sprints, "02.md", "# Sprint 2 · 2026-08-17 → 2026-08-31\n\n" + table
+                 + "| Backfill [#D-4] | @sam | @riley | Not Started |\n| Report | @sam | | Not Started |\n")
+    assert plate(client) == [(1, "Dropped", "blocked"), (1, "Report", "done"),
+                             (2, "Backfill [#D-4]", "open"), (2, "Report", "open")]
+    assert plate(client, "riley") == [(2, "Backfill [#D-4]", "open")]
+
+
+def test_unplanned_work_is_named_by_its_task_and_over_once_its_time_is_written(client, sam, sprints):
+    interrupts(sprints, 3, "2026-08-10", "2026-08-23",
+               "| 2026-08-12 | Login down | Production issue | @sam | 2h | |",
+               "| 2026-08-13 | Vendor call | Support | @sam | | |")
+    assert plate(client) == [(3, "Login down", "done"), (3, "Vendor call", "open")]

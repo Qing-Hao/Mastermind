@@ -1009,7 +1009,7 @@ body:has(.page.shot) .online{display:none}
 .logrow .day{color:var(--faint);font-size:13.5px;padding-top:4px}
 .logtext{display:block;text-align:left;font:inherit;color:var(--ink);padding:2px 4px;margin-left:-4px;border-radius:6px;overflow-wrap:anywhere}
 .logtext:hover{background:var(--hover)}.logrow .linkb{font-size:13.5px;margin-left:-4px;overflow-wrap:anywhere}
-.came td{vertical-align:top;overflow-wrap:anywhere}.came .day,.came td:nth-child(n+4){white-space:nowrap}.came .day{color:var(--faint)}
+.came td{vertical-align:top;overflow-wrap:anywhere}.came .day,.came td:nth-child(n+3){white-space:nowrap}.came .day{color:var(--faint)}
 .came small{display:block;color:var(--muted);font-size:12.5px}
 .enhrow{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--hair)}
 .foldh{display:inline-flex;align-items:center;gap:8px;color:var(--ink);padding:2px 6px 2px 2px;border-radius:8px}

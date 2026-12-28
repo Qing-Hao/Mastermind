@@ -3213,7 +3213,7 @@ def due_soon(window, phases, deliverables, milestones, planned_ids, today):
             "id": phase["id"], "name": phase["name"],
             "project_id": phase.get("project_id"), "project_name": phase.get("project_name", ""),
             "due": due.isoformat(), "days": (due - today).days,
-            "open": len(mine),
+            "open": len(mine), "any": any(one["phase_id"] == phase["id"] for one in deliverables),
             "unplanned": [{"id": one["id"], "name": one["name"]}
                           for one in mine if one["id"] not in planned_ids],
         })
