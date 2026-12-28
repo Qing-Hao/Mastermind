@@ -1090,6 +1090,31 @@ c('SPR26', 'unplanned work: when, why, how long and what came of it, each change
       eq(await page.$$eval(`${sec} .scell`, els => els.filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map(e => e.value)), [], `cut off at ${width}`); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `scrolls sideways at ${width}`); }
   });
 });
+c('SPR27', 'planned work: priority, reviewer, a remark once written or while blocked, the actual once done; each saved in its own cell', async page => {
+  const n = IDS.sprint, find = async () => (await spPage(n)).rows.find(r => r.task === 'Golden query set'), row = 'tr:has([data-was="Golden query set"])', box = k => `${row} [data-sc$=":${k}"]`;
+  await keepFile(n, async () => {
+    await page.go(`#/sprint/${n}`, '.spt.rows'); const file = (await GET(`/api/sprints/${n}`)).text;
+    eq((await textOf(page, `${row} .prio`)).trim(), 'Medium', 'the file\'s MEDIUM'); eq(await page.inputValue(box('reviewer')), '@jordan', 'reviewer'); ok(!(await page.$(box('note'))) && !(await page.$(box('actual'))), 'an empty remark or actual is shown');
+    await page.click(`${row} .prio`); await page.click('#pk [role=option]:has-text("High")'); await until(async () => (await find()).priority === 'HIGH', 'priority not saved'); await page.click('.toast:has-text("Priority saved") button'); await until(async () => (await find()).priority === 'MEDIUM', 'Undo');
+    /* A reviewer is offered from the directory, as a PIC is. */
+    await page.fill(box('reviewer'), ''); await page.type(box('reviewer'), 'ril'); await page.waitForSelector('#mention'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await until(async () => /@riley/.test((await find()).reviewer), 'reviewer not saved: ' + (await find()).reviewer);
+    /* Blocked asks what for, and the answer stays when the task moves on. */
+    await page.click(`${row} [data-act="srstatus"]`); await page.click('#pk [role=option]:has-text("Blocked")'); await until(async () => page.evaluate(() => /:note$/.test(document.activeElement.dataset.sc || '') && /waiting for/.test(document.activeElement.placeholder)), 'Blocked does not ask'); await page.keyboard.type('The vendor sends the key'); await page.keyboard.press('Enter');
+    await until(async () => { const r = await find(); return r.status === 'Blocked' && r.note === 'The vendor sends the key'; }, 'remark not saved: ' + JSON.stringify(await find()));
+    await page.click(`${row} [data-act="srstatus"]`); await page.click('#pk [role=option]:has-text("Done")'); await page.waitForSelector(box('actual')); ok(await page.isVisible(box('note')), 'the remark went'); await page.fill(box('actual'), '4'); await page.keyboard.press('Enter'); await until(async () => { const r = await find(); return r.actual === '4' && r.status === 'Done'; }, 'actual not saved');
+    /* Emptied, it is gone again; and any task can get one. */
+    await page.fill(box('note'), ''); await page.keyboard.press('Enter'); await until(async () => (await find()).note === '' && !(await page.$(box('note'))), 'an emptied remark is still shown');
+    await page.hover(row); await page.click(`${row} .addnote`); await until(async () => page.evaluate(() => /:note$/.test(document.activeElement.dataset.sc || '')), 'no box for it'); await page.click('.dates'); await until(async () => !(await page.$(box('note'))), 'an untouched box stays'); ok((await find()).note === '', 'something was written');
+    /* Only this row's line changed, and every other cell of it is as it was. */
+    const now = (await GET(`/api/sprints/${n}`)).text.split('\n'), was = file.split('\n'), diff = now.filter((l, i) => l.replace(/\s/g, '') !== (was[i] || '').replace(/\s/g, '') && !/^\|[\s:|-]+\|$/.test(l) && !/^\| \*\*Total/.test(l)); eq(diff.length, 1, 'other lines changed: ' + diff.join(' // ')); ok(/Golden query set.*@sam.*@riley.*\| *3 *\| *MEDIUM *\| *Done *\| *\| *4 *\|/.test(diff[0]), diff[0]);
+    for (const width of [820, 1000, 1360]) { await page.setViewportSize({width, height: 960}); await page.waitForTimeout(150); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `scrolls sideways at ${width}`); eq(await page.$$eval('.more .scell, .note .scell', els => els.filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map(e => e.value)), [], `cut off at ${width}`); }
+  });
+});
+c('SPR28', 'a new planned row starts with nothing set, and the template\'s own prompt is not read as a priority', async page => {
+  const n = IDS.sprint, sec = '.sptab:has(h2:has-text("Product Work"))', find = async () => (await spPage(n)).rows.find(r => r.task === 'Write the runbook');
+  await keepFile(n, async () => { await page.go(`#/sprint/${n}`, sec); await page.click(`${sec} [data-act="sradd"]`); await page.keyboard.type('Write the runbook'); await page.keyboard.press('Tab'); await until(find, 'not written'); const row = 'tr:has([data-was="Write the runbook"])';
+    await until(async () => (await textOf(page, `${row} .prio`)).trim() === 'Priority', 'reads as set'); await page.click(`${row} .prio`); await page.click('#pk [role=option]:has-text("Low")'); await until(async () => (await find()).priority === 'LOW', 'not saved: ' + (await find()).priority); eq((await find()).linked, false, 'linked'); });
+});
 /* ---------- live projects (amendment 24) ---------- */
 const project1 = async id => (await proj(id)).project, liveOf = async id => (await proj(id)).live;
 c('LP1', 'finished and live in one go: it moves to the Live tab, its plan stays on the page, and Undo takes both back', async page => {

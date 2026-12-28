@@ -65,6 +65,7 @@ const I = {
   map:'<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="19" cy="18" r="2"/><path d="m6.5 6.5 3.3 3.3M17.4 7.2l-3 2.7M7.4 17.6l2.5-3M17.4 16.7l-2.9-2.5"/>',
   filter:'<path d="M4 6h16M7 12h10M10 18h4"/>',
   win:'<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 5.5H5a3 3 0 0 0 3.2 4M16 5.5h3a3 3 0 0 1-3.2 4M12 13v4M8.5 20h7M10 20c0-2 .8-3 2-3s2 1 2 3"/>',
+  note:'<path d="M5 5h14v10.5H10.5L5 20z"/>',
   issue:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.2"/>',
   old:'<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'
 };
@@ -1189,7 +1190,7 @@ function drawMentions() {
    holds nothing but names and their shares, so there a name is offered without
    the `@`, and an empty one offers everybody: that offer is only a suggestion
    (`sel` -1), and Enter, Tab and the arrow up still mean what they mean in a cell. */
-const MENTION_IN = 'textarea.notes, #view textarea.scell', PIC_BOX = 'textarea.scell[data-sc$=":pic"]';
+const MENTION_IN = 'textarea.notes, #view textarea.scell', PIC_BOX = 'textarea.scell:is([data-sc$=":pic"], [data-sc$=":reviewer"])';
 const mention = {el: null, from: 0, hits: [], sel: 0};
 function mentionClose() { if (!mention.el) return; mention.el = null; $('#mention')?.remove(); }
 function mentionFind(el, open) {
@@ -2170,8 +2171,8 @@ const drawSaving = one => { if (one.add) { if (S.spage && S.spage.number === one
    which of them it is. Every read and every write that lands brings it up to
    date, and a write asks it where the row is now. A row that cannot be told for
    certain is nowhere, and nothing is written. */
-const whos = new Set(), TIMED = ['date', 'purpose', 'time', 'remarks'], CELLS = ['task', 'pic', 'sp', 'status', ...TIMED], plainText = t => String(t || '').replace(REF_TOKEN, '').replace(/\s+/g, ' ').trim();
-const cellOf = (r, k) => ({task: r.task_raw, pic: r.pic, sp: r.sp_raw, status: r.status, ...Object.fromEntries(TIMED.map(x => [x, r[x]]))})[k], colOf = (r, k) => ({task: r.task_at, pic: r.pic_at, sp: r.points_at, status: r.status_at, ...Object.fromEntries(TIMED.map(x => [x, r[x + '_at']]))})[k];
+const whos = new Set(), TIMED = ['date', 'purpose', 'time', 'remarks'], MORE = ['reviewer', 'priority', 'note', 'actual'], CELLS = ['task', 'pic', 'sp', 'status', ...TIMED, ...MORE], plainText = t => String(t || '').replace(REF_TOKEN, '').replace(/\s+/g, ' ').trim();
+const cellOf = (r, k) => ({task: r.task_raw, pic: r.pic, sp: r.sp_raw, status: r.status, ...Object.fromEntries([...TIMED, ...MORE].map(x => [x, r[x]]))})[k], colOf = (r, k) => ({task: r.task_at, pic: r.pic_at, sp: r.points_at, status: r.status_at, ...Object.fromEntries([...TIMED, ...MORE].map(x => [x, r[x + '_at']]))})[k];
 const rowKey = x => CELLS.map(k => x[k]).join('\n'), nameOf = x => plainText(x.task.split(CELL_BREAK)[0]);   // the task without its subtasks: a line added under it leaves it the same task
 /* Taken before anything still on its way is drawn over it. */
 function keepFileRows(page) { page.file = new Map(page.tables.map(t => [t.block, []])); page.rows.forEach(r => page.file.get(r.block).push({row: r.row, ...Object.fromEntries(CELLS.map(k => [k, cellOf(r, k) || '']))})); return page; }
@@ -2285,11 +2286,39 @@ function whyOf(r) {
   const box = (key, hint) => r[key + '_at'] < 0 ? '' : wordBox(`data-sc="${r.block}:${r.row}:${r[key + '_at']}:${key}" data-k="sc-${r.block}:${r.row}-${key}" data-was="${esc(inLines(r[key]))}" placeholder="${hint}" aria-label="${hint}"`, inLines(r[key]));
   const both = box('purpose', 'Purpose') + box('remarks', 'Impact or remarks'); return both ? `<div class="why">${both}</div>` : '';
 }
+/* Planned work's second line: how pressing it is and who reviews it, always there to
+   fill in. The rest speaks up only when it has something to say, or is owed: a
+   remark once written or while the task is blocked, the actual once it is done. */
+const isSet = v => !!v && !/^high\s*\/\s*medium\s*\/\s*low$/i.test(v);   // the template's own prompt is no answer
+const isStuck = s => SP_STATUS_CLS(s) === 'late', isDone = s => SP_STATUS_CLS(s) === 'ok', noteKey = r => `${r.block}:${r.row}:${r.task}`;
+const prioText = v => /^[A-Z]+$/.test(v) ? v[0] + v.slice(1).toLowerCase() : v;
+function moreOf(r) {
+  if (MORE.every(x => !(r[x + '_at'] >= 0))) return '';
+  const box = (key, hint, name = hint) => wordBox(`data-sc="${r.block}:${r.row}:${r[key + '_at']}:${key}" data-k="sc-${r.block}:${r.row}-${key}" data-was="${esc(inLines(r[key]))}" placeholder="${hint}" aria-label="${name}"`, inLines(r[key]));
+  const set = isSet(r.priority), stuck = isStuck(r.status), noted = r.note_at >= 0 && (r.note || stuck || st.noteFor === noteKey(r));
+  const line = [r.priority_at >= 0 && `<button type="button" class="prio ${set ? /^high/i.test(r.priority) ? 'hi' : 'set' : ''}" data-act="srprio" data-live="${cellName(r.block, r.row, r.priority_at)}" data-k="sc-${r.block}:${r.row}-priority" aria-haspopup="listbox" aria-label="Priority${set ? ': ' + esc(prioText(r.priority)) : ''}">${set ? esc(prioText(r.priority)) : 'Priority'}</button>`,
+    r.reviewer_at >= 0 && `<span class="rvw ${r.reviewer ? '' : 'none'}">${r.reviewer ? '<i>review</i>' : ''}${box('reviewer', 'Reviewer')}</span>`,
+    r.actual_at >= 0 && (r.actual || isDone(r.status)) && `<span class="rvw ${r.actual ? '' : 'none'}">${r.actual ? '<i>actual</i>' : ''}${box('actual', 'Actual')}</span>`,
+    r.note_at >= 0 && !noted && `<button type="button" class="addnote" data-act="srnote" data-k="nt-${r.block}:${r.row}" aria-label="Add a remark to ${esc(r.task || 'this row')}" data-tip="Add a remark">${ic('note', 13, 2)}</button>`].filter(Boolean).join('');
+  return `<div class="more">${line}</div>${noted ? `<div class="note ${stuck ? 'stuck' : ''}">${box('note', stuck ? 'What is it waiting for?' : 'Remark', 'Remarks')}</div>` : ''}`;
+}
+function prioPick(btn) {
+  const r0 = rowOf(btn); if (!r0) { rowGone(); return; }
+  const cur = isSet(r0.priority) ? r0.priority.toUpperCase() : '', known = ['HIGH', 'MEDIUM', 'LOW'];
+  pick(btn, {opts: [...known, ...(cur && !known.includes(cur) ? [cur] : [])].map(v => ({v, label: prioText(v)})).concat({v: '', label: 'Not set'}), cur,
+    onPick: v => { const r = rowOf(btn); if (!r) return rowGone(); if (v !== cur) sprintCell(r, 'priority', r0.priority, v, 'Priority', x => { x.priority = v; }); }});
+}
+/* A remark nobody has written yet: the box is there while somebody is in it. */
+function openNote(r) {
+  st.noteFor = noteKey(r); render(true); $(`[data-sc="${r.block}:${r.row}:${r.note_at}:note"]`)?.focus();
+}
+document.addEventListener('focusout', e => { if (!st.noteFor || !e.target.matches('[data-sc$=":note"]')) return;
+  afterPress(() => { if (document.activeElement?.matches('[data-sc$=":note"]')) return; st.noteFor = ''; render(); }); });
 function spRow(P, r, i) {
   const k = `${r.block}:${r.row}`, name = r.task || 'this row';
   return `<tr class="${r.linked ? '' : 'xrow'}" data-srow="${i}">${dateCell(r)}
     <td><div class="tc">${refTag(P, r)}${wordBox(`data-sc="${k}:${r.task_at}:task" data-k="sc-${k}-t" data-was="${esc(r.task)}" placeholder="Name this task" aria-label="Task"`, r.task, 'st')}</div>
-      ${whyOf(r)}${subsOf(r)}</td>
+      ${whyOf(r)}${moreOf(r)}${subsOf(r)}</td>
     <td>${wordBox(`data-sc="${k}:${r.pic_at}:pic" data-k="sc-${k}-p" data-was="${esc(r.pic)}" placeholder="—" aria-label="PIC" ${r.pic_problem ? 'aria-invalid="true"' : ''}`, r.pic)}${r.pic_problem ? `<small class="picw" data-tip="Counts for nobody in the year review until it adds up">${esc(r.pic_problem)}</small>` : ''}</td>
     ${r.points_at >= 0 ? `<td><input class="scell num" data-sc="${k}:${r.points_at}:sp" data-k="sc-${k}-s" data-was="${esc(r.sp_raw)}" value="${esc(r.sp_raw)}" placeholder="–" aria-label="SP"></td>` : ''}${timeCell(r)}
     ${r.status_at >= 0 ? `<td><button type="button" class="px ${SP_STATUS_CLS(r.status)}" data-act="srstatus" data-i="${i}" data-k="sc-${k}-st">${esc(r.status || 'No status')}</button></td>` : ''}
@@ -2455,7 +2484,7 @@ const newDay = () => { const w = S.spage && S.spage.window, t = iso(TODAY); retu
 function putRow(block, text) {
   const P = S.spage, n = P.number, t = P.tables.find(x => x.block === block), at = t.positions;
   const r = {block, row: t.next.row, task_at: Math.max(0, at.task), pic_at: at.pic, points_at: at.sp, status_at: at.status, task: text, task_raw: text, subtasks: [], pic: '', pic_problem: '', sp: null, sp_raw: '', status: at.status >= 0 ? 'Not Started' : '', state: 'open', ref: null, refs: [], linked: false,
-    ...Object.fromEntries(TIMED.flatMap(x => [[x + '_at', at[x]], [x, '']])), time_problem: ''};
+    ...Object.fromEntries([...TIMED, ...MORE].flatMap(x => [[x + '_at', at[x]], [x, '']])), time_problem: ''};
   if (at.date >= 0) r.date = newDay();
   const w = r.who = {n, table: t, all: null, i: -1, task: text, foreign: 0}; whos.add(w);
   const one = {n, who: w, add: page => { const s = page.sections.find(x => x.block === block); if (!s || page.rows.some(x => x.who === w || (x.block === block && x.row === r.row))) return;
@@ -2554,7 +2583,7 @@ async function writeRow(one, say) {
 const undoCell = (one, cell) => () => { const back = taskQueue.then(() => writeRow(one, () => ({k: cell.k, expect: cell.text, text: cell.expect}))); taskQueue = back.catch(() => {}); return back; };
 /* One cell, through the editor's cell route: only that cell is guarded and written. */
 function writeSprintCell(el) {
-  const [block, , , kind] = el.dataset.sc.split(':'), was = el.dataset.was ?? '', lines = kind === 'purpose' || kind === 'remarks', val = lines ? el.value.trim() : oneLine(el.value).trim(); if (val === was.trim()) return;
+  const [block, , , kind] = el.dataset.sc.split(':'), was = el.dataset.was ?? '', lines = ['purpose', 'remarks', 'note', 'actual'].includes(kind), val = lines ? el.value.trim() : oneLine(el.value).trim(); if (val === was.trim()) return;
   if (kind === 'task' && !val) { setBox(el, was); return; }
   const r = rowOf(el); if (!r) { if (val) wordsLeft(S.spage.number, +block, val, kind === 'task' ? 'as the name of a task' : `as ${SC_NAME[kind]} of “${el.closest('[data-srow]').querySelector('[data-sc$=":task"]').dataset.was || 'an unnamed task'}”`); else rowGone(); refresh(); return; }
   el.dataset.was = val;
@@ -2564,7 +2593,7 @@ function writeSprintCell(el) {
   const text = lines ? val.replace(/\s*\n\s*/g, '<br>') : val, held = lines && inLines(r[kind]) === was ? r[kind] : was;
   return sprintCell(r, kind, held, text, SC_NAME[kind], x => { x[kind] = text; if (kind === 'time') x.time_problem = ''; });
 }
-const SC_NAME = {pic: 'PIC', sp: 'SP', status: 'Status', date: 'Date', time: 'Time', purpose: 'Purpose', remarks: 'Remarks'};
+const SC_NAME = {pic: 'PIC', sp: 'SP', status: 'Status', date: 'Date', time: 'Time', purpose: 'Purpose', remarks: 'Remarks', reviewer: 'Reviewer', priority: 'Priority', note: 'Remarks', actual: 'Actual'};
 function dayPick(btn) {
   const was = btn.dataset.was; if (!rowOf(btn)) { rowGone(); return; }
   pickDate(btn, {cur: /^\d{4}-\d\d-\d\d$/.test(was) ? was : '', clear: true, onPick: v => { const r = rowOf(btn); if (!r) return rowGone(); if (v !== was) sprintCell(r, 'date', was, v, 'Date', x => { x.date = v; }); }});
@@ -2644,14 +2673,14 @@ function removeRow(el) {
 function statusPick(btn) {
   const r0 = rowOf(btn); if (!r0) { rowGone(); return; }
   const seen = (S.statuses || []).map(s => s.value), opts = [...new Set(['Not Started', 'Development', 'PR Review', 'Testing', 'Done', 'Blocked', ...seen])].map(v => ({v, label: v}));
-  pick(btn, {opts, cur: r0.status, free: true, ph: 'Pick, or type a status', onPick: v => { const r = rowOf(btn); if (!r) return rowGone(); if (v !== r0.status) sprintCell(r, 'status', r0.status, v, 'Status', x => { x.status = v; }); }});
+  pick(btn, {opts, cur: r0.status, free: true, ph: 'Pick, or type a status', onPick: v => { const r = rowOf(btn); if (!r) return rowGone(); if (v !== r0.status) sprintCell(r, 'status', r0.status, v, 'Status', x => { x.status = v; }), isStuck(v) && r.note_at >= 0 && !r.note && openNote(r); }});
 }
 /* ---------- the keyboard on the Sprint page ----------
  * As in the classic editor's cells: Enter on a task opens a line under it, Enter
  * on a line opens the next, Enter on an empty one is the way out. Shift+Enter is
  * a new task, blank, in the same table. Backspace takes away what is already
  * empty. The arrows go through a box's own lines first, then on to the next box. */
-const SPKIND = ['[data-sc$=":task"], #view [data-sub], #view [data-draft], #view [data-newrow]', ...['pic', 'sp', 'time', 'purpose', 'remarks'].map(x => `[data-sc$=":${x}"]`)];
+const SPKIND = ['[data-sc$=":task"], #view [data-sub], #view [data-draft], #view [data-newrow]', ...['pic', 'sp', 'time', 'purpose', 'remarks', 'reviewer', 'note', 'actual'].map(x => `[data-sc$=":${x}"]`)];
 /* Whether the caret is on the first line of a box, or on its last. */
 function edgeLine(el, down) {
   if (!el.matches('textarea')) return true;
@@ -2690,6 +2719,7 @@ document.addEventListener('keydown', e => {
     const at = sub ? lineAt(el.dataset.sub) : null, r = rowOf(el); take(); if (!r) return rowGone();
     el.blur(); openDraft(r, at); return;
   }
+  if (k === 'Enter' && el.matches('[data-sc$=":reviewer"], [data-sc$=":note"], [data-sc$=":actual"]')) { take(); el.blur(); return; }
   if (k === 'Enter') { take(); field(el.closest('[data-srow]'), el.matches('[data-sc$=":pic"]') ? 1 : 2); return; }
   if (k === 'Escape' && draft) { const box = el.closest('[data-srow]').querySelector('[data-sc$=":task"]'); take(); st.draft = null; el.closest('.sub').remove(); box.focus(); return; }
   if (k === 'Backspace' && !e.repeat && el.value === '' && (draft || sub || task)) {
@@ -2748,7 +2778,7 @@ const ACT = {
   search, mode: () => { st.mode = st.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mm-calm-mode', st.mode); } catch (e) {} render(true); },
   settings: () => settingsSheet(), newproj: () => newProject(), newlive: () => newProject('active', {inUse: true}), ptab: b => { setTab(b.dataset.to); render(true); }, pickme: b => pickMe(b),
   sradd: b => openNewRow(+b.dataset.block), srforget: b => { st.unsaved.splice(+b.dataset.i, 1); render(true); },
-  srretry: b => { const [g] = st.unsaved.splice(+b.dataset.i, 1); if (g) { putRow(+b.dataset.block, g.text); render(true); } }, srnewto: b => newRowTo(b.dataset.to), srdate: b => dayPick(b), srtotadd: b => addTotal(+b.dataset.block), srtotrm: b => dropTotal(+b.dataset.block), srtotal: b => totalMenu(b), srsum: b => sumColumn(+b.dataset.block, +b.dataset.c), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srlink: b => linkRow(b), srstatus: b => statusPick(b),
+  srretry: b => { const [g] = st.unsaved.splice(+b.dataset.i, 1); if (g) { putRow(+b.dataset.block, g.text); render(true); } }, srnewto: b => newRowTo(b.dataset.to), srdate: b => dayPick(b), srprio: b => prioPick(b), srnote: b => { const r = rowOf(b); r ? openNote(r) : rowGone(); }, srtotadd: b => addTotal(+b.dataset.block), srtotrm: b => dropTotal(+b.dataset.block), srtotal: b => totalMenu(b), srsum: b => sumColumn(+b.dataset.block, +b.dataset.c), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srlink: b => linkRow(b), srstatus: b => statusPick(b),
   sraddref: b => { const P = S.spage, c = P.choices.find(x => x.id === +b.dataset.d); if (P.task_table == null) { toast('This file has no task table to add to. Open it in the editor.', null, 'bad'); return; } addLinked(P.task_table, +b.dataset.d, c ? c.name : 'D-' + b.dataset.d); },
   jumpattn: (b, e) => { e.preventDefault(); $('#attn')?.scrollIntoView({behavior: 'smooth'}); $('#attn a')?.focus({preventScroll: true}); },
   arch: () => { st.arch = !st.arch; render(); },

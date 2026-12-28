@@ -57,6 +57,7 @@ from app.validation import (
     deliverable_progress,
     find_dependency_cycle,
     came_up,
+    detail_positions,
     is_live,
     live_note_problem,
     win_problem,
@@ -4096,7 +4097,7 @@ def task_positions(head):
         return next((index for index, name in enumerate(head) if name in names), -1)
     return {"task": at(SPRINT_TASK_COLUMNS), "pic": at(SPRINT_PIC_COLUMNS),
             "sp": at(SPRINT_POINTS_COLUMNS), "priority": at(SPRINT_PRIORITY_COLUMNS),
-            "status": at(("status",)), **time_positions(head)}
+            "status": at(("status",)), **time_positions(head), **detail_positions(head)}
 
 
 def first_task_table(text):

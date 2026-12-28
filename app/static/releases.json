@@ -1,6 +1,20 @@
 {
   "releases": [
     {
+      "version": "2026.12.11",
+      "date": "2026-12-28",
+      "changes": [
+        {
+          "title": "Planned tasks show their priority and reviewer",
+          "text": "On the new Sprint page, a small line under each planned task shows its priority and who reviews it, and you can change both there. The actual appears once a task is done."
+        },
+        {
+          "title": "A blocked task says what it is waiting for",
+          "text": "Set a task to Blocked and a box asks what it is waiting for. You can leave it empty. A remark shows on any task that has one, and the small note button on a row adds one."
+        }
+      ]
+    },
+    {
       "version": "2026.12.10",
       "date": "2026-12-28",
       "changes": [
