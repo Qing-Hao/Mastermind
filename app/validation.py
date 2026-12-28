@@ -2855,6 +2855,12 @@ SPRINT_TASK_COLUMNS = ("task", "work")
 SPRINT_PIC_COLUMNS = ("pic", "pics", "owner", "owners", "assignee", "assignees")
 SPRINT_POINTS_COLUMNS = ("sp", "points", "story points")
 SPRINT_PRIORITY_COLUMNS = ("priority", "commitment")
+# Work written down after it happened keeps the time it took, never SP. A table
+# with one of these columns is where interrupts go, whatever its heading says.
+SPRINT_TIME_COLUMNS = ("actual time", "time", "hours")
+SPRINT_DATE_COLUMNS = ("date", "day")
+SPRINT_PURPOSE_COLUMNS = ("purpose",)
+SPRINT_REMARKS_COLUMNS = ("impact / remarks", "remarks", "impact", "notes")
 CAPACITY_PERSON = "person"
 CAPACITY_DAYS = "available days"
 CAPACITY_LEAVE = ("leave / holiday", "leave", "holiday")
@@ -2962,14 +2968,25 @@ def total_label_row(rows, positions):
     return len(rows) - 1
 
 
+def time_positions(head):
+    """Where the columns of a table that keeps time are: -1 for each in any other table."""
+    at = _column(head, SPRINT_TIME_COLUMNS)
+    return {"time": at, **{key: _column(head, names) if at >= 0 else -1 for key, names in (
+        ("date", SPRINT_DATE_COLUMNS), ("purpose", SPRINT_PURPOSE_COLUMNS),
+        ("remarks", SPRINT_REMARKS_COLUMNS))}}
+
+
 def blank_row(row, positions):
     """Whether a task row is a prompt nobody filled in.
 
-    No task, PIC or SP, and a status nobody has moved on. `positions` names the
+    No task, PIC or SP, and a status nobody has moved on; in a table that keeps
+    time, no time, purpose or remark either, or a new task would be written into
+    a row that already says how long something else took. `positions` names the
     columns (-1 where the table has none). The rest of the row -- the template's
-    `HIGH / MEDIUM / LOW` -- does not count.
+    `HIGH / MEDIUM / LOW`, a date somebody filled down -- does not count.
     """
-    return (all(not _cell(row, positions.get(key, -1)) for key in ("task", "pic", "sp"))
+    return (all(not _cell(row, positions.get(key, -1))
+                for key in ("task", "pic", "sp", "time", "purpose", "remarks"))
             and normalised_status(_cell(row, positions.get("status", -1))) in NOT_STARTED_WORDS)
 
 
@@ -3013,7 +3030,8 @@ def sprint_rows(tables):
         points_at = _column(head, SPRINT_POINTS_COLUMNS)
         status_at = _column(head, ("status",))
         priority_at = _column(head, SPRINT_PRIORITY_COLUMNS)
-        positions = {"task": task_at, "pic": pic_at, "sp": points_at, "status": status_at}
+        timed = time_positions(head)
+        positions = {"task": task_at, "pic": pic_at, "sp": points_at, "status": status_at, **timed}
         for number, row in enumerate(table["rows"]):
             if number == table.get("total") or blank_row(row, positions):
                 continue
@@ -3021,6 +3039,7 @@ def sprint_rows(tables):
             label = table["labels"][number] if number < len(table["labels"]) else _cell(row, task_at)
             status = _cell(row, status_at)
             under = table.get("subtasks") or []
+            time = _cell(row, timed["time"])
             found.append({
                 "block": table["block"], "row": number,
                 "task_at": task_at, "pic_at": pic_at, "points_at": points_at,
@@ -3035,6 +3054,11 @@ def sprint_rows(tables):
                 "not_started": normalised_status(status) in NOT_STARTED_WORDS,
                 "ref": refs[0] if refs else None, "refs": refs,
                 "linked": bool(refs),
+                **{f"{key}_at": at for key, at in timed.items()},
+                **{key: _cell(row, at) for key, at in timed.items()},
+                # The year review's own reading, so the page can say so while it
+                # is still easy to put right.
+                "time_problem": "not read as time" if time and parse_hours(time) is None else "",
             })
     return found
 

@@ -5,6 +5,10 @@
       "date": "2026-12-28",
       "changes": [
         {
+          "title": "Unplanned work keeps its whole story",
+          "text": "On the new Sprint page, unplanned work now shows its date, how long it took, what it was for and what came of it, and you can change each one there. A new row starts with today's date. If the time cannot be read, it says so, so the hours reach the year review."
+        },
+        {
           "title": "A colleague's sprint edit is never missed",
           "text": "If somebody saved a sprint file at the very moment your page was reading it, their change could stay invisible, or be written over from the raw file view. Neither can happen now."
         }

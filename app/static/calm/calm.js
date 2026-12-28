@@ -2078,8 +2078,8 @@ const drawSaving = one => { if (one.add) { if (S.spage && S.spage.number === one
    which of them it is. Every read and every write that lands brings it up to
    date, and a write asks it where the row is now. A row that cannot be told for
    certain is nowhere, and nothing is written. */
-const whos = new Set(), CELLS = ['task', 'pic', 'sp', 'status'], plainText = t => String(t || '').replace(REF_TOKEN, '').replace(/\s+/g, ' ').trim();
-const cellOf = (r, k) => ({task: r.task_raw, pic: r.pic, sp: r.sp_raw, status: r.status})[k], colOf = (r, k) => ({task: r.task_at, pic: r.pic_at, sp: r.points_at, status: r.status_at})[k];
+const whos = new Set(), TIMED = ['date', 'purpose', 'time', 'remarks'], CELLS = ['task', 'pic', 'sp', 'status', ...TIMED], plainText = t => String(t || '').replace(REF_TOKEN, '').replace(/\s+/g, ' ').trim();
+const cellOf = (r, k) => ({task: r.task_raw, pic: r.pic, sp: r.sp_raw, status: r.status, ...Object.fromEntries(TIMED.map(x => [x, r[x]]))})[k], colOf = (r, k) => ({task: r.task_at, pic: r.pic_at, sp: r.points_at, status: r.status_at, ...Object.fromEntries(TIMED.map(x => [x, r[x + '_at']]))})[k];
 const rowKey = x => CELLS.map(k => x[k]).join('\n'), nameOf = x => plainText(x.task.split(CELL_BREAK)[0]);   // the task without its subtasks: a line added under it leaves it the same task
 /* Taken before anything still on its way is drawn over it. */
 function keepFileRows(page) { page.file = new Map(page.tables.map(t => [t.block, []])); page.rows.forEach(r => page.file.get(r.block).push({row: r.row, ...Object.fromEntries(CELLS.map(k => [k, cellOf(r, k) || '']))})); return page; }
@@ -2180,13 +2180,23 @@ function subsOf(r) {
   if (g && !r.subtasks.some(z => z.line === g.after)) out.push(draftRow(g));
   return out.length ? `<div class="subs">${out.join('')}</div>` : '';
 }
+/* A table that keeps time (unplanned work) says when, why, how long and what came of
+   it. A cell of several lines is shown as lines, and goes back as the file writes them. */
+const inLines = t => String(t || '').replace(/<br\s*\/?>/gi, '\n');
+const dayText = v => /^\d{4}-\d\d-\d\d$/.test(v) && !isNaN(d(v)) ? fmt(d(v)) : v;
+const dateCell = r => r.date_at < 0 ? '' : `<td><button type="button" class="dayb" data-act="srdate" data-sc="${r.block}:${r.row}:${r.date_at}:date" data-k="sc-${r.block}:${r.row}-d" data-was="${esc(r.date)}" aria-label="Date${r.date ? ': ' + esc(dayText(r.date)) : ''}">${esc(dayText(r.date)) || '–'}</button></td>`;
+const timeCell = r => r.time_at < 0 ? '' : `<td>${wordBox(`data-sc="${r.block}:${r.row}:${r.time_at}:time" data-k="sc-${r.block}:${r.row}-h" data-was="${esc(r.time)}" placeholder="–" aria-label="Time taken"`, r.time)}${r.time_problem ? `<small class="picw" data-tip="Write 2h, 90 min or 1h 30m. A day is not read, because nothing says how long one is. The row still counts, with no hours.">${esc(r.time_problem)}</small>` : ''}</td>`;
+function whyOf(r) {
+  const box = (key, hint) => r[key + '_at'] < 0 ? '' : wordBox(`data-sc="${r.block}:${r.row}:${r[key + '_at']}:${key}" data-k="sc-${r.block}:${r.row}-${key}" data-was="${esc(inLines(r[key]))}" placeholder="${hint}" aria-label="${hint}"`, inLines(r[key]));
+  const both = box('purpose', 'Purpose') + box('remarks', 'Impact or remarks'); return both ? `<div class="why">${both}</div>` : '';
+}
 function spRow(P, r, i) {
   const k = `${r.block}:${r.row}`, name = r.task || 'this row';
-  return `<tr class="${r.linked ? '' : 'xrow'}" data-srow="${i}">
+  return `<tr class="${r.linked ? '' : 'xrow'}" data-srow="${i}">${dateCell(r)}
     <td><div class="tc">${refTag(P, r)}${wordBox(`data-sc="${k}:${r.task_at}:task" data-k="sc-${k}-t" data-was="${esc(r.task)}" placeholder="Name this task" aria-label="Task"`, r.task, 'st')}</div>
-      ${subsOf(r)}</td>
+      ${whyOf(r)}${subsOf(r)}</td>
     <td>${wordBox(`data-sc="${k}:${r.pic_at}:pic" data-k="sc-${k}-p" data-was="${esc(r.pic)}" placeholder="—" aria-label="PIC" ${r.pic_problem ? 'aria-invalid="true"' : ''}`, r.pic)}${r.pic_problem ? `<small class="picw" data-tip="Counts for nobody in the year review until it adds up">${esc(r.pic_problem)}</small>` : ''}</td>
-    ${r.points_at >= 0 ? `<td><input class="scell num" data-sc="${k}:${r.points_at}:sp" data-k="sc-${k}-s" data-was="${esc(r.sp_raw)}" value="${esc(r.sp_raw)}" placeholder="–" aria-label="SP"></td>` : ''}
+    ${r.points_at >= 0 ? `<td><input class="scell num" data-sc="${k}:${r.points_at}:sp" data-k="sc-${k}-s" data-was="${esc(r.sp_raw)}" value="${esc(r.sp_raw)}" placeholder="–" aria-label="SP"></td>` : ''}${timeCell(r)}
     ${r.status_at >= 0 ? `<td><button type="button" class="px ${SP_STATUS_CLS(r.status)}" data-act="srstatus" data-i="${i}" data-k="sc-${k}-st">${esc(r.status || 'No status')}</button></td>` : ''}
     <td class="rxc"><button type="button" class="rx add" tabindex="-1" data-act="srsub" data-k="ss-${k}" aria-label="Add a subtask to ${esc(name)}" data-tip="Add a subtask">${ic('plus', 15, 2)}</button><button type="button" class="rx" tabindex="-1" data-act="srrm" aria-label="Remove ${esc(name)} from this sprint" data-tip="Remove from this sprint">${ic('x', 15, 2)}</button></td></tr>`;
 }
@@ -2194,7 +2204,7 @@ function spRow(P, r, i) {
    text: no filler to delete, and one left empty leaves nothing behind. */
 const newRowIn = block => st.newrow && st.newrow.n === S.spage.number && st.newrow.block === block ? st.newrow : null;
 const newRowTr = (g, at) => { const later = (kind, name) => `<td><button type="button" class="later" tabindex="-1" data-act="srnewto" data-to="${kind}" aria-label="${name} of the new task">–</button></td>`;
-  return `<tr class="xrow newrow"><td><div class="tc"><span class="xtag">extra</span>${wordBox('data-newrow data-k="newrow" placeholder="What is the task?" aria-label="New task"', g.text, 'st')}</div></td>${later('pic', 'PIC')}${at.sp >= 0 ? later('sp', 'SP') : ''}${at.status >= 0 ? later('status', 'Status') : ''}<td class="rxc"></td></tr>`; };
+  return `<tr class="xrow newrow">${at.date >= 0 ? `<td><span class="dayb">${newDay() ? esc(dayText(newDay())) : '–'}</span></td>` : ''}<td><div class="tc"><span class="xtag">extra</span>${wordBox('data-newrow data-k="newrow" placeholder="What is the task?" aria-label="New task"', g.text, 'st')}</div></td>${later('pic', 'PIC')}${at.sp >= 0 ? later('sp', 'SP') : ''}${at.time >= 0 ? later('time', 'Time taken') : ''}${at.status >= 0 ? later('status', 'Status') : ''}<td class="rxc"></td></tr>`; };
 /* Rows whose save failed while the next one was already open, and words typed for
    a row that has gone since (`why`): those stay in sight to be copied. One whose table
    has gone is shown under the first, so it is never out of sight. */
@@ -2205,7 +2215,7 @@ const unsavedRows = (P, s) => st.unsaved.map((g, i) => g.n === P.number && (g.bl
 const sumText = c => `<span data-sum="${c.c}">Σ ${esc(c.sum)}</span>${`<small class="skipped" data-skip="${c.c}" ${c.skipped ? '' : 'hidden'} data-tip="Not plain numbers, so left out of the sum">${c.skipped} skipped</small>`}`;
 function totalTr(t) {
   const T = t.total, sp = t.positions.sp, rest = T.columns.filter(c => c.c !== sp && c.sum !== null), own = T.columns.find(c => c.c === sp);
-  return `<tr class="tot" data-tot="${t.block}"><td><button type="button" class="totb" data-act="srtotal" data-block="${t.block}" data-k="srtotal-${t.block}" aria-haspopup="menu" aria-label="Total: choose what it sums">Total${ic('chev', 12, 2.2)}</button>${rest.map(c => `<span class="oth">${esc(c.name)} ${sumText(c)}</span>`).join('')}</td><td></td>${own ? `<td class="n">${own.sum !== null ? sumText(own) : `<button type="button" class="linkb" data-act="srsum" data-block="${t.block}" data-c="${sp}">Sum</button>`}</td>` : ''}${t.positions.status >= 0 ? '<td></td>' : ''}<td class="rxc"><button type="button" class="rx" tabindex="-1" data-act="srtotrm" data-block="${t.block}" aria-label="Remove the Total row" data-tip="Remove the total">${ic('x', 15, 2)}</button></td></tr>`;
+  return `<tr class="tot" data-tot="${t.block}"><td ${t.positions.date >= 0 ? 'colspan="2"' : ''}><button type="button" class="totb" data-act="srtotal" data-block="${t.block}" data-k="srtotal-${t.block}" aria-haspopup="menu" aria-label="Total: choose what it sums">Total${ic('chev', 12, 2.2)}</button>${rest.map(c => `<span class="oth">${esc(c.name)} ${sumText(c)}</span>`).join('')}</td><td></td>${own ? `<td class="n">${own.sum !== null ? sumText(own) : `<button type="button" class="linkb" data-act="srsum" data-block="${t.block}" data-c="${sp}">Sum</button>`}</td>` : ''}${t.positions.time >= 0 ? '<td></td>' : ''}${t.positions.status >= 0 ? '<td></td>' : ''}<td class="rxc"><button type="button" class="rx" tabindex="-1" data-act="srtotrm" data-block="${t.block}" aria-label="Remove the Total row" data-tip="Remove the total">${ic('x', 15, 2)}</button></td></tr>`;
 }
 /* Kept up with the typing, as the editor does: scaled to whole numbers, so 0.1 + 0.2 is 0.3. */
 function liveTotal(block) {
@@ -2220,12 +2230,12 @@ const PLAIN = /^-?\d+(?:\.\d+)?$/;
 function spSections(P) {
   if (!P.sections.length) return `<p class="empty1">No task table in this file. <a class="linkb" href="/#/sprint/${P.number}">Open it in the editor</a></p>`;
   return `<p class="keys"><span><kbd>Enter</kbd> subtask</span><span><kbd>Shift</kbd> <kbd>Enter</kbd> next task</span><span><kbd>@</kbd> name someone</span><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Backspace</kbd> removes an empty one</span></p>` + P.sections.map(s => {
-    const t = P.tables.find(x => x.block === s.block), at = t.positions, g = newRowIn(s.block), total = t.total && t.total.on, cols = 3 + (at.sp >= 0) + (at.status >= 0), n = s.extra.length + s.projects.reduce((a, g) => a + g.rows.length, 0);
+    const t = P.tables.find(x => x.block === s.block), at = t.positions, g = newRowIn(s.block), total = t.total && t.total.on, cols = 3 + (at.sp >= 0) + (at.status >= 0) + (at.date >= 0) + (at.time >= 0), n = s.extra.length + s.projects.reduce((a, g) => a + g.rows.length, 0);
     const draw = ats => ats.map(i => spRow(P, P.rows[i], i)).join('');
     const parents = s.projects.map(g => `<tr class="grp" data-k="grp-${s.block}-${g.id ?? 'gone'}"><td colspan="${cols}">${g.missing ? '<b>Not in the plan any more</b>' : `<a href="#/project/${g.id}"><b>${esc(g.name)}</b></a>`} <span class="muted">· ${plural(g.rows.length, 'task')}</span>${g.at_risk ? ` · <span class="late">${g.at_risk} at risk</span>` : ''}</td></tr>${draw(g.rows)}`).join('');
     const extra = s.extra.length || g ? (s.projects.length ? `<tr class="grp x" data-k="grp-${s.block}-extra"><td colspan="${cols}">Not linked to a project</td></tr>` : '') + draw(s.extra) + (g ? newRowTr(g, at) : '') : '';
     return `<section class="sptab" data-sec="${s.block}"><h2>${esc(sectionName(s.heading) || 'Tasks')}<span class="cnt">${n}</span></h2>
-      ${n || g ? `<table class="spt rows"><thead><tr><th>Task</th><th class="p">PIC</th>${at.sp >= 0 ? '<th class="n">SP</th>' : ''}${at.status >= 0 ? '<th class="s">Status</th>' : ''}<th class="x"></th></tr></thead><tbody>${parents}${extra}</tbody>${total ? `<tfoot>${totalTr(t)}</tfoot>` : ''}</table>` : '<p class="empty1">Nothing here yet.</p>'}${unsavedRows(P, s)}
+      ${n || g ? `<table class="spt rows ${at.date >= 0 ? 'dated' : ''}"><thead><tr>${at.date >= 0 ? '<th class="d">Date</th>' : ''}<th>Task</th><th class="p">PIC</th>${at.sp >= 0 ? '<th class="n">SP</th>' : ''}${at.time >= 0 ? '<th class="h">Time</th>' : ''}${at.status >= 0 ? '<th class="s">Status</th>' : ''}<th class="x"></th></tr></thead><tbody>${parents}${extra}</tbody>${total ? `<tfoot>${totalTr(t)}</tfoot>` : ''}</table>` : '<p class="empty1">Nothing here yet.</p>'}${unsavedRows(P, s)}
       <button type="button" class="linkb addrow" data-act="sradd" data-block="${s.block}" data-k="sradd-${s.block}">${ic('plus', 14, 2)}Add row</button>${n && !total && at.sp >= 0 ? `<button type="button" class="linkb addrow quiet" data-act="srtotadd" data-block="${s.block}" data-k="srtotadd-${s.block}">Σ Add total</button>` : ''}</section>`; }).join('');
 }
 function spBar(P) {
@@ -2325,25 +2335,30 @@ async function reshape(n, block, change) {
 }
 /* Writes a row where the file has room for one now, and says where. Adding
    replaces nothing, so losing that place to somebody else means looking again. */
-async function placeRow(n, was, text) {
+async function placeRow(n, was, text, day = newDay()) {
   const block = was.block, head = was.head;
   for (let go = 0; ; go++) try {
     const t = (await api(`/api/sprints/${n}/page`)).tables.find(x => x.block === block);
     if (!t || t.heading !== was.heading || t.head.join('|') !== head.join('|')) throw new ApiError(410, 'That table moved. Try again.');
-    const {row, blank} = t.next, at = t.positions, cells = [[Math.max(0, at.task), text], ...(at.status >= 0 ? [[at.status, 'Not Started']] : [])];
+    const {row, blank} = t.next, at = t.positions, cells = [[Math.max(0, at.task), text], ...(at.status >= 0 ? [[at.status, 'Not Started']] : []), ...(at.date >= 0 && day ? [[at.date, day]] : [])];
     if (!blank) await reshape(n, block, (rows, width) => { const fresh = Array(width).fill(''); cells.forEach(([c, x]) => { fresh[c] = x; }); rows.splice(row, 0, fresh); return rows; });
     else {
-      const old = (await api(`/api/sprints/${n}`)).blocks[block].table.rows[row] || [], filled = at.status >= 0 && String(old[at.status] || '').trim();
-      await api(`/api/sprints/${n}/cells`, {method: 'PATCH', body: {at: block, head, cells: cells.slice(0, filled ? 1 : 2).map(([c, x]) => ({r: row, c, expect: '', text: x}))}});
+      const old = (await api(`/api/sprints/${n}`)).blocks[block].table.rows[row] || [];   // what the row says already stays
+      await api(`/api/sprints/${n}/cells`, {method: 'PATCH', body: {at: block, head, cells: cells.filter(([c], i) => !i || !String(old[c] || '').trim()).map(([c, x]) => ({r: row, c, expect: '', text: x}))}});
     }
     return row;
   } catch (e) { if (e.status !== 409 || go > 3) throw e; }
 }
+/* Unplanned work is written down on the day it comes up, so its row starts with today,
+   while today is in the sprint. It is a cell like any other, and can be changed. */
+const newDay = () => { const w = S.spage && S.spage.window, t = iso(TODAY); return w && w.start <= t && t < w.end ? t : ''; };
 /* The row is on the page before the file has it, so the next key can go on into it.
    If it lands on another line than was thought, everything holding it follows. */
 function putRow(block, text) {
   const P = S.spage, n = P.number, t = P.tables.find(x => x.block === block), at = t.positions;
-  const r = {block, row: t.next.row, task_at: Math.max(0, at.task), pic_at: at.pic, points_at: at.sp, status_at: at.status, task: text, task_raw: text, subtasks: [], pic: '', pic_problem: '', sp: null, sp_raw: '', status: at.status >= 0 ? 'Not Started' : '', state: 'open', ref: null, refs: [], linked: false};
+  const r = {block, row: t.next.row, task_at: Math.max(0, at.task), pic_at: at.pic, points_at: at.sp, status_at: at.status, task: text, task_raw: text, subtasks: [], pic: '', pic_problem: '', sp: null, sp_raw: '', status: at.status >= 0 ? 'Not Started' : '', state: 'open', ref: null, refs: [], linked: false,
+    ...Object.fromEntries(TIMED.flatMap(x => [[x + '_at', at[x]], [x, '']])), time_problem: ''};
+  if (at.date >= 0) r.date = newDay();
   const w = r.who = {n, table: t, all: null, i: -1, task: text, foreign: 0}; whos.add(w);
   const one = {n, who: w, add: page => { const s = page.sections.find(x => x.block === block); if (!s || page.rows.some(x => x.who === w || (x.block === block && x.row === r.row))) return;
     s.extra.push(page.rows.push(r) - 1); const next = page.tables.find(x => x.block === block).next; if (next.row === r.row) next.row++; }};
@@ -2401,7 +2416,7 @@ function totalMenu(btn) {
 function rowOf(el) {
   const tr = el.closest('[data-srow]'), box = tr && tr.querySelector('[data-sc$=":task"]'); if (!box) return null;
   const [block, row] = box.dataset.sc.split(':').map(Number), rows = S.spage.rows.filter(x => x.block === block), name = box.dataset.was;
-  const drawn = kind => tr.querySelector(`[data-sc$=":${kind}"]`)?.dataset.was, like = x => x.task === name && (!!name || ((drawn('pic') ?? x.pic) === x.pic && (drawn('sp') ?? x.sp_raw) === x.sp_raw));
+  const drawn = kind => tr.querySelector(`[data-sc$=":${kind}"]`)?.dataset.was, like = x => x.task === name && (!!name || ((drawn('pic') ?? x.pic) === x.pic && (drawn('sp') ?? x.sp_raw) === x.sp_raw && (drawn('time') ?? x.time) === x.time));
   const here = rows.find(x => x.row === row); if (here && like(here)) return here;
   const same = rows.filter(like); return same.length === 1 ? same[0] : null;
 }
@@ -2441,12 +2456,20 @@ async function writeRow(one, say) {
 const undoCell = (one, cell) => () => { const back = taskQueue.then(() => writeRow(one, () => ({k: cell.k, expect: cell.text, text: cell.expect}))); taskQueue = back.catch(() => {}); return back; };
 /* One cell, through the editor's cell route: only that cell is guarded and written. */
 function writeSprintCell(el) {
-  const [block, , , kind] = el.dataset.sc.split(':'), was = el.dataset.was ?? '', val = oneLine(el.value).trim(); if (val === was.trim()) return;
+  const [block, , , kind] = el.dataset.sc.split(':'), was = el.dataset.was ?? '', lines = kind === 'purpose' || kind === 'remarks', val = lines ? el.value.trim() : oneLine(el.value).trim(); if (val === was.trim()) return;
   if (kind === 'task' && !val) { setBox(el, was); return; }
-  const r = rowOf(el); if (!r) { if (val) wordsLeft(S.spage.number, +block, val, kind === 'task' ? 'as the name of a task' : `as ${kind.toUpperCase()} of “${el.closest('[data-srow]').querySelector('[data-sc$=":task"]').dataset.was || 'an unnamed task'}”`); else rowGone(); refresh(); return; }
+  const r = rowOf(el); if (!r) { if (val) wordsLeft(S.spage.number, +block, val, kind === 'task' ? 'as the name of a task' : `as ${SC_NAME[kind]} of “${el.closest('[data-srow]').querySelector('[data-sc$=":task"]').dataset.was || 'an unnamed task'}”`); else rowGone(); refresh(); return; }
   el.dataset.was = val;
   if (kind === 'task') return taskLine(r, 0, line => { const toks = line.match(REF_TOKEN) || []; return [toks.reduce((v, x) => v.replace(x, ''), val).trim(), ...toks].join(' ').trim(); }, 'Task saved.', x => { x.task = val; }, was, [val, 'as the name of']);
-  return kind === 'sp' ? sprintCell(r, 'sp', was, val, 'SP', x => { x.sp_raw = val; }) : sprintCell(r, 'pic', was, val, 'PIC', x => { x.pic = val; });
+  if (kind === 'sp') return sprintCell(r, 'sp', was, val, 'SP', x => { x.sp_raw = val; });
+  /* Shown as lines, held as the file has them: what is stated is the file's own spelling. */
+  const text = lines ? val.replace(/\s*\n\s*/g, '<br>') : val, held = lines && inLines(r[kind]) === was ? r[kind] : was;
+  return sprintCell(r, kind, held, text, SC_NAME[kind], x => { x[kind] = text; if (kind === 'time') x.time_problem = ''; });
+}
+const SC_NAME = {pic: 'PIC', sp: 'SP', status: 'Status', date: 'Date', time: 'Time', purpose: 'Purpose', remarks: 'Remarks'};
+function dayPick(btn) {
+  const was = btn.dataset.was; if (!rowOf(btn)) { rowGone(); return; }
+  pickDate(btn, {cur: /^\d{4}-\d\d-\d\d$/.test(was) ? was : '', clear: true, onPick: v => { const r = rowOf(btn); if (!r) return rowGone(); if (v !== was) sprintCell(r, 'date', was, v, 'Date', x => { x.date = v; }); }});
 }
 function sprintCell(r, k, expect, text, name, draw) {
   return queueWrite(r, draw, async one => { const cell = await writeRow(one, () => ({k, expect, text})); toast(`${name} saved.`, undoCell(one, cell)); }, [text || 'an empty cell', `as ${name} of`]);
@@ -2530,7 +2553,7 @@ function statusPick(btn) {
  * on a line opens the next, Enter on an empty one is the way out. Shift+Enter is
  * a new task, blank, in the same table. Backspace takes away what is already
  * empty. The arrows go through a box's own lines first, then on to the next box. */
-const SPKIND = ['[data-sc$=":task"], #view [data-sub], #view [data-draft], #view [data-newrow]', '[data-sc$=":pic"]', '[data-sc$=":sp"]'];
+const SPKIND = ['[data-sc$=":task"], #view [data-sub], #view [data-draft], #view [data-newrow]', ...['pic', 'sp', 'time', 'purpose', 'remarks'].map(x => `[data-sc$=":${x}"]`)];
 /* Whether the caret is on the first line of a box, or on its last. */
 function edgeLine(el, down) {
   if (!el.matches('textarea')) return true;
@@ -2542,7 +2565,7 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) { if (e.key === 'Enter') e.preventDefault(); return; }
   const k = e.key, draft = el.matches('[data-draft]'), fresh = el.matches('[data-newrow]'), sub = el.matches('[data-sub]'), task = el.matches('[data-sc$=":task"]');
   const take = () => { e.preventDefault(); e.stopPropagation(); };
-  const field = (tr, i) => { const next = [...tr.querySelectorAll('[data-sc$=":pic"], [data-sc$=":sp"], [data-act="srstatus"]')][i]; if (next) { next.focus(); next.select && next.select(); } else el.blur(); };
+  const field = (tr, i) => { const next = [...tr.querySelectorAll('[data-sc$=":pic"], [data-sc$=":sp"], [data-sc$=":time"], [data-act="srstatus"]')][i]; if (next) { next.focus(); next.select && next.select(); } else el.blur(); };
   if (k === 'ArrowDown' || k === 'ArrowUp') {
     const down = k === 'ArrowDown'; if (e.shiftKey || !edgeLine(el, down)) return;
     const set = SPKIND.find(x => el.matches(x.replace(/#view /g, ''))), all = $$('#view ' + set), to = all[all.indexOf(el) + (down ? 1 : -1)];
@@ -2627,7 +2650,7 @@ const ACT = {
   search, mode: () => { st.mode = st.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mm-calm-mode', st.mode); } catch (e) {} render(true); },
   settings: () => settingsSheet(), newproj: () => newProject(), pickme: b => pickMe(b),
   sradd: b => openNewRow(+b.dataset.block), srforget: b => { st.unsaved.splice(+b.dataset.i, 1); render(true); },
-  srretry: b => { const [g] = st.unsaved.splice(+b.dataset.i, 1); if (g) { putRow(+b.dataset.block, g.text); render(true); } }, srnewto: b => newRowTo(b.dataset.to), srtotadd: b => addTotal(+b.dataset.block), srtotrm: b => dropTotal(+b.dataset.block), srtotal: b => totalMenu(b), srsum: b => sumColumn(+b.dataset.block, +b.dataset.c), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srlink: b => linkRow(b), srstatus: b => statusPick(b),
+  srretry: b => { const [g] = st.unsaved.splice(+b.dataset.i, 1); if (g) { putRow(+b.dataset.block, g.text); render(true); } }, srnewto: b => newRowTo(b.dataset.to), srdate: b => dayPick(b), srtotadd: b => addTotal(+b.dataset.block), srtotrm: b => dropTotal(+b.dataset.block), srtotal: b => totalMenu(b), srsum: b => sumColumn(+b.dataset.block, +b.dataset.c), srsub: b => { const r = rowOf(b); r ? openDraft(r) : rowGone(); }, srsubrm: b => { removeSub(b, lineAt(b.dataset.at)); render(true); }, srrm: b => removeRow(b), sppick: b => sprintPick(b), srnew: () => newSprint(), srlink: b => linkRow(b), srstatus: b => statusPick(b),
   sraddref: b => { const P = S.spage, c = P.choices.find(x => x.id === +b.dataset.d); if (P.task_table == null) { toast('This file has no task table to add to. Open it in the editor.', null, 'bad'); return; } addLinked(P.task_table, +b.dataset.d, c ? c.name : 'D-' + b.dataset.d); },
   jumpattn: (b, e) => { e.preventDefault(); $('#attn')?.scrollIntoView({behavior: 'smooth'}); $('#attn a')?.focus({preventScroll: true}); },
   arch: () => { st.arch = !st.arch; render(); },

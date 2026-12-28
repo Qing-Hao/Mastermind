@@ -41,6 +41,9 @@ sprints/
 .env
 .design/redesign/mastermind-redesign-prototype.html
 .design/redesign/mastermind-calm-prototype.html
+.design/redesign/mastermind-decisions-mockup.html
+.design/redesign/build-plan.md
+.design/redesign/operations-and-tests.md
 
 # Working copies agents make while they work. Never part of the project.
 .claude/worktrees/

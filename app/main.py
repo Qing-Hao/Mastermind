@@ -148,12 +148,14 @@ from app.validation import (
     sprint_rows,
     sprint_sections,
     subtasks,
+    time_positions,
     total_label_row,
     touched_phases,
     SPRINT_PIC_COLUMNS,
     SPRINT_POINTS_COLUMNS,
     SPRINT_PRIORITY_COLUMNS,
     SPRINT_TASK_COLUMNS,
+    SPRINT_TIME_COLUMNS,
 )
 
 # At import rather than in `lifespan`, so anything reading the environment during
@@ -3467,7 +3469,7 @@ def read_workload():
 PIC_COLUMNS = ("pic", "pics", "owner", "owners", "assignee", "assignees")
 REVIEWER_COLUMNS = ("reviewer", "reviewers")
 TASK_COLUMNS = ("task", "work")
-TIME_COLUMNS = ("actual time", "time", "hours")
+TIME_COLUMNS = SPRINT_TIME_COLUMNS
 REVIEW_SUBJECT_TEAM = "team"
 # Shown on the page; the full lists are in the payload for the AI and the print.
 REVIEW_LIST_LIMIT = 200
@@ -4045,7 +4047,7 @@ def task_positions(head):
         return next((index for index, name in enumerate(head) if name in names), -1)
     return {"task": at(SPRINT_TASK_COLUMNS), "pic": at(SPRINT_PIC_COLUMNS),
             "sp": at(SPRINT_POINTS_COLUMNS), "priority": at(SPRINT_PRIORITY_COLUMNS),
-            "status": at(("status",))}
+            "status": at(("status",)), **time_positions(head)}
 
 
 def first_task_table(text):
