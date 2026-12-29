@@ -8760,6 +8760,16 @@ def test_a_carried_task_is_on_the_plate_once_and_a_dropped_one_stays(client, sam
     assert plate(client, "riley") == [(2, "Backfill [#D-4]", "open")]
 
 
+def test_a_carried_task_is_known_again_though_its_bold_or_its_part_changed(client, sam, sprints):
+    table = "| Task | PIC | Reviewer | Status |\n|---|---|---|---|\n"
+    write_sprint(sprints, "01.md", "# Sprint 1 · 2026-08-03 → 2026-08-17\n\n" + table
+                 + "| **Client app** deploy | @riley | @sam | WAITING AFTER ACCOUNT GOT CREATED |\n")
+    write_sprint(sprints, "02.md", "# Sprint 2 · 2026-08-17 → 2026-08-31\n\n" + table
+                 + "| Client app  Deploy [#D-4] | @sam | @riley | Document required |\n")
+    assert [one[0] for one in plate(client)] == [2]
+    assert [one[0] for one in plate(client, "riley")] == [2]
+
+
 def test_unplanned_work_is_named_by_its_task_and_over_once_its_time_is_written(client, sam, sprints):
     interrupts(sprints, 3, "2026-08-10", "2026-08-23",
                "| 2026-08-12 | Login down | Production issue | @sam | 2h | |",
