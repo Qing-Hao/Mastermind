@@ -1063,7 +1063,9 @@ function home() {
     + ready.map(({p, it}) => row('ok', `#/project/${p.id}?phase=${it.phase_id}`, it.name || it.phase_name || 'Phase', esc(p.name || ''), ownerChip(p), '<span class="px ok">ready to close</span>', `${p.name}: every deliverable ticked, the phase is not marked done`, `rdy-${it.phase_id}`)).join('');
   const me = st.as || S.me, mine = S.mine && S.mine.known ? S.mine.rows.filter(r => r.state !== 'done') : [];
   const mineSp = mine.reduce((a, r) => a + (parseFloat(r.points) || 0), 0), notStarted = mine.filter(r => /not\s*started|to\s*do/i.test(r.status || '')).length;
-  const plate = mine.map((r, i) => row('blue', '#/sprint/' + r.sprint, plainText(r.task.split(CELL_BREAK)[0].replace(/\*\*/g, '')), `${r.role === 'pic' ? 'PIC' : 'Review'}${r.points ? ` · ${esc(r.points)} SP` : ''}`, '', `<span class="px ${/block|wait|hold/i.test(r.status) ? 'late' : /progress|review|pr\b|test/i.test(r.status) ? 'date' : 'plain'}">${esc(r.status || 'No status')}</span>`, `${r.role === 'pic' ? 'You are PIC' : 'You review'} · sprint ${r.sprint}`, `mine-${i}`)).join('');
+  /* What this person is to the row. One only named in passing, in a remark, neither does it nor checks it. */
+  const part = r => /^(pic|owner|assignee)$/.test(r.role) ? ['PIC', 'You are PIC'] : r.role === 'reviewer' ? ['Review', 'You review'] : ['Mentioned', 'You are named in this row'];
+  const plate = mine.map((r, i) => row('blue', '#/sprint/' + r.sprint, plainText(r.task.split(CELL_BREAK)[0].replace(/\*\*/g, '')), `${part(r)[0]}${r.points ? ` · ${esc(r.points)} SP` : ''}`, isSaid(r.status) ? `<span class="said ${statusCls(r.status)}">${esc(inLines(r.status))}</span>` : '', isSaid(r.status) ? '' : `<span class="px ${statusCls(r.status)}">${esc(r.status || 'No status')}</span>`, `${part(r)[1]} · sprint ${r.sprint}`, `mine-${i}`)).join('');
   const up = pf.milestones.filter(m => !m.achieved && m.target_date && d(m.target_date) >= TODAY && d(m.target_date) <= add(TODAY, 60)).sort((a, b) => a.target_date < b.target_date ? -1 : 1);
   const coming = up.map(m => { const p = byId(m.project_id); return row('', `#/project/${p.id}`, m.name, esc(p.name || ''), ownerChip(p), `<span class="px plain">in ${days(TODAY, d(m.target_date))} d</span>`, `${p.name}: due ${fmtY(d(m.target_date))}`, `up-${m.id}`); }).join('');
   const SR = sprintRows(), sp = SR.reduce((a, l) => a + l.sp, 0), spDone = SR.filter(l => l.done).reduce((a, l) => a + l.sp, 0);
@@ -2167,6 +2169,11 @@ function pickMe(btn) {
  * is added blank, and linked to a deliverable afterwards if it serves one
  * (amendment 21).
  * Free-form editing of the whole file stays in the classic Sprint tab. */
+/* The team writes whole sentences in Status ("Waiting for the domain"). Its colour
+   says stuck wherever that is said, on every page alike; only the bare word asks what
+   for (`isStuck`), since a sentence has answered already. */
+const statusCls = s => /\b(blocked|on hold|wait|waiting|paused)\b/i.test(s || '') ? 'late' : SP_STATUS_CLS(s);
+const isSaid = s => inLines(s).length > 18 || /\n/.test(inLines(s));   // more than a word or two: drawn as text, never as a pill that takes the room
 const SP_STATUS_CLS = s => { const t = String(s || '').trim().toLowerCase(); return /^(done|complete|completed|closed|shipped|finished)$/.test(t) ? 'ok' : /^(blocked|on hold|waiting|paused)$/.test(t) ? 'late' : !t || /^(not started|to ?do)$/.test(t) ? 'plain' : 'date'; };
 const REF_TOKEN = /\[#[DMP]-\d+\]|\bD-\d+\b/g;
 const dchip = id => `<span class="dchip">D-${id}</span>`;
@@ -2338,7 +2345,7 @@ function spRow(P, r, i) {
       ${whyOf(r)}${moreOf(r)}${subsOf(r)}</td>
     <td>${wordBox(`data-sc="${k}:${r.pic_at}:pic" data-k="sc-${k}-p" data-was="${esc(r.pic)}" placeholder="—" aria-label="PIC" ${r.pic_problem ? 'aria-invalid="true"' : ''}`, r.pic)}${r.pic_problem ? `<small class="picw" data-tip="Counts for nobody in the year review until it adds up">${esc(r.pic_problem)}</small>` : ''}</td>
     ${r.points_at >= 0 ? `<td><input class="scell num" data-sc="${k}:${r.points_at}:sp" data-k="sc-${k}-s" data-was="${esc(r.sp_raw)}" value="${esc(r.sp_raw)}" placeholder="–" aria-label="SP"></td>` : ''}${timeCell(r)}
-    ${r.status_at >= 0 ? `<td><button type="button" class="px ${SP_STATUS_CLS(r.status)}" data-act="srstatus" data-i="${i}" data-k="sc-${k}-st">${esc(r.status || 'No status')}</button></td>` : ''}
+    ${r.status_at >= 0 ? `<td><button type="button" class="px ${statusCls(r.status)} ${isSaid(r.status) ? 'said' : ''}" data-act="srstatus" data-i="${i}" data-k="sc-${k}-st">${esc(inLines(r.status) || 'No status')}</button></td>` : ''}
     <td class="rxc"><button type="button" class="rx add" tabindex="-1" data-act="srsub" data-k="ss-${k}" aria-label="Add a subtask to ${esc(name)}" data-tip="Add a subtask">${ic('plus', 15, 2)}</button><button type="button" class="rx" tabindex="-1" data-act="srrm" aria-label="Remove ${esc(name)} from this sprint" data-tip="Remove from this sprint">${ic('x', 15, 2)}</button></td></tr>`;
 }
 /* A row being named. As with a subtask, the file has nothing of it until it has
@@ -2838,7 +2845,7 @@ function removeRow(el) {
 }
 function statusPick(btn) {
   const r0 = rowOf(btn); if (!r0) { rowGone(); return; }
-  const seen = (S.statuses || []).map(s => s.value), opts = [...new Set(['Not Started', 'Development', 'PR Review', 'Testing', 'Done', 'Blocked', ...seen])].map(v => ({v, label: v}));
+  const seen = (S.statuses || []).map(s => s.value), opts = [...new Set(['Not Started', 'Development', 'PR Review', 'Testing', 'Done', 'Blocked', ...seen])].map(v => ({v, label: inLines(v).replace(/\n/g, ' · ')}));
   pick(btn, {opts, cur: r0.status, free: true, ph: 'Pick, or type a status', onPick: v => { const r = rowOf(btn); if (!r) return rowGone(); if (v !== r0.status) sprintCell(r, 'status', r0.status, v, 'Status', x => { x.status = v; }), isStuck(v) && r.note_at >= 0 && !r.note && openNote(r); }});
 }
 /* ---------- the keyboard on the Sprint page ----------

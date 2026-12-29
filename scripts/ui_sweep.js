@@ -1170,6 +1170,17 @@ c('SPR33', 'history in words: a change, a removal and an answer, one task put ba
     for (const width of [820, 1360]) { await page.setViewportSize({width, height: 900}); await page.click('[data-act="srhist"]'); await page.waitForSelector('#histbody .hx'); ok(await page.evaluate(() => { const d = document.querySelector('.hist').getBoundingClientRect(); return d.left >= 0 && d.right <= innerWidth && d.bottom <= innerHeight; }), `the window does not fit at ${width}`); await page.keyboard.press('Escape'); await until(async () => !(await page.$('.hist')), 'Escape'); }
   });
 }, {allow: [/409/]});
+c('SPR34', 'a whole sentence as a status leaves the task its room, on Home and on the Sprint page, and shows no code', async page => {
+  const n = IDS.sprint, long = 'WAITING AFTER THE DEVELOPER ACCOUNT GOT CREATED<br>Then the store review', names = ['Client application deploy to the store', 'Password vault new domain'];
+  await keepFile(n, async () => {
+    const f = await GET(`/api/sprints/${n}`), at = f.text.indexOf('| Backfill job'); await api('PUT', `/api/sprints/${n}`, {mtime: f.mtime, text: f.text.slice(0, at) + `| ${names[0]} | @sam | @jordan | 3 | | ${long} | | |\n| ${names[1]} | @jordan | | 1 | | Supercalifragilisticexpialidociousandmore | | |\n| Renew the certificate | @sam | | 1 | | Not Started | Ask @jordan first | |\n` + f.text.slice(at)});
+    for (const width of [820, 1000, 1360, 1700]) { await page.setViewportSize({width, height: 1000}); await page.go('#/home?as=jordan', '.r1.blue');
+      const rows = await page.$$eval('.r1.blue', els => els.map(e => { const t = e.querySelector('.t b'), r = e.getBoundingClientRect(); return {t: t.textContent, lines: Math.round(t.getBoundingClientRect().height / parseFloat(getComputedStyle(t).lineHeight)), out: [...e.querySelectorAll('*')].some(x => x.getBoundingClientRect().right > r.right + 1), text: e.textContent}; }));
+      for (const name of names) { const r = rows.find(x => x.t === name); ok(r && r.lines <= 3, `${name} takes ${r && r.lines} lines at ${width}`); } ok(!rows.some(r => r.out), `something sticks out at ${width}`); ok(!rows.some(r => /<br>/i.test(r.text)), 'code on Home');
+      const part = t => /PIC|Review|Mentioned/.exec(rows.find(x => x.t === t).text.slice(t.length))[0]; eq([part(names[0]), part(names[1]), part('Renew the certificate')], ['Review', 'PIC', 'Mentioned'], 'what they are to the task');
+      await page.go(`#/sprint/${n}`, '.spt.rows'); const st = await page.$$eval('.spt.rows [data-act="srstatus"]', els => els.map(e => ({t: e.textContent, out: e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > e.closest('td').getBoundingClientRect().right + 1}))); ok(!st.some(x => /<br>/i.test(x.t)), 'code on the Sprint page'); eq(st.filter(x => x.out).map(x => x.t), [], `a status leaves its column at ${width}`); }
+  });
+});
 c('N1', 'the front page is this view, classic is one link away and back, and old addresses and bookmarks still open', async page => {
   const at = async (url, sel) => { await page.goto('about:blank'); await page.goto(BASE + url); await page.waitForSelector(sel); };
   await at('/', '#side .plist'); await at(`/calm#/sprint/${IDS.sprint}`, '.spt.rows'); eq(new URL(page.url()).pathname, '/', '/calm'); await at('/#/map', '#map .node'); await at('/#/portfolio', '.rm'); await at(`/#/project/${P().search}`, '.plan');

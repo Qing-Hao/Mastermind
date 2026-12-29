@@ -3279,15 +3279,25 @@ def without_carried(rows):
     the old copy for good. One nobody carried stays: it is still open, and only
     its own file says so.
     """
+    def words(row):
+        # As somebody reads it: bold in one sprint and plain in the next is one name.
+        return " ".join(re.sub(r"[*_`]", "", without_refs(cell_lines(row["task"])[0])).lower().split())
+
     def key(row):
-        words = without_refs(cell_lines(row["task"])[0]).lower()
-        return row["handle"].lower(), row["role"], words
+        # Whoever reviewed it and does it now has one task, not two.
+        return row["handle"].lower(), words(row)
+
+    def linked(row):
+        # Handed to somebody else: the same name *and* the same deliverable. A name
+        # alone is not enough across people -- two of them each have a "Support".
+        return (words(row), *row["refs"]) if row.get("refs") else None
 
     latest = {}
     for row in rows:
-        latest[key(row)] = max(latest.get(key(row), 0), row["sprint"])
-    return [row for row in rows if row["state"] == TASK_DONE or not without_refs(cell_lines(row["task"])[0])
-            or row["sprint"] == latest[key(row)]]
+        for one in filter(None, (key(row), linked(row))):
+            latest[one] = max(latest.get(one, 0), row["sprint"])
+    return [row for row in rows if row["state"] == TASK_DONE or not words(row)
+            or row["sprint"] == max(latest[key(row)], latest.get(linked(row), 0))]
 
 
 # The sprint editor reads and writes these files as blocks of markdown. The file
