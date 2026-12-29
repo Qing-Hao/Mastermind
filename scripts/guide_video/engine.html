@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<!-- The guide video's player: render(t) draws the frame for time t from the
+     captured screens (out/shots) and the script (timeline.js). build.js drives it. -->
+<html><head><meta charset="utf-8">
+<style>
+:root{--accent:#1f5eff;--ink:#12151c}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1280px;height:720px;overflow:hidden;font-family:Inter,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+#bg{position:absolute;inset:0;background:linear-gradient(135deg,#1b4fe0 0%,#2f6bff 50%,#6f97ff 100%);overflow:hidden}
+.blob{position:absolute;border-radius:50%;background:rgba(255,255,255,.10)}
+#fx{position:absolute;inset:0;z-index:2;pointer-events:none}
+#win{position:absolute;left:80px;top:80px;width:1120px;height:620px;border-radius:12px;overflow:hidden;background:#fff;z-index:3;
+  box-shadow:0 2px 4px rgba(0,0,0,.08),0 24px 60px rgba(5,20,80,.35);transform-origin:50% 50%}
+#tabs{position:absolute;left:0;top:0;right:0;height:34px;background:#dfe3ea}
+#tab{position:absolute;left:10px;top:6px;height:28px;width:220px;background:#fff;border-radius:8px 8px 0 0;display:flex;align-items:center;gap:8px;padding:0 10px;font-size:12px;color:#20242c}
+#tab .x{margin-left:auto;color:#5f6368;font-size:13px}
+#plus{position:absolute;left:240px;top:9px;color:#5f6368;font-size:17px}
+#wctl{position:absolute;right:0;top:0;height:34px;display:flex}
+#wctl span{width:44px;height:34px;display:flex;align-items:center;justify-content:center}
+#bar{position:absolute;left:0;right:0;top:34px;height:36px;background:#fff;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid #e6e8ec}
+#bar .nav{width:26px;height:26px;display:flex;align-items:center;justify-content:center;color:#5f6368}
+#omni{flex:1;height:26px;border-radius:13px;background:#f1f3f4;display:flex;align-items:center;padding:0 12px;font-size:12.5px;gap:8px;margin:0 6px}
+#omni .host{color:#202124}#omni .path{color:#70757a}
+#prof{width:22px;height:22px;border-radius:50%;background:#c9d6ff;color:#1f3fa8;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center}
+#vp{position:absolute;left:0;top:70px;width:1120px;height:550px;overflow:hidden;background:#fff}
+#cam{position:absolute;left:0;top:0;transform-origin:0 0}
+.shot,.wipe{position:absolute;left:0;top:0}
+.shot img,.wipe img{display:block;width:100%;height:100%}
+.hl{position:absolute;border:3px solid var(--accent);border-radius:10px;box-shadow:0 0 0 7px rgba(31,94,255,.16);opacity:0}
+#dip{position:absolute;inset:0;background:#fff;opacity:0;z-index:20}
+#cur{position:absolute;left:0;top:0;width:22px;height:28px;z-index:60;transform-origin:2px 2px}
+#ring{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:3px solid var(--accent);opacity:0;z-index:59}
+.co{position:absolute;z-index:55;background:var(--ink);color:#fff;font-weight:700;font-size:17px;letter-spacing:-.01em;padding:9px 15px;border-radius:12px;white-space:nowrap;
+  box-shadow:0 8px 24px rgba(0,0,0,.25);opacity:0}
+.co:after{content:'';position:absolute;width:12px;height:12px;background:var(--ink);transform:rotate(45deg)}
+.co.r:after{left:-5px;top:calc(50% - 6px)}.co.l:after{right:-5px;top:calc(50% - 6px)}
+.co.t:after{bottom:-5px;left:calc(50% - 6px)}.co.b:after{top:-5px;left:calc(50% - 6px)}
+.co em{font-style:normal;color:#ffd84d}
+#stamp{position:absolute;left:0;top:300px;z-index:70;display:flex;align-items:center;gap:16px;background:#fff;border-radius:18px;padding:16px 30px 16px 18px;
+  box-shadow:0 16px 40px rgba(0,0,0,.28);opacity:0}
+#stamp b{display:flex;align-items:center;justify-content:center;width:54px;height:54px;border-radius:14px;background:var(--accent);color:#fff;font-size:24px;font-weight:800}
+#stamp span{font-size:30px;font-weight:800;letter-spacing:-.02em}
+#title,#outro{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;text-align:center;opacity:0}
+#title .k{font-size:15px;letter-spacing:.18em;text-transform:uppercase;font-weight:700;opacity:.85}
+#title .t{font-size:72px;font-weight:850;letter-spacing:-.04em;margin-top:10px}
+#title .s{font-size:26px;font-weight:600;margin-top:6px;opacity:.95}
+#outro .t{font-size:54px;font-weight:850;letter-spacing:-.03em}
+#outro .s{font-size:22px;font-weight:600;margin-top:10px;opacity:.92}
+#outro .pill{margin-top:26px;display:inline-flex;align-items:center;gap:10px;background:#fff;color:var(--ink);font-weight:700;font-size:18px;padding:12px 20px;border-radius:999px}
+#wm{position:absolute;right:84px;top:703px;display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:#fff;opacity:.7;z-index:4}
+#prog{position:absolute;left:0;bottom:0;height:3px;background:rgba(255,255,255,.85);width:0;z-index:4}
+#steps{position:absolute;left:80px;top:20px;height:44px;display:flex;align-items:center;gap:8px;z-index:4;opacity:0}
+#steps .sec{display:flex;align-items:center;gap:8px;color:#fff;font-weight:800;font-size:17px;margin-right:8px}
+#steps .sec b{background:#fff;color:var(--accent);border-radius:8px;padding:3px 8px;font-size:14px}
+#steps .st{display:flex;align-items:center;gap:6px;height:32px;padding:0 13px;border-radius:999px;font-size:14px;font-weight:650;color:rgba(255,255,255,.7);background:rgba(255,255,255,.12);transition:none}
+#steps .st i{font-style:normal;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1.5px solid rgba(255,255,255,.6);font-size:11px;font-weight:800}
+#steps .st.on{background:#fff;color:var(--ink);box-shadow:0 6px 18px rgba(0,0,0,.2)}
+#steps .st.on i{background:var(--accent);border-color:var(--accent);color:#fff}
+#steps .st.done{color:#fff;background:rgba(255,255,255,.22)}
+#steps .st.done i{background:#7cf2c4;border-color:#7cf2c4;color:#0b3d2c}
+#steps .ar{color:rgba(255,255,255,.55);font-size:14px}
+#shade{position:absolute;inset:0;background:rgba(8,18,52,.62);opacity:0;z-index:30}
+#why{position:absolute;left:640px;top:390px;z-index:72;width:820px;margin-left:-410px;text-align:center;opacity:0}
+#why .k{display:inline-flex;align-items:center;gap:10px;color:#fff;font-weight:800;font-size:16px;letter-spacing:.12em;text-transform:uppercase}
+#why .k b{background:var(--accent);border-radius:8px;padding:4px 9px;letter-spacing:0}
+#why .t{color:#fff;font-size:50px;font-weight:850;letter-spacing:-.03em;line-height:1.08;margin-top:14px;text-shadow:0 4px 30px rgba(0,0,0,.35)}
+#why .h{margin-top:18px;color:rgba(255,255,255,.85);font-size:17px;font-weight:650}
+#pay{position:absolute;left:640px;top:610px;z-index:72;display:flex;align-items:center;gap:12px;background:#fff;border-radius:16px;padding:14px 22px 14px 14px;box-shadow:0 18px 44px rgba(0,0,0,.3);opacity:0;white-space:nowrap}
+#pay .c{width:36px;height:36px;border-radius:50%;background:#16a36a;display:flex;align-items:center;justify-content:center}
+#pay .k{font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#16a36a}
+#pay .t{font-size:21px;font-weight:800;letter-spacing:-.01em;color:var(--ink)}
+.cf{position:absolute;width:12px;height:8px;border-radius:2px}
+</style></head>
+<body>
+<div id="bg"><div class="blob" id="b1" style="width:520px;height:520px"></div><div class="blob" id="b2" style="width:380px;height:380px"></div><div class="blob" id="b3" style="width:260px;height:260px"></div></div>
+<div id="fx"></div>
+<div id="title"><div class="k">How-to · Version 2026.12.18</div><div class="t">Mastermind</div><div class="s">your work, day to day</div></div>
+<div id="outro"><div class="t">That's the day.</div><div class="s">Everything else is one click away.</div>
+  <div class="pill"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1f5eff" stroke-width="2.6" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/></svg>How to use it · bottom of the sidebar</div></div>
+<div id="win">
+  <div id="tabs">
+    <div id="tab"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1f5eff" stroke-width="2.6" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/></svg><span>Mastermind</span><span class="x">✕</span></div>
+    <div id="plus">+</div>
+    <div id="wctl"><span><svg width="10" height="10"><path d="M0 5h10" stroke="#3c4043"/></svg></span><span><svg width="10" height="10"><rect x=".5" y=".5" width="9" height="9" fill="none" stroke="#3c4043"/></svg></span><span><svg width="10" height="10"><path d="M0 0l10 10M10 0 0 10" stroke="#3c4043"/></svg></span></div>
+  </div>
+  <div id="bar">
+    <div class="nav"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></div>
+    <div class="nav" style="opacity:.45"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
+    <div class="nav"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></div>
+    <div id="omni"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#5f6368" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span><span class="host">mastermind</span><span class="path" id="path">/#/home</span></span></div>
+    <div id="prof">A</div>
+  </div>
+  <div id="vp"><div id="cam"></div><div id="dip"></div><div id="shade"></div></div>
+</div>
+<div id="wm"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/></svg>Mastermind</div>
+<div id="prog"></div>
+<div id="stamp"><b></b><span></span></div>
+<div id="steps"></div>
+<div id="why"><div class="k"><b></b><span></span></div><div class="t"></div><div class="h">Here's how ↓</div></div>
+<div id="pay"><div class="c"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><div><div class="k">What you get</div><div class="t"></div></div></div>
+<div id="cos"></div>
+<svg id="cur" viewBox="0 0 22 28"><path d="M2 2 L2 22 L7.2 17.2 L10.6 25.2 L14 23.8 L10.7 16 L17.6 16 Z" fill="#fff" stroke="#111" stroke-width="1.5" stroke-linejoin="round"/></svg>
+<div id="ring"></div>
+<script src="out/shots/shots.js"></script>
+<script src="timeline.js"></script>
+<script>
+const K = 1120 / 1280, VW = 1120, VH = 550, WX = 80, WY = 80, VX = WX, VY = WY + 70;
+const $ = s => document.querySelector(s);
+const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const fin = (t, t0, d = .25) => clamp((t - t0) / d, 0, 1);
+const win = (t, a, b, d = .25) => Math.min(fin(t, a, d), 1 - fin(t, b - d, d));
+const backOut = x => { const c = 1.9; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const TL = window.TL;
+
+const cam = $('#cam'), shotEls = {};
+for (const [n, s] of Object.entries(SHOTS.shots)) {
+  const d = document.createElement('div'); d.className = 'shot'; d.style.width = s.w + 'px'; d.style.height = s.h + 'px'; d.style.opacity = 0;
+  d.innerHTML = `<img src="out/shots/${n}.png">`; cam.appendChild(d); shotEls[n] = d;
+}
+const wipeEls = TL.wipes.map(w => { const s = SHOTS.shots[w.shot], d = document.createElement('div'); d.className = 'wipe'; d.style.display = 'none';
+  d.style.width = s.w + 'px'; d.style.height = s.h + 'px'; d.innerHTML = `<img src="out/shots/${w.shot}.png">`; cam.appendChild(d);
+  const m = document.createElement('div'); m.style.cssText = 'position:absolute;display:none;background:#fff'; cam.appendChild(m); d.mask = m; return d; });
+const maskEls = (TL.masks || []).map(m => { const d = document.createElement('div'); d.style.cssText = `position:absolute;background:#fff;display:none;left:${m.x}px;top:${m.y}px;width:${m.w}px;height:${m.h}px`; cam.appendChild(d); return d; });
+const hlEls = TL.hls.map(h => { const d = document.createElement('div'); d.className = 'hl'; cam.appendChild(d);
+  const p = h.pad ?? 6; Object.assign(d.style, {left: h.x - p + 'px', top: h.y - p + 'px', width: h.w + 2 * p + 'px', height: h.h + 2 * p + 'px'}); return d; });
+const coEls = TL.cos.map(c => { const d = document.createElement('div'); d.className = 'co ' + c.side; d.innerHTML = c.text; $('#cos').appendChild(d); return d; });
+/* confetti: pieces behind the browser window, thrown out past its edges */
+const PAL = ['#ffd84d', '#ffffff', '#ff7a9c', '#7cf2c4', '#ffb347'];
+const cfs = TL.bursts.flatMap((bt, bi) => { let seed = 7 + bi * 101; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  return Array.from({length: 170}, () => { const side = r(), d = document.createElement('div'); d.className = 'cf'; d.style.background = PAL[Math.floor(r() * PAL.length)]; $('#fx').appendChild(d);
+    let x0, y0, vx, vy;
+    if (side < .35) { x0 = WX + 20 + r() * 60; y0 = WY + 60 + r() * 400; vx = -(160 + r() * 260); vy = -(200 + r() * 460); }
+    else if (side < .7) { x0 = WX + 1120 - 20 - r() * 60; y0 = WY + 60 + r() * 400; vx = 160 + r() * 260; vy = -(200 + r() * 460); }
+    else { x0 = WX + 100 + r() * 920; y0 = WY + 10; vx = (r() - .5) * 500; vy = -(380 + r() * 380); }
+    return {d, bt, x0, y0, vx, vy, rot: r() * 360, vr: (r() - .5) * 900, w: 11 + r() * 9}; }); });
+
+function keyAt(keys, t) {
+  if (t <= keys[0][0]) return keys[0].slice(1);
+  for (let i = 1; i < keys.length; i++) if (t < keys[i][0]) {
+    const a = keys[i - 1], b = keys[i], f = ease((t - a[0]) / (b[0] - a[0]));
+    return a.slice(1).map((v, j) => v + (b[j + 1] - v) * f);
+  }
+  return keys[keys.length - 1].slice(1);
+}
+
+window.render = function (t) {
+  /* backdrop drift */
+  $('#b1').style.transform = `translate(${-120 + 40 * Math.sin(t / 7)}px,${-160 + 30 * Math.cos(t / 9)}px)`;
+  $('#b2').style.transform = `translate(${980 + 50 * Math.cos(t / 6)}px,${420 + 40 * Math.sin(t / 8)}px)`;
+  $('#b3').style.transform = `translate(${1060 + 30 * Math.sin(t / 5)}px,${-60 + 30 * Math.cos(t / 4)}px)`;
+
+  /* title in, window up; window away, outro in */
+  const winIn = fin(t, TL.title.t1 - .5, .5), winOut = fin(t, TL.outro.t0, .45);
+  $('#title').style.opacity = 1 - fin(t, TL.title.t1 - .45, .35);
+  $('#title').style.transform = `scale(${1 + .08 * fin(t, 0, TL.title.t1)})`;
+  $('#win').style.transform = `translateY(${(1 - ease(winIn)) * 720 + ease(winOut) * 760}px) rotate(${(1 - ease(winIn)) * 4 - ease(winOut) * 3}deg)`;
+  $('#outro').style.opacity = fin(t, TL.outro.t0 + .25, .35);
+  $('#outro').style.transform = `translateY(${(1 - ease(fin(t, TL.outro.t0 + .25, .4))) * 24}px)`;
+
+  /* shots */
+  let cur = null, prev = null, path = '/#/home';
+  for (const s of TL.shots) if (s.t <= t) { prev = cur; cur = s; if (s.path) path = s.path; }
+  $('#path').textContent = path;
+  for (const el of Object.values(shotEls)) { el.style.opacity = 0; el.style.zIndex = 0; }
+  if (prev && prev.name !== cur.name) { shotEls[prev.name].style.opacity = 1; shotEls[prev.name].style.zIndex = 1; }
+  if (cur) { shotEls[cur.name].style.opacity = cur.fade ? fin(t, cur.t, cur.fade) : 1; shotEls[cur.name].style.zIndex = 2; }
+  const s = SHOTS.shots[cur ? cur.name : 'home'];
+
+  /* camera, with a small punch-in on each click */
+  let [cx, cy, z] = keyAt(TL.cam, t);
+  let punch = 0; for (const c of TL.clicks) { const d = t - c; if (d > 0 && d < .45) punch = Math.max(punch, Math.sin(Math.PI * d / .45)); }
+  z *= 1 + .03 * punch;
+  const sc = K * z;
+  cx = s.w * sc <= VW ? s.w / 2 : clamp(cx, VW / 2 / sc, s.w - VW / 2 / sc);
+  cy = s.h * sc <= VH ? s.h / 2 : clamp(cy, VH / 2 / sc, s.h - VH / 2 / sc);
+  const tx = VW / 2 - cx * sc, ty = VH / 2 - cy * sc;
+  cam.style.transform = `translate(${tx}px,${ty}px) scale(${sc})`;
+  const toScreen = (px, py) => [VX + tx + px * sc, VY + ty + py * sc + parseFloat(($('#win').style.transform.match(/translateY\(([-\d.]+)px/) || [0, 0])[1])];
+
+  /* typing */
+  TL.wipes.forEach((w, i) => { const el = wipeEls[i];
+    if (t < w.t0 || t >= w.tEnd) { el.style.display = 'none'; el.mask.style.display = 'none'; return; }
+    el.style.display = 'block'; el.style.zIndex = 5;
+    const f = w.t1 > w.t0 ? clamp((t - w.t0) / (w.t1 - w.t0), 0, 1) : 1, steps = Math.max(1, w.chars || 20);
+    const q = Math.ceil(f * steps) / steps, right = s.w - (w.x + w.w * q);
+    el.style.clipPath = `inset(${w.y}px ${right}px ${s.h - w.y - w.h}px ${w.x}px)`;
+    const mk = w.mask, m = el.mask;
+    if (mk && q < 1) { const edge = Math.max(w.x + w.w * q, mk.x); Object.assign(m.style, {display: 'block', zIndex: 5, left: edge + 'px', top: mk.y + 'px', width: Math.max(0, mk.x + mk.w - edge) + 'px', height: mk.h + 'px'}); }
+    else m.style.display = 'none';
+  });
+  (TL.masks || []).forEach((m, i) => { maskEls[i].style.display = t >= m.t0 && t < m.t1 ? 'block' : 'none'; maskEls[i].style.zIndex = 4; });
+  TL.hls.forEach((h, i) => { hlEls[i].style.opacity = win(t, h.t0, h.t1, .2); hlEls[i].style.zIndex = 6; });
+  let dip = 0; for (const d of TL.dips) { const x = t - d; if (x > -.12 && x < .18) dip = Math.max(dip, x < 0 ? 1 + x / .12 : 1 - x / .18); }
+  $('#dip').style.opacity = dip;
+
+  /* callouts, pinned to a point on the page */
+  TL.cos.forEach((c, i) => { const el = coEls[i];
+    if (t < c.t0 || t > c.t1) { el.style.opacity = 0; return; }
+    const [ax, ay] = toScreen(c.ax, c.ay), w = el.offsetWidth, h = el.offsetHeight, g = 14;
+    let x = c.side === 'r' ? ax + g : c.side === 'l' ? ax - g - w : ax - w / 2;
+    let y = c.side === 't' ? ay - g - h : c.side === 'b' ? ay + g : ay - h / 2;
+    x = clamp(x, 8, 1272 - w); y = clamp(y, 74, 712 - h);
+    const pin = fin(t, c.t0, .22), out = fin(t, c.t1 - .15, .15);
+    el.style.opacity = Math.min(1, pin * 3) * (1 - out);
+    el.style.left = x + 'px'; el.style.top = y + 'px';
+    el.style.transformOrigin = c.side === 'r' ? '0 50%' : c.side === 'l' ? '100% 50%' : c.side === 't' ? '50% 100%' : '50% 0';
+    el.style.transform = `scale(${.6 + .4 * backOut(pin)})`;
+  });
+
+  /* section stamp: slides in, holds, slides out */
+  let st = null; for (const m of TL.stamps) if (t >= m.t0 && t < m.t0 + m.d) st = m;
+  const se = $('#stamp');
+  if (st) { const p = (t - st.t0) / st.d; se.querySelector('b').textContent = st.n; se.querySelector('span').textContent = st.label;
+    const xin = ease(clamp(p / .28, 0, 1)), xout = ease(clamp((p - .72) / .28, 0, 1)), w = se.offsetWidth;
+    se.style.left = (-w + (640 - w / 2 + w) * xin + (640 + w / 2 + 20) * xout) + 'px'; se.style.opacity = 1;
+    se.style.transform = `rotate(${-2 + 2 * xin}deg)`; } else se.style.opacity = 0;
+
+  /* confetti */
+  for (const p of cfs) { const d = t - p.bt;
+    if (d < 0 || d > 2.2) { p.d.style.opacity = 0; continue; }
+    const x = p.x0 + p.vx * d, y = p.y0 + p.vy * d + 520 * d * d;
+    p.d.style.opacity = d > 1.6 ? 1 - (d - 1.6) / .6 : 1; p.d.style.width = p.w + 'px';
+    p.d.style.transform = `translate(${x}px,${y}px) rotate(${p.rot + p.vr * d}deg)`; }
+
+  /* cursor */
+  const [px, py, vis] = keyAt(TL.cur, t);
+  const [sx, sy] = toScreen(px, py);
+  let press = 0, ring = 0, rr = 0;
+  for (const c of TL.clicks) { const d = t - c; if (d >= -.06 && d < .1) press = 1; if (d >= 0 && d < .4) { ring = 1 - d / .4; rr = .4 + d / .4 * .9; } }
+  const ce = $('#cur'); ce.style.opacity = vis; ce.style.transform = `translate(${sx - 2}px,${sy - 2}px) scale(${press ? .84 : 1})`;
+  const re = $('#ring'); re.style.left = sx + 'px'; re.style.top = sy + 'px'; re.style.opacity = ring * vis; re.style.transform = `scale(${rr})`;
+
+  /* why it helps: over the live screen, which dims */
+  let wy = null; for (const m of TL.whys) if (t >= m.t0 && t < m.t0 + m.d) wy = m;
+  const we = $('#why');
+  if (wy) { const a = fin(t, wy.t0, .3), b = 1 - fin(t, wy.t0 + wy.d - .3, .3);
+    $('#shade').style.opacity = Math.min(a, b);
+    we.querySelector('b').textContent = wy.n; we.querySelector('.k span').textContent = wy.label; we.querySelector('.t').innerHTML = wy.text;
+    we.style.opacity = Math.min(a, b); we.style.marginTop = -we.offsetHeight / 2 + 'px';
+    we.style.transform = `scale(${.85 + .15 * backOut(fin(t, wy.t0, .4))}) translateY(${(1 - b) * -20}px)`;
+  } else { we.style.opacity = 0; $('#shade').style.opacity = 0; }
+  /* how: the step strip */
+  let sp = null; for (const m of TL.steps) if (m.t <= t) sp = m;
+  const ss = $('#steps');
+  if (sp && t < TL.outro.t0) { const key = sp.n + sp.cur;
+    if (ss.dataset.k !== key) { ss.dataset.k = key;
+      ss.innerHTML = `<div class="sec"><b>${sp.n}</b>${sp.label}</div>` + sp.items.map((x, i) =>
+        `${i ? '<span class="ar">›</span>' : ''}<div class="st ${i < sp.cur ? 'done' : i === sp.cur ? 'on' : ''}"><i>${i < sp.cur ? '✓' : i + 1}</i>${x}</div>`).join(''); }
+    const first = TL.steps.find(m => m.n === sp.n); ss.style.opacity = fin(t, first.t, .3) * (1 - fin(t, TL.outro.t0 - .3, .3));
+    ss.style.transform = `translateY(${(1 - ease(fin(t, first.t, .35))) * -14}px)`;
+    const on = ss.querySelector('.st.on'); if (on) on.style.transform = `scale(${1 + .08 * (1 - fin(t, sp.t, .3))})`;
+  } else ss.style.opacity = 0;
+  /* what you get */
+  let pq = null; for (const m of TL.pays) if (t >= m.t0 && t < m.t0 + m.d) pq = m;
+  const pe = $('#pay');
+  if (pq) { const a = fin(t, pq.t0, .3), b = 1 - fin(t, pq.t0 + pq.d - .25, .25); pe.querySelector('.t').innerHTML = pq.text;
+    pe.style.opacity = Math.min(a, b); pe.style.marginLeft = -pe.offsetWidth / 2 + 'px';
+    pe.style.transform = `translateY(${(1 - backOut(a)) * 30}px) scale(${.9 + .1 * backOut(a)})`; } else pe.style.opacity = 0;
+
+  $('#prog').style.width = (t / TL.end * 100) + '%';
+};
+window.ready = Promise.all([...document.images].map(i => i.decode()));
+window.T_END = TL.end;
+window.EVENTS = {clicks: TL.clicks, whooshes: TL.whooshes, bursts: TL.bursts, stamps: TL.whys.map(s => s.t0), pays: TL.pays.map(p => p.t0), outro: TL.outro.t0, title: TL.title.t1, end: TL.end};
+</script>
+</body></html>
