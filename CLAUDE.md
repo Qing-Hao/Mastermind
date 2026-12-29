@@ -53,6 +53,8 @@ framework and no session store, and `MASTERMIND_SSO=off` removes it entirely.
   Lazily imported; the app installs, serves and passes its tests without it. The
   model key is read from the environment and **never** the database. The year
   review's AI box does not need it: `app/ai.py` makes its one call over `httpx`.
+- `requirements/video.txt` — `numpy` + `scipy`, for `scripts/guide_video/music.py`
+  only. The app, its tests and CI never import them.
 - `app/static/vendor/mermaid.min.js` — the one vendored frontend file, pinned
   11.16.1, 3.4MB, lazy-loaded. Vendored rather than fetched because the app works
   offline; a test enforces that no frontend file names an external origin.
@@ -151,6 +153,7 @@ numbering, and decisions-first. A new `*_check.js` joins it by existing.
 | `scripts/review_dry_run.py` | Runs the year review over **copies** of a database and a sprint folder, and lists what the page would miscount: status spellings, skipped tables, unknown `@names`, bad splits, unmatched owners. Writes nothing it reads. |
 | `scripts/map_sweep.js` | The map's collision sweep and tree dump. Node, no deps — loads the real `app.js` behind a stub DOM. **The map has no test suite; this is its verification.** It drives the real filters rather than reimplementing them. |
 | `scripts/ui_sweep.js`, `scripts/ui_server.py` | The new view driven through a real browser against a seeded server in a temporary folder: acts on the page, then reads the API back. Needs Playwright, so it is not in CI: run it before a change to `calm/` is merged. |
+| `scripts/guide_video/` | The guide video for the operations side: `capture.js` takes the screens over made-up data (the `ui_server.py` seed), `timeline.js` is the script, `build.js` renders it. Needs Playwright, ffmpeg and `requirements/video.txt`, so it is not in CI. Its `out/` is gitignored: the MP4 is posted, never committed. |
 | `scripts/wire_check.js` | Runs `bindEvents()` behind a stub DOM and names every id the frontend asks for that `index.html` does not define, and every id the code fires `change` on that no handler listens to (the hidden `#project-goal` the Goal boxes write). Node, no deps. |
 | `scripts/css_check.js` | The `[hidden]`-versus-`display` trap, a `var()` with neither definition nor fallback, a rule for an id nothing creates, brace balance. Node, no deps. |
 | `scripts/lock_check.js` | Two people in one sprint file: which node a hold names, what a locked one refuses, what a save owes as cells rather than blocks, a remote cell write merging into a grid being typed in, which edits `Ctrl+Z` can take back without writing over somebody else's, what a Total row refuses, and a templated goal writing back what it read without losing what is being typed. Loads both frontend files in one scope behind a stub DOM. Node, no deps. |

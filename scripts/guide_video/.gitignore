@@ -1,0 +1,3 @@
+# Everything the scripts make: screens, stills, frames, sound and the video.
+# All of it is rebuilt by capture.js and build.js, so none of it is committed.
+out/

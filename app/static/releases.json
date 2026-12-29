@@ -1,7 +1,7 @@
 {
   "releases": [
     {
-      "version": "2026.12.19",
+      "version": "2026.12.20",
       "date": "2026-12-29",
       "changes": [
         {
@@ -10,7 +10,17 @@
         },
         {
           "title": "A carried task is recognised even if its name was in bold",
-          "text": "The old copy no longer stays on your plate when only the bold, the capitals or your part in it changed."
+          "text": "The old copy no longer stays on your plate when only the bold, the capitals or your part in it changed. A linked task handed to a colleague in the next sprint leaves yours too."
+        }
+      ]
+    },
+    {
+      "version": "2026.12.19",
+      "date": "2026-12-29",
+      "changes": [
+        {
+          "title": "A guide video for the day-to-day",
+          "text": "A short video showing the operations side how Mastermind helps them, and how to use it: tasks, running late, urgent work, live projects and their notes, wins and ideas. It is made from the app itself and can be made again after a change. Nothing changes on the page."
         }
       ]
     },

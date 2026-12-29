@@ -3287,11 +3287,17 @@ def without_carried(rows):
         # Whoever reviewed it and does it now has one task, not two.
         return row["handle"].lower(), words(row)
 
+    def linked(row):
+        # Handed to somebody else: the same name *and* the same deliverable. A name
+        # alone is not enough across people -- two of them each have a "Support".
+        return (words(row), *row["refs"]) if row.get("refs") else None
+
     latest = {}
     for row in rows:
-        latest[key(row)] = max(latest.get(key(row), 0), row["sprint"])
+        for one in filter(None, (key(row), linked(row))):
+            latest[one] = max(latest.get(one, 0), row["sprint"])
     return [row for row in rows if row["state"] == TASK_DONE or not words(row)
-            or row["sprint"] == latest[key(row)]]
+            or row["sprint"] == max(latest[key(row)], latest.get(linked(row), 0))]
 
 
 # The sprint editor reads and writes these files as blocks of markdown. The file

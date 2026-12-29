@@ -8770,6 +8770,18 @@ def test_a_carried_task_is_known_again_though_its_bold_or_its_part_changed(clien
     assert [one[0] for one in plate(client, "riley")] == [2]
 
 
+def test_a_linked_task_handed_over_leaves_the_first_persons_plate_and_a_namesake_does_not(client, sam, sprints):
+    table = "| Task | PIC | Reviewer | Status |\n|---|---|---|---|\n"
+    write_sprint(sprints, "01.md", "# Sprint 1 · 2026-08-03 → 2026-08-17\n\n" + table
+                 + "| Backfill [#D-4] | @sam | | Development |\n| Support | @sam | | Development |\n"
+                 + "| Report [#D-5] | @sam | | Development |\n")
+    write_sprint(sprints, "02.md", "# Sprint 2 · 2026-08-17 → 2026-08-31\n\n" + table
+                 + "| Backfill [#D-4] | @riley | | Not Started |\n| Support | @riley | | Not Started |\n"
+                 + "| Report again [#D-5] | @riley | | Not Started |\n")
+    # The same name alone says nothing about somebody else's work, nor does the same deliverable alone.
+    assert plate(client) == [(1, "Support", "open"), (1, "Report [#D-5]", "open")]
+
+
 def test_unplanned_work_is_named_by_its_task_and_over_once_its_time_is_written(client, sam, sprints):
     interrupts(sprints, 3, "2026-08-10", "2026-08-23",
                "| 2026-08-12 | Login down | Production issue | @sam | 2h | |",

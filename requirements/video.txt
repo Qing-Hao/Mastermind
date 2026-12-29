@@ -1,0 +1,10 @@
+# Optional -- only for scripts/guide_video/music.py, the guide video's sound.
+#
+# Deliberately not in base.txt or dev.txt: the app, its tests and CI never
+# import these. Making the video also needs ffmpeg on PATH and Playwright
+# (scripts/guide_video/README.md).
+#
+#   .\.venv\Scripts\python.exe -m pip install -r requirements\video.txt
+
+numpy==2.6.0
+scipy==1.18.1
